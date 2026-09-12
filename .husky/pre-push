@@ -1,0 +1,11 @@
+unset $(git rev-parse --local-env-vars)
+only_deletes=1
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in
+    *[!0]*) only_deletes=0 ;;
+  esac
+done
+if [ "$only_deletes" = 1 ]; then
+  exit 0
+fi
+pnpm run --silent check

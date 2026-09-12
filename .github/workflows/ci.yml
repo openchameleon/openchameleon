@@ -1,0 +1,68 @@
+# GitHub-hosted runners, everywhere, with no switch to a self-hosted runner: one would be pointless (Actions
+# is free on public repositories) and unsafe (a fork's pull request would execute on the runner's host).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build-test:
+    name: build & test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so a pull request's base branch is there for the changeset check to compare against.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      # pnpm at the exact version "packageManager" pins in package.json, installed into this job's own
+      # temp folder and put on PATH, so nothing is shared between jobs. Not a global install: a runner's
+      # cached Node can already hold a `pnpm` shim from an earlier `corepack enable`, and `npm install -g`
+      # then fails with EEXIST. Not corepack: Node 25 and later no longer bundle it. Not pnpm/action-setup:
+      # one step less to pin and trust.
+      - name: Install pnpm
+        run: |
+          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm lint:arch
+      - run: pnpm format:check
+      - run: pnpm check:docs
+      - run: pnpm check:vectors
+      # Enforced on pull requests only (against origin/<base branch>); on a push it prints that it skipped.
+      - run: pnpm check:changeset
+      # The offline half: the release workflow's package list against the manifests, and pending notes.
+      # The environment check (`--environment`) runs in the release workflow, where the token can read it.
+      - run: pnpm check:release
+      - run: pnpm typecheck
+      - run: pnpm test
+      # The release scripts and workflow shape. The private needles come from a repository secret; a run
+      # without it (a fork's pull request) says so and checks only the public needles.
+      - run: pnpm test:release
+        env:
+          LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
+      - run: pnpm build
+      - run: pnpm smoke
+      - run: pnpm check:tarballs
+      - run: pnpm check:leaks
+      - run: pnpm check:examples

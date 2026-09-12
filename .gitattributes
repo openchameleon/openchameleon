@@ -1,0 +1,2 @@
+# The vectors file is hashed and compared byte for byte, so its line endings never change.
+packages/openchameleon/tests/conformance/assignment-vectors.json text eol=lf

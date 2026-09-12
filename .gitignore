@@ -1,0 +1,30 @@
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+dist/
+build/
+coverage/
+*.log
+*.tsbuildinfo
+*.tgz
+.turbo/
+.vitest/
+
+# husky internals
+.husky/_/
+
+# Python bytecode (it embeds local paths)
+__pycache__/
+
+# Private leak-scan needles (see .github/workflows/README.md)
+.leak-needles

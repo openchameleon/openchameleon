@@ -1,0 +1,13 @@
+**/dist/**
+**/node_modules/**
+**/coverage/**
+pnpm-lock.yaml
+**/CHANGELOG.md
+LICENSE
+NOTICE
+
+# The conformance vectors file: its generator decides every byte, so a formatter must not rewrite it.
+packages/openchameleon/tests/conformance/assignment-vectors.json
+
+# Captured tool output used as test input: byte for byte, never reformatted.
+tests/scripts/fixtures/

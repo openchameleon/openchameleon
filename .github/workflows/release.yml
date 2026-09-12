@@ -1,0 +1,513 @@
+name: Release
+
+# SWITCHED OFF until releases are enabled: every job runs only when the repository variable
+# RELEASE_ENABLED is 'true' (unset by default). GitHub compares strings ignoring case, so 'TRUE' counts too; unset or
+# any other value is off. A maintainer sets it when releases are enabled, after the setup below.
+#
+# Automated npm publishing driven by Changesets, authenticated with npm Trusted Publishing (OIDC) —
+# there is NO long-lived NPM_TOKEN. Three jobs:
+#   • prepare        — decides whether a publish is due (from the PRISTINE commit, see below), then keeps
+#                      the "Version Packages" PR current and verifies the approval gate exists. Ungated.
+#   • publish        — behind the `release` Environment (manual approval). Re-runs every gate (`pnpm run
+#                      check`) against the exact commit being published, refuses on any pre-flight condition, publishes
+#                      tokenlessly with provenance, then verifies from the registry that it really landed.
+#   • github-release — tags and cuts the GitHub Releases for whatever `publish` actually published,
+#                      including after a run that failed partway.
+#
+# Prerequisites (one-time, outside this file — see .github/workflows/README.md):
+#   1. npmjs.com → each published package → Trusted Publisher: GitHub Actions, repo openchameleon/openchameleon,
+#      workflow `release.yml`, environment `release`. A Trusted Publisher is a PER-PACKAGE setting and
+#      cannot be bound to a name that has never been published, so a brand-new name must be published by
+#      hand once first. Reading a binding needs an authenticated maintainer (`npm trust list <package>`),
+#      which nothing in CI has — so no gate below can check it, and it stays a by-eye item, per name.
+#      The binding must also ALLOW publishing ("Allow npm publish", off by default; `--allow-publish`):
+#      `npm trust list <package>` must show `publish, stage publish`. Without it the tokenless publish is
+#      refused, possibly after an earlier dependency level has already landed.
+#   2. GitHub → Settings → Environments → `release`, with the maintainer as a REQUIRED REVIEWER.
+#      `environment: release` on its own is only a NAME: GitHub auto-creates a referenced environment that
+#      does not exist, WITHOUT protection rules, so a missing environment does not fail the job — it
+#      silently removes the pause. A real repository shipped in exactly that state, which is why the gate
+#      is verified on every run of `prepare` and `publish` (scripts/check-release.mjs --environment). It is
+#      not verified on pull requests here: the environment does not exist yet, so CI would fail on every one.
+#
+# pnpm is installed with pnpm/action-setup in the release jobs, as in the release template. ci.yml installs
+# pnpm itself on purpose, to have one step less to pin and trust; the release jobs keep the template's step.
+#
+# Actions are pinned to full commit SHAs (supply-chain hardening); the trailing "# vX" comment is the
+# human-readable version. Dependabot (github-actions, monthly) bumps both the SHA and the comment.
+
+on:
+  push:
+    branches: [main]
+
+# Least privilege: nothing at the top level; each job requests only what it needs.
+permissions: {}
+
+# The packages this pipeline is expected to publish, by name. A COUNT alone catches a package going
+# missing, but not a rename, and not one package being removed while another is added — the count is unchanged and the guard passes. Naming them catches every direction:
+#
+#   • a name here that is missing, renamed, or carries `private: true` → `changeset publish` drops it
+#     silently and exits 0, so the release goes green having shipped less than it claims;
+#   • a publishable package NOT named here → its npm name was almost certainly never published, so no
+#     Trusted Publisher can exist for it, and this tokenless pipeline cannot create one. Releasing anyway
+#     publishes every dependency level below it and fails on that one, leaving an immutable partial
+#     release.
+#
+# Adding a package therefore fails CI (scripts/check-release.mjs cross-checks this list against the real
+# workspace) until its name is bootstrapped and added here deliberately. That is the point.
+env:
+  # The three packages, released together at one version. They depend on each other: `@openchameleon/s3`
+  # has `openchameleon` as a peer dependency, and `@openchameleon/cli` depends on both. `changeset publish`
+  # therefore publishes them in dependency levels (`openchameleon`, then `@openchameleon/s3`, then
+  # `@openchameleon/cli`); the order of this list is not the publish order.
+  PUBLISHED_PACKAGES: 'openchameleon @openchameleon/s3 @openchameleon/cli'
+
+jobs:
+  # ── Decide if a publish is due, maintain the Version PR, verify the gate. ──────────────────────
+  prepare:
+    # Off until the repository variable RELEASE_ENABLED is 'true', in any letter case (unset today; set at the cut).
+    if: ${{ vars.RELEASE_ENABLED == 'true' }}
+    # GitHub-hosted: the publish needs a GitHub-hosted runner's OIDC identity, and `prepare` holds
+    # contents: write on the same footing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Not cancelled by a newer push: besides refreshing the Version PR, this job decides whether ITS commit
+    # is due a release. Cancelling it would drop that decision, and the newer commit may carry a changeset
+    # that makes it refuse — leaving a merged Version PR unpublished. GitHub still keeps only one PENDING run
+    # per group, so three pushes inside one run can replace the middle one; that window is a minute, not the
+    # whole run. It must NOT share a group with `publish` — a release parked on the approval gate counts
+    # as in-progress for as long as the reviewer takes, and GitHub keeps only ONE pending run per group, so
+    # a shared group would let each new push to main silently cancel the previously queued `prepare` and
+    # leave the Version PR stale for the whole approval window.
+    concurrency:
+      group: release-prepare-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # push the changeset-release branch
+      pull-requests: write # open/update the Version Packages PR
+      actions: read # lets the environment check read the release environment's rules while the repository is private
+    outputs:
+      should_publish: ${{ steps.check.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # ORDER IS LOAD-BEARING: this runs BEFORE `changesets/action`, and must stay there.
+      #
+      # `changesets/action`'s version mode runs `changeset version`, which REWRITES every
+      # `packages/*/package.json` in the working tree and leaves the runner checked out on
+      # `changeset-release/main`. A version check placed after it therefore reads the BUMPED
+      # versions, not what is on `main` — so an ordinary feature merge that merely adds a changeset would
+      # look like "a version is ahead of the registry", fire the approval prompt, and send a `publish` job
+      # at a commit whose versions are all already published. The gate's entire value is that the prompt
+      # means something; a prompt on every feature merge trains the reviewer to approve reflexively.
+      #
+      # Reading the pristine tree gives the right answer in both cases: a feature merge has unbumped
+      # versions (all on the registry → not due), and a merged Version PR has bumped ones (→ due).
+      #
+      # This probe FAILS CLOSED. It used to be `npm view "$name" version 2>/dev/null || echo none`, which
+      # cannot tell a missing package from a 5xx, a rate limit or a timeout — every one became the string
+      # `none`, compared unequal, and reported a release as due. It also compared against the `latest`
+      # dist-tag rather than asking whether THIS version is published, which is the question that matters.
+      - id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          : "${PUBLISHED_PACKAGES:?PUBLISHED_PACKAGES must be set at the workflow level}"
+          should=false
+          for name in $PUBLISHED_PACKAGES; do
+            f=$(node -e '
+              const {readdirSync,readFileSync,existsSync}=require("fs");const {join}=require("path");
+              for (const e of readdirSync("packages",{withFileTypes:true})) {
+                const m=join("packages",e.name,"package.json");
+                if (e.isDirectory() && existsSync(m) && JSON.parse(readFileSync(m,"utf8")).name===process.argv[1]) { console.log(m); break; }
+              }' "$name")
+            if [ -z "$f" ]; then
+              echo "::error::$name is in PUBLISHED_PACKAGES but no manifest under packages/ declares that name — renamed, moved or lost. A short family is a PARTIAL publish, not a smaller release."
+              exit 1
+            fi
+            local=$(node -p "require('./$f').version")
+            # `x="$(cmd)"; rc=$?` does NOT work under `set -e`: the failing substitution aborts the step
+            # before `$?` is read. `|| rc=$?` keeps the command in a list, where `set -e` is suppressed.
+            rc=0
+            err="$(npm view "$name@$local" version 2>&1 >/dev/null)" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "  $name@$local already on the registry"
+            elif printf '%s' "$err" | grep -qiE 'code E404|404 Not Found|is not in th'; then
+              echo "→ $name@$local is not on the registry — a publish is due"
+              should=true
+            else
+              echo "::error::could not reach the registry to check $name@$local — refusing to guess whether a release is due. $err"
+              exit 1
+            fi
+          done
+          echo "should_publish=$should" >> "$GITHUB_OUTPUT"
+
+      # Opens/updates the Version Packages PR while changesets are pending; a no-op once it is merged.
+      # Everything that reads package versions must come BEFORE this step — it mutates the working tree.
+      #
+      # changesets/action v2 takes the token as its `github-token` input (defaulting to github.token) and
+      # THROWS if a GITHUB_TOKEN env var disagrees with it, so there is deliberately no `env:` here. It also
+      # throws on any v1 input name, and refuses to run against @changesets/cli 2 — the action major and the
+      # CLI major move together (v1 ↔ 2.x, v2 ↔ 3.x), which tests/scripts/release-workflow.test.mjs enforces.
+      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          version-script: pnpm run version-packages
+
+      # The approval gate is the only thing between a merge and an immutable npm publish, and it lives in
+      # repo settings rather than in this file — so nothing in a diff shows when it disappears. Placed
+      # after the Version PR step on purpose: a missing gate must block PUBLISHING, but there is no reason
+      # for it to also stop the changelog PR from being maintained. Fails CLOSED on any API error.
+      - name: Verify the release approval gate is really configured
+        run: node scripts/check-release.mjs --environment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # only raises the rate limit; the endpoint is public
+
+  # ── Publish (gated). Tokenless via OIDC; provenance-signed. ────────────────────────────────────
+  publish:
+    needs: prepare
+    if: ${{ vars.RELEASE_ENABLED == 'true' && needs.prepare.outputs.should_publish == 'true' }}
+    # GitHub-hosted: provenance needs a GitHub-hosted runner's OIDC identity
+    runs-on: ubuntu-latest
+    # NEVER cancel a release in flight: killing one mid-publish leaves part of the family on npm, immutably.
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    # 360 — GitHub's default, but set EXPLICITLY so it reads as a decision rather than an omission. The job
+    # itself takes minutes; the bound is long because it waits on the `release` environment's required
+    # reviewer first, and whether that waiting window consumes `timeout-minutes` is not something the docs
+    # state plainly. The asymmetry settles it: too long costs idle minutes, too short kills a release
+    # mid-publish.
+    timeout-minutes: 360
+    environment: release # manual-approval gate — see the header; `prepare` verifies it actually exists
+    permissions:
+      # The OIDC token and read access for the checkout, nothing else (a job-level block sets every
+      # unlisted scope to none, so `contents: read` has to be listed). `contents: write` is NOT here:
+      # `changesets/action` injects the GITHUB_TOKEN into the environment of the publish script, so every
+      # build tool and every transitive dependency lifecycle script in `pnpm run release` would run with a
+      # repo-write credential — at the single highest-privilege moment in this repo's life. So the publish
+      # job carries no write scope, and the release chores that need `contents: write` run in a downstream
+      # job that cannot publish: the `github-release` job below.
+      contents: read
+      id-token: write
+      actions: read # read-only: lets the environment re-check read the release environment's rules while the repository is private
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      publishedPackages: ${{ steps.changesets.outputs.published-packages }} # renamed from publishedPackages in v2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A shallow checkout carries no tags. Nothing in today's gate reads a previous tag, but the full
+          # gate below is free to grow one, and a gate that cannot see what it checks would pass vacuously
+          # rather than fail.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Re-run every gate against the exact commit being published. Not belt-and-braces: the Version
+      # Packages PR is opened by `changesets/action` using GITHUB_TOKEN, and GitHub holds CI on a PR opened
+      # that way until a maintainer approves the runs — so `ci.yml` does not run on the Version PR by itself,
+      # and merging it (the routine thing to do with a bot PR that "just bumps versions") could publish a
+      # tree no check ever ran on.
+      #
+      # `pnpm run check` is the one list of gates (lint, the architecture and doc checks, the type check, the
+      # tests, the release-script tests, the build, the smoke test, the tarball and leak checks, the examples),
+      # so a gate added to it is a gate the release re-runs with no edit here. The one thing it does NOT repeat
+      # is CI's Node matrix (22, 24 and 26): this builds on the one version in .nvmrc. The matrix runs on the
+      # push to main that the Version PR merge creates, and nothing here DEPENDS on that run, so a reviewer
+      # can approve while it is still going. The workflows README says to check main is green before approving.
+      # The private needles are NOT passed to this step: it runs every dependency's code and the tests, in the
+      # job that holds the OIDC token. The tarball scan below is the one step that receives them.
+      - run: pnpm run check
+      # Static release-setup checks plus a re-verification of the approval gate. This job is already past
+      # the gate — but if the environment had been missing, GitHub auto-created an UNPROTECTED one and this
+      # job ran without ever pausing. Catching that here still stops the publish; the run is unapproved, so
+      # it must not reach the registry.
+      - name: Re-verify the release setup from inside the gated job
+        run: node scripts/check-release.mjs --environment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── Pre-flight: everything that can still be FIXED, checked before the irreversible step. ────
+      #
+      #   1. AN UNBOOTSTRAPPED NAME. This pipeline authenticates by OIDC against a Trusted Publisher, a
+      #      per-package setting that cannot be bound to a name that has never been published.
+      #      `changeset publish` (3.x) publishes in DEPENDENCY LEVELS — up to ten at a time within a level —
+      #      and stops at the first level with a failure. Every level below it has already landed,
+      #      immutably, and so have the failing package's same-level siblings; nothing above it publishes.
+      #      That is a partial release npm will not let you take back.
+      #
+      #   2. A PACKAGE THAT WOULD BE SILENTLY DROPPED. `changeset publish` filters out `private: true`
+      #      packages with no log line at all, and skips already-published versions with a warning, exiting
+      #      0 either way. Since 3.0, `changeset version` never versions a private package either. That
+      #      does not make an accidental `private: true` quiet: a public package that depends on it makes
+      #      `changeset version` fail, and a changeset that names it either fails or is never consumed —
+      #      scripts/check-release.mjs refuses such a changeset on every PR. What reaches this guard is the
+      #      quiet case: a listed package that is private publishes nothing, and the run stays green.
+      #
+      #   3. NOTHING TO PUBLISH AT ALL. Same exit 0, nothing shipped.
+      #
+      # Both probes FAIL CLOSED: `npm view` exits non-zero for a missing name AND for a 5xx, a rate limit
+      # or a timeout, so only a clean 404 is read as "not published".
+      - name: Refuse an unbootstrapped name, a dropped package, or a release with nothing to publish
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          # An unmatched glob would otherwise expand to the LITERAL string and loop once on a path that does
+          # not exist; with nullglob it loops ZERO times and every check "passes" having probed nothing.
+          shopt -s nullglob
+          # `[ 7 -ne "" ]` is a bash ERROR (status 2) and, as an `if` CONDITION, does not trip `set -e` — so
+          # an unset variable would silently skip a guard rather than fail it.
+          : "${PUBLISHED_PACKAGES:?PUBLISHED_PACKAGES must be set at the workflow level}"
+
+          # `changesets/action` is a `switch (true)`: with changesets present it takes the VERSION branch
+          # even when only `publish-script:` is set, and never publishes at all. That commit shape is unusual (it
+          # would have to bump a version ahead of the registry AND still carry a changeset), and with no write
+          # scope the version branch cannot push, so it fails rather than silently doing
+          # nothing — but it fails with an error about permissions that says nothing about the real cause.
+          # The exclusions match what @changesets/read itself skips, so this refuses exactly when the action
+          # would take its version path — no more, no less.
+          if [ -n "$(find .changeset -maxdepth 1 -name '*.md' ! -iname 'README.md' ! -iname 'AGENTS.md' ! -iname 'CLAUDE.md' ! -iname 'GEMINI.md' -print -quit 2>/dev/null)" ]; then
+            echo "::error::this commit still carries changesets, so changesets/action would run its VERSION path instead of publishing. Merge the Version Packages PR (which consumes them) rather than releasing from a commit that both bumps versions and adds a changeset. One other cause since @changesets/cli 3.0: a changeset that names ONLY private packages is never consumed, because private packages are no longer versioned — delete it."
+            exit 1
+          fi
+
+          read -ra expected <<< "$PUBLISHED_PACKAGES"
+          declare -A want=()
+          for n in "${expected[@]}"; do want["$n"]=1; done
+
+          pkgs=(packages/*/package.json)
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::packages/*/package.json matched nothing — refusing to release rather than check nothing and pass"
+            exit 1
+          fi
+
+          fail=0
+          found=0
+          will_publish=()
+          for pkg in "${pkgs[@]}"; do
+            NAME="$(node -p "require('./$pkg').name")"
+            PRIV="$(node -p "require('./$pkg').private === true")"
+            if [ -z "${want[$NAME]:-}" ]; then
+              # Not expected to publish. That is only OK if it declares itself unpublishable.
+              if [ "$PRIV" != "true" ]; then
+                echo "::error::$NAME ($pkg) is publishable but is not in PUBLISHED_PACKAGES. Either mark it \"private\": true, or add it to the list AFTER publishing its npm name by hand and binding its Trusted Publisher — a Trusted Publisher cannot be bound to a name that does not exist, and this tokenless pipeline cannot create one."
+                fail=1
+              else
+                echo "  $NAME — private, intentionally not published"
+              fi
+              continue
+            fi
+            found=$((found + 1))
+            if [ "$PRIV" = "true" ]; then
+              echo "::error::$NAME ($pkg) is expected to publish but carries \"private\": true. changeset publish drops private packages with NO log line and exits 0, so this run would go green having published nothing for it while the rest of the family ships depending on it."
+              fail=1
+              continue
+            fi
+            VER="$(node -p "require('./$pkg').version")"
+            name_rc=0
+            name_err="$(npm view "$NAME" version 2>&1 >/dev/null)" || name_rc=$?
+            if [ "$name_rc" -ne 0 ] && ! printf '%s' "$name_err" | grep -qiE 'code E404|404 Not Found|is not in th'; then
+              echo "::error::could not reach the registry to check $NAME — refusing to release rather than guess. $name_err"
+              fail=1
+              continue
+            elif [ "$name_rc" -ne 0 ]; then
+              echo "::error::$NAME does not exist on the registry. A Trusted Publisher cannot be bound to a package that has never been published, so this tokenless workflow cannot create it — publish the name once by hand with interactive 2FA, bind its Trusted Publisher on npmjs.com, then re-run. Releasing now would publish every dependency level below this one and fail here, leaving a partial, immutable release."
+              fail=1
+              continue
+            fi
+            ver_rc=0
+            ver_err="$(npm view "$NAME@$VER" version 2>&1 >/dev/null)" || ver_rc=$?
+            if [ "$ver_rc" -eq 0 ]; then
+              echo "  $NAME@$VER already on the registry — changeset publish will skip it (expected for an unchanged package)"
+            elif printf '%s' "$ver_err" | grep -qiE 'code E404|404 Not Found|is not in th'; then
+              echo "→ $NAME@$VER will publish"
+              will_publish+=("$NAME")
+              # A missing changelog section is a two-line edit; an npm tarball is immutable outside a
+              # 72-hour window. Check the cheap thing before the expensive one — and before the
+              # github-release job would otherwise discover it with nothing left to do about it.
+              #
+              # `fail=1` rather than letting `set -e` kill the step here: every other failure in this loop
+              # reports and continues so the operator sees ALL of them at once. Aborting on the first one
+              # means fixing a changelog, re-running, waiting for approval again, and discovering the next.
+              if ! notes_err="$(node scripts/release-notes.mjs "$NAME" "$VER" 2>&1 >/dev/null)"; then
+                echo "::error::$NAME@$VER cannot be released: $notes_err"
+                fail=1
+              fi
+            else
+              echo "::error::could not reach the registry to check $NAME@$VER — refusing to release rather than guess. $ver_err"
+              fail=1
+            fi
+          done
+
+          if [ "$found" -ne "${#expected[@]}" ]; then
+            echo "::error::PUBLISHED_PACKAGES names ${#expected[@]} packages but only $found were found under packages/ — one was renamed, moved or lost."
+            fail=1
+          fi
+          if [ "$fail" -eq 0 ] && [ "${#will_publish[@]}" -eq 0 ]; then
+            echo "::error::every expected version is already on the registry — this run would publish NOTHING and still report success. Merge the Version Packages PR first, or bump a version deliberately."
+            fail=1
+          fi
+          [ "$fail" -eq 0 ] || exit 1
+          echo "expected=${will_publish[*]}" >> "$GITHUB_OUTPUT"
+          echo "pre-flight OK — will publish: ${will_publish[*]}"
+
+      # The one gate whose verdict changes with no commit at all: an advisory published against a runtime
+      # dependency after `main` went green makes this tree newly vulnerable without touching a byte of it.
+      # Re-running the rest of the gate on the release commit and inheriting a days-old audit leaves exactly
+      # that hole. Scoped to advisories that reach a PUBLISHED package — `examples/` never ships, and a gate
+      # that fails for something the release cannot fix is one people learn to bypass.
+      - name: Audit what actually ships
+        id: audit
+        run: node scripts/audit-release.mjs --level=high
+
+      # Hold the PACKED ARTIFACT to the same standard as the source. dist/ is gitignored, so source- and
+      # history-based scanners cannot see it at all — and the sourcemaps carry every source comment verbatim
+      # into the tarball via `sourcesContent`. A comment stripped from the emitted JS still ships.
+      # The private needles (private names, supplied as a secret) cannot be written into this repo
+      # without publishing them, so they arrive as a repository secret. `--require-extra` stops the release if
+      # the secret is missing, rather than letting the scan quietly check less.
+      - name: Leak-scan the packed tarballs
+        id: tarballs
+        run: node scripts/verify-tarballs.mjs --require-extra
+        env:
+          LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
+
+      # Provenance is REQUIRED, not hoped for. `changeset publish` runs `pnpm publish` with no way to pass it a
+      # flag, and pnpm 12 asks for provenance only through `--provenance` (the NPM_CONFIG_PROVENANCE variable
+      # that npm read is ignored). Left to decide for itself, pnpm attaches provenance when publishing through
+      # Trusted Publishing, but if that lookup fails it only warns and publishes the tarball unsigned, which
+      # can never be undone. This puts scripts/provenance/ first on PATH: its `pnpm` passes every command
+      # (including the ones `pnpm run build` makes) through to the next pnpm on PATH and adds `--provenance` to `pnpm publish`, so a failed attestation stops the
+      # publish instead.
+      - name: Require provenance on every publish
+        run: |
+          echo "$GITHUB_WORKSPACE/scripts/provenance" >> "$GITHUB_PATH"
+
+      # `pnpm run release` = `pnpm run build` + `changeset publish`, which runs `pnpm publish` for each package that
+      # is due. pnpm authenticates from this workflow's OIDC identity (Trusted Publishing; no NPM_TOKEN exists).
+      #
+      # BOTH `create-github-releases: false` AND `push-git-tags: false` move tagging and Release creation to
+      # the downstream job — the thing that lets this job drop `contents: write`. In v1 the first flag also
+      # stopped tag pushing; since v2 it does not, and tags are pushed by default. Without the second flag
+      # the action would try to push one tag per package with a read-only token, get a 403 for each,
+      # log it as a warning, and carry on — so the guarantee would rest on a missing scope rather than on
+      # this configuration.
+      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        id: changesets
+        with:
+          publish-script: pnpm run release
+          create-github-releases: false
+          push-git-tags: false
+        # No `env:` at all: no NODE_AUTH_TOKEN (Trusted Publishing needs none), and no GITHUB_TOKEN (see the
+        # prepare step: v2 throws if one disagrees with its `github-token` input).
+
+      # A green publish step is not proof that anything published. Verify against the registry itself —
+      # including that the set matches what pre-flight said, and that provenance is actually attached.
+      - name: Verify the release landed on the registry
+        env:
+          # Via `env:`, not interpolated into the `run:` body. Neither value can contain a quote today, but
+          # this is the one place in a supply-chain-hardening file that would splice expression output into
+          # a shell string — in the job holding the OIDC token. The github-release job below already does
+          # it this way; match it rather than being the exception.
+          PUBLISHED: ${{ steps.changesets.outputs.published-packages }}
+          EXPECTED: ${{ steps.preflight.outputs.expected }}
+        run: node scripts/verify-published.mjs "$PUBLISHED" "$EXPECTED"
+
+  # ── Tag + GitHub Releases. Separate job so the publishing job never holds `contents: write`. ───
+  #
+  # `needs: publish` means a Release object can only ever describe a version that really published — the
+  # inverse of the failure where an outward-facing artifact is created for a release that did not happen.
+  # Nothing here is approval-gated a second time: the human already approved the publish, and this job
+  # cannot ship code.
+  github-release:
+    # GitHub-hosted runners only
+    needs: publish
+    # `!cancelled()`, not the default "publish succeeded". A PARTIAL publish is the case that matters: when
+    # some packages reach npm and others do not, `changesets/action` exits non-zero, so the publish job goes
+    # red — but the packages that DID publish are on the registry immutably and still need their tag and
+    # Release. Under a plain `needs:` this job would be skipped and they would get neither, which is worse
+    # than the inline behaviour this split replaced. The outputs are still set (setOutput runs before the
+    # action exits), and `publishedPackages` lists only what genuinely published, so the ordering guarantee
+    # holds either way: a Release object can still only ever describe a version that really reached npm.
+    if: ${{ !cancelled() && vars.RELEASE_ENABLED == 'true' && needs.publish.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create tags + release objects; NOT granted to the job that publishes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags are pushed from here, so the tag objects need real history
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      # One tag + one Release per published package, named exactly as `changesets/action` would have
+      # (`<name>@<version>`), with notes lifted from that package's CHANGELOG by the same script the
+      # publish job already used as a pre-flight — so the two cannot disagree about whether notes exist.
+      - name: Tag and release each published package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ needs.publish.outputs.publishedPackages }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=$(printf '%s' "$PUBLISHED" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')||'[]').length")
+          if [ "$count" -eq 0 ]; then
+            echo "::error::publish reported success but named no packages — refusing to cut releases for nothing"
+            exit 1
+          fi
+
+          # EVERY step below is idempotent, and one failure does not strand the packages after it.
+          #
+          # This job runs when a publish partially failed, which is exactly when it is most likely to fail
+          # partway itself — and the npm side is already immutable by then, so the ONLY recovery is to
+          # re-run this. An earlier version guarded `git tag` but not `gh release create`: on a re-run the
+          # first already-released package returned HTTP 422 `already_exists`, `set -e` killed the step,
+          # and every package after it was never reached. The job could not be driven to completion at all.
+          #
+          # `done < <(...)` rather than a pipe: a piped `while` runs in a SUBSHELL, so `fail` set inside it
+          # would be discarded and the step would exit 0 having reported errors.
+          fail=0
+          while read -r name version; do
+            tag="$name@$version"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "  tag $tag already exists — leaving it alone"
+            elif ! { git tag "$tag" && git push origin "$tag"; }; then
+              echo "::error::could not push tag $tag"
+              fail=1
+              continue
+            fi
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "  release $tag already exists — leaving it alone"
+              continue
+            fi
+            if ! node scripts/release-notes.mjs "$name" "$version" > /tmp/notes.md; then
+              echo "::error::$tag published to npm but has no CHANGELOG section, so its Release cannot be cut"
+              fail=1
+              continue
+            fi
+            prerelease=()
+            case "$version" in *-*) prerelease=(--prerelease) ;; esac # 1.0.0-rc.1 must not become "Latest"
+            if ! gh release create "$tag" --title "$tag" --notes-file /tmp/notes.md --verify-tag "${prerelease[@]}"; then
+              echo "::error::could not create the GitHub Release for $tag"
+              fail=1
+              continue
+            fi
+            echo "  released $tag"
+            # Optional fan-out (README → Distribution). A Release created with the workflow token starts no
+            # workflows, but a dispatch does: add `actions: write` to this job's permissions and uncomment.
+            # gh workflow run distribute.yml -f tag="$tag"
+          done < <(printf '%s' "$PUBLISHED" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).map(p=>p.name+' '+p.version).join('\n')")
+          [ "$fail" -eq 0 ] || exit 1

@@ -1,0 +1,36 @@
+version: 2
+updates:
+  # npm deps — monthly + grouped (weekly is too noisy)
+  - package-ecosystem: npm
+    directories:
+      - /
+      - /packages/openchameleon
+      - /packages/s3
+      - /packages/cli
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      npm-all:
+        patterns: ['*']
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1 only; raise this once it supports a newer one.
+      - dependency-name: typescript
+        versions: ['>=6.1.0']
+      # @types/node tracks the oldest Node the package supports (engines.node), not the newest Node.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  # GitHub Actions — monthly + grouped
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      actions-all:
+        patterns: ['*']
