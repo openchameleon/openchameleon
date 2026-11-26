@@ -1,0 +1,83 @@
+{
+  "name": "openchameleon",
+  "version": "0.0.0",
+  "description": "Open-source, server-side-first A/B/n experimentation for Node.js — deterministic assignment, correct-by-construction exposure, zero infrastructure.",
+  "keywords": [
+    "ab-testing",
+    "a-b-testing",
+    "experimentation",
+    "experiments",
+    "feature-experiments",
+    "split-testing",
+    "multivariate",
+    "server-side",
+    "variations",
+    "bucketing",
+    "feature-flags",
+    "s3",
+    "node",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "author": "Sharvil Kadam",
+  "homepage": "https://github.com/openchameleon/openchameleon#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openchameleon/openchameleon.git"
+  },
+  "bugs": {
+    "url": "https://github.com/openchameleon/openchameleon/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./adapter-kit": {
+      "import": {
+        "types": "./dist/adapter-kit.d.ts",
+        "default": "./dist/adapter-kit.js"
+      },
+      "require": {
+        "types": "./dist/adapter-kit.d.cts",
+        "default": "./dist/adapter-kit.cjs"
+      }
+    },
+    "./testing": {
+      "import": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "require": {
+        "types": "./dist/testing.d.cts",
+        "default": "./dist/testing.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "vectors:write": "OPENCHAMELEON_WRITE_VECTORS=1 vitest run tests/conformance/conformance.test.ts",
+    "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept"
+  }
+}

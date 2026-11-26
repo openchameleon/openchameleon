@@ -1,0 +1,59 @@
+{
+  "name": "@openchameleon/s3",
+  "version": "0.0.0",
+  "description": "Amazon S3 storage adapter for OpenChameleon: reads and writes experiment configuration in a bucket you own, with a condition on every write.",
+  "license": "Apache-2.0",
+  "author": "Sharvil Kadam",
+  "homepage": "https://github.com/openchameleon/openchameleon#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openchameleon/openchameleon.git",
+    "directory": "packages/s3"
+  },
+  "bugs": {
+    "url": "https://github.com/openchameleon/openchameleon/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test:s3:minio": "node scripts/minio-conformance.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1167.0"
+  },
+  "peerDependencies": {
+    "openchameleon": "workspace:^"
+  },
+  "devDependencies": {
+    "openchameleon": "workspace:^"
+  }
+}

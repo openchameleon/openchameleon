@@ -1,0 +1,24 @@
+# pnpm 12 reads its own settings here; it ignores them in .npmrc.
+
+packages:
+  - 'packages/*'
+
+# Let releases cool down for 7 days before we pick them up (supply-chain hygiene), as the release template says.
+# Strict: an install that would need a younger version fails, instead of pnpm exempting that version on its own.
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
+
+# Fail loudly rather than silently hoisting.
+shamefullyHoist: false
+
+# A script run (`pnpm run ...`) first checks node_modules matches the lockfile and fails if it does not,
+# rather than running against a stale install.
+verifyDepsBeforeRun: error
+
+# Reproducible installs.
+preferFrozenLockfile: true
+
+# No dependency may run install scripts. esbuild's postinstall only optimizes its binary, which
+# comes from its platform package anyway.
+allowBuilds:
+  esbuild: false

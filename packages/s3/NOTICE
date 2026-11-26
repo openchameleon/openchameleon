@@ -1,0 +1,12 @@
+OpenChameleon (openchameleon)
+Copyright 2026 Sharvil Kadam
+
+This product includes software developed as an open-source project.
+Licensed under the Apache License, Version 2.0 (the "License"); see the LICENSE
+file. You may obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+OpenChameleon is a server-side A/B/n experimentation library. It stores experiment
+configuration in cloud object storage (e.g. Amazon S3) and serves variation
+assignments from memory at runtime.

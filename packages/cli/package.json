@@ -1,0 +1,56 @@
+{
+  "name": "@openchameleon/cli",
+  "version": "0.0.0",
+  "description": "Command-line tool for OpenChameleon: list, show, validate, create, update, the lifecycle verbs, swap, init and import.",
+  "license": "Apache-2.0",
+  "author": "Sharvil Kadam",
+  "homepage": "https://github.com/openchameleon/openchameleon#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openchameleon/openchameleon.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/openchameleon/openchameleon/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "openchameleon": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsup",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openchameleon/s3": "workspace:^",
+    "openchameleon": "workspace:^"
+  }
+}
