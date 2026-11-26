@@ -1,0 +1,55 @@
+import { ValidationError } from './errors.js'
+
+/** The grammar for instance, experiment and arm names: they become storage keys and file names. */
+export const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** True when `value` is a string that matches {@link NAME_PATTERN}. */
+export function isValidName(value: unknown): value is string {
+  return typeof value === 'string' && NAME_PATTERN.test(value)
+}
+
+/**
+ * Throw `INVALID_NAME` unless `value` matches the name grammar. `what` says which kind of name it
+ * is ("experiment", "variation", ...); the message never repeats the value.
+ */
+export function assertValidName(value: unknown, what: string): asserts value is string {
+  if (!isValidName(value)) {
+    throw new ValidationError(
+      'INVALID_NAME',
+      `a ${what} name must be 1 to 64 characters, start with a lowercase letter or digit, and use only lowercase letters, digits, '_' and '-'`,
+    )
+  }
+}
+
+/** True for a C0 control (U+0000 to U+001F), DEL (U+007F) or a C1 control (U+0080 to U+009F). */
+function isControl(code: number): boolean {
+  return code <= 0x1f || (code >= 0x7f && code <= 0x9f)
+}
+
+/** True when `value` is a string with no control character. It may be empty. */
+export function isTextWithoutControls(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  for (let i = 0; i < value.length; i++) {
+    if (isControl(value.charCodeAt(i))) return false
+  }
+  return true
+}
+
+/** True when `value` is a non-empty string with no control character. */
+export function isNonEmptyText(value: unknown): value is string {
+  return isTextWithoutControls(value) && value.length > 0
+}
+
+/**
+ * The canonical form of a well-formed locale tag, or `null` when the tag is not well-formed. A tag
+ * is well-formed when `Intl.getCanonicalLocales` accepts it and returns exactly one tag.
+ */
+export function canonicalLocale(tag: unknown): string | null {
+  if (typeof tag !== 'string') return null
+  try {
+    // For one string, this gives exactly one tag or throws.
+    return Intl.getCanonicalLocales(tag)[0] ?? null
+  } catch {
+    return null
+  }
+}
