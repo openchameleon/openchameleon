@@ -1,0 +1,1074 @@
+import { fork, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import type * as RealFs from 'node:fs'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  symlink,
+  readdir,
+  truncate,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
+import type * as RealFsPromises from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { probeKey } from '@/storage/adapter-kit.js'
+import { file } from '@/storage/file-adapter.js'
+import { conformanceChecks, probeStaleWrite } from '@/testing/index.js'
+
+// Lets a test make `lstat` report a stale answer for one path, as if the file changed after it.
+const staleLstat = vi.hoisted(() => ({
+  paths: new Map<string, { isFile: () => boolean; size: number; dev: number; ino: number }>(),
+  noFollowOff: false,
+  // Names `readdir` reports as regular files, as if they were regular files when it listed the folder.
+  direntFiles: new Set<string>(),
+  // A writer that replaces `path` by rename after each of the first `wrongFor` opens: the `lstat`
+  // that follows such an open names another inode than the handle. `opens` counts opens of `path`.
+  replaced: null as { path: string; wrongFor: number; opens: number } | null,
+  // Runs once, right after the next `stat` of `path` answers: another writer acting in the gap
+  // between this writer judging a lock and acting on it.
+  afterStat: null as { path: string; run: () => Promise<void> } | null,
+  // Runs once, right after the next rename away from `from` completes.
+  afterRename: null as { from: string; run: () => Promise<void> } | null,
+  // Makes every `link` fail with this code, as on a filesystem without hard links.
+  linkFails: null as string | null,
+  // Makes every exclusive create (`O_EXCL`) of `path` fail with this code, the folder staying writable.
+  exclusiveCreateFails: null as { path: string; code: string } | null,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof RealFsPromises>()
+  return {
+    ...real,
+    readdir: (async (path: string, ...rest: unknown[]) => {
+      const entries = await (real.readdir as (...args: unknown[]) => Promise<unknown[]>)(
+        path,
+        ...rest,
+      )
+      return entries.map((entry) =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        staleLstat.direntFiles.has((entry as { name: string }).name)
+          ? Object.assign(Object.create(entry), { isFile: () => true })
+          : entry,
+      )
+    }) as typeof real.readdir,
+    stat: (async (path: string, ...rest: unknown[]) => {
+      const answer = await (real.stat as (...args: unknown[]) => Promise<RealFs.Stats>)(
+        path,
+        ...rest,
+      )
+      const hook = staleLstat.afterStat
+      if (hook?.path === path) {
+        staleLstat.afterStat = null
+        await hook.run()
+      }
+      return answer
+    }) as typeof real.stat,
+    rename: (async (from: string, to: string) => {
+      await real.rename(from, to)
+      const hook = staleLstat.afterRename
+      if (hook?.from === from) {
+        staleLstat.afterRename = null
+        await hook.run()
+      }
+    }) as typeof real.rename,
+    link: (async (existing: string, created: string) => {
+      if (staleLstat.linkFails !== null) {
+        throw Object.assign(new Error('link refused'), { code: staleLstat.linkFails })
+      }
+      await real.link(existing, created)
+    }) as typeof real.link,
+    open: (async (path: string, ...rest: unknown[]) => {
+      if (staleLstat.replaced?.path === path) staleLstat.replaced.opens += 1
+      const refused = staleLstat.exclusiveCreateFails
+      const flags = rest[0]
+      if (
+        refused?.path === path &&
+        typeof flags === 'number' &&
+        (flags & real.constants.O_EXCL) !== 0
+      ) {
+        throw Object.assign(new Error('create refused'), { code: refused.code })
+      }
+      return (real.open as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof real.open,
+    lstat: (async (path: string, ...rest: unknown[]) => {
+      const answer =
+        staleLstat.paths.get(path) ??
+        (await (real.lstat as (...args: unknown[]) => Promise<RealFs.Stats>)(path, ...rest))
+      const swap = staleLstat.replaced
+      return swap?.path === path && swap.opens >= 1 && swap.opens <= swap.wrongFor
+        ? Object.assign(Object.create(answer), { ino: answer.ino + 1 })
+        : answer
+    }) as typeof real.lstat,
+  }
+})
+
+// Lets a test make the platform look like one without `O_NOFOLLOW`.
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof RealFs>()
+  const constants = { ...real.constants }
+  Object.defineProperty(constants, 'O_NOFOLLOW', {
+    get: () => (staleLstat.noFollowOff ? undefined : real.constants.O_NOFOLLOW),
+  })
+  return { ...real, constants }
+})
+
+// Makes `lstat` of `path` answer "a regular file of this size" with the device and inode of `like`
+// (by default `path` itself), as if the path still held the file the listing first looked at.
+async function stale(path: string, size: number, like: string = path): Promise<void> {
+  const { dev, ino } = await stat(like)
+  staleLstat.paths.set(path, { isFile: () => true, size, dev, ino })
+}
+
+const encoder = new TextEncoder()
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+
+const folders: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'openchameleon-file-'))
+  folders.push(dir)
+  return dir
+}
+afterEach(async () => {
+  staleLstat.paths.clear()
+  staleLstat.noFollowOff = false
+  staleLstat.direntFiles.clear()
+  staleLstat.replaced = null
+  staleLstat.afterStat = null
+  staleLstat.afterRename = null
+  staleLstat.linkFails = null
+  staleLstat.exclusiveCreateFails = null
+  for (const dir of folders.splice(0)) {
+    await chmod(dir, 0o755).catch(() => undefined)
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('the file adapter passes the conformance suite', () => {
+  for (const check of conformanceChecks(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'openchameleon-conformance-'))
+    return { adapter: file({ dir }), cleanup: () => rm(dir, { recursive: true }) }
+  })) {
+    it(check.name, check.run)
+  }
+
+  it('passes the stale-write probe, with the probe file ignored by listings', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    expect(await probeStaleWrite(adapter)).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual(['.openchameleon-init'])
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [] })
+  })
+})
+
+describe('versions', () => {
+  it('are the SHA-256 of the file bytes, lowercase hex, in read, write and list', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const written = await adapter.write('a.json', encoder.encode('{"a":1}'))
+    expect(written).toEqual({ ok: true, version: sha256('{"a":1}') })
+    expect(await readFile(join(dir, 'a.json'), 'utf8')).toBe('{"a":1}')
+    const read = await adapter.read('a.json', { maxBytes: 100 })
+    expect(read).toMatchObject({ ok: true, status: 'found', version: sha256('{"a":1}') })
+    expect(await adapter.list('')).toEqual({
+      ok: true,
+      entries: [{ key: 'a.json', version: sha256('{"a":1}') }],
+    })
+  })
+
+  it('are the only capability: conditional writes', () => {
+    expect(file({ dir: tmpdir() }).capabilities).toEqual({ conditionalWrites: true })
+  })
+})
+
+describe('what a listing drops (musts the suite cannot reach)', () => {
+  it('keeps only instance documents at the top of the folder', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('good.json', encoder.encode('{}'))
+    await mkdir(join(dir, 'nested'))
+    await writeFile(join(dir, 'nested', 'inner.json'), '{}')
+    await mkdir(join(dir, 'folder.json'))
+    await writeFile(join(dir, 'good.json.lock'), '')
+    await writeFile(join(dir, '.good.json.1234.tmp'), '{}')
+    await writeFile(join(dir, 'notes.txt'), 'x')
+    await writeFile(join(dir, 'good.json.bak'), 'x')
+    await writeFile(join(dir, 'Upper.json'), '{}')
+    await writeFile(join(dir, probeKey()), 'probe')
+    const listing = await adapter.list('')
+    expect(listing).toEqual({
+      ok: true,
+      entries: [{ key: 'good.json', version: sha256('{}') }],
+      skipped: ['folder.json'],
+    })
+  })
+
+  it('answers failed for any prefix but the empty one', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    for (const prefix of ['docs', 'docs/', '/', '..', 'a/b']) {
+      expect(await adapter.list(prefix)).toEqual({ ok: false, kind: 'failed' })
+    }
+  })
+})
+
+describe('a listing names the instance documents it skips because they are not regular files', () => {
+  it('lists a symbolic link in skipped, never in entries, and never reads its target', async () => {
+    const dir = await tempDir()
+    const outside = await tempDir()
+    await writeFile(join(outside, 'secret.json'), '{"secret":true}')
+    await symlink(join(outside, 'secret.json'), join(dir, 'paywall.json'))
+    const adapter = file({ dir })
+    await adapter.write('onboarding.json', encoder.encode('{}'))
+    expect(await adapter.list('')).toEqual({
+      ok: true,
+      entries: [{ key: 'onboarding.json', version: sha256('{}') }],
+      skipped: ['paywall.json'],
+    })
+  })
+
+  it('lists a link to a missing target too', async () => {
+    const dir = await tempDir()
+    await symlink(join(dir, 'nowhere.json'), join(dir, 'paywall.json'))
+    expect(await file({ dir }).list('')).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['paywall.json'],
+    })
+  })
+
+  it('sets no skipped field for a folder of regular files', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('paywall.json', encoder.encode('{}'))
+    await writeFile(join(dir, 'notes.txt'), 'x')
+    const listing = await adapter.list('')
+    expect(listing).toEqual({
+      ok: true,
+      entries: [{ key: 'paywall.json', version: sha256('{}') }],
+    })
+    expect('skipped' in listing).toBe(false)
+  })
+
+  it('does not name a link whose name is not an instance key', async () => {
+    const dir = await tempDir()
+    await symlink(join(dir, 'x'), join(dir, 'Upper.json'))
+    await symlink(join(dir, 'x'), join(dir, 'notes.txt'))
+    expect(await file({ dir }).list('')).toEqual({ ok: true, entries: [] })
+  })
+})
+
+describe('a listing never reads a file past the size cap', () => {
+  const GIB = 1024 ** 3
+
+  it('lists an oversized file by its size, without reading it, even past 2 GiB', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('good.json', encoder.encode('{}'))
+    await writeFile(join(dir, 'stray.json'), '')
+    await truncate(join(dir, 'stray.json'), 3 * GIB)
+    const started = Date.now()
+    const listing = await adapter.list('', { maxBytes: 1024 })
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(listing).toEqual({
+      ok: true,
+      entries: [
+        { key: 'good.json', version: sha256('{}') },
+        { key: 'stray.json', version: `oversize:${3 * GIB}` },
+      ],
+    })
+  })
+
+  it('gives an oversized file a version that is no content hash, and a read answers tooLarge', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'stray.json'), 'x'.repeat(2048))
+    const listing = await adapter.list('', { maxBytes: 1024 })
+    expect(listing).toEqual({
+      ok: true,
+      entries: [{ key: 'stray.json', version: 'oversize:2048' }],
+    })
+    expect(await adapter.read('stray.json', { maxBytes: 1024 })).toEqual({
+      ok: false,
+      kind: 'tooLarge',
+    })
+  })
+
+  it('answers unchanged, with no bytes, to a read of an oversized file that passes its listed version', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'stray.json'), 'x'.repeat(2048))
+    expect(
+      await adapter.read('stray.json', { ifNoneMatch: 'oversize:2048', maxBytes: 1024 }),
+    ).toEqual({ ok: true, status: 'unchanged', version: 'oversize:2048' })
+  })
+
+  it('answers tooLarge to an oversized file for any other ifNoneMatch, a content hash included', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const text = 'x'.repeat(2048)
+    await writeFile(join(dir, 'stray.json'), text)
+    for (const ifNoneMatch of [sha256(text), 'oversize:2047', 'oversize:1024', '']) {
+      expect(
+        await adapter.read('stray.json', { ifNoneMatch, maxBytes: 1024 }),
+        ifNoneMatch,
+      ).toEqual({
+        ok: false,
+        kind: 'tooLarge',
+      })
+    }
+  })
+
+  it('does not answer unchanged with the oversize version once the file fits the cap', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'stray.json'), 'x'.repeat(2048))
+    expect(
+      await adapter.read('stray.json', { ifNoneMatch: 'oversize:2048', maxBytes: 4096 }),
+    ).toMatchObject({
+      ok: true,
+      status: 'found',
+    })
+  })
+
+  it('keeps the real content hash for a file exactly at the cap, equal to the read version', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'edge.json'), 'x'.repeat(1024))
+    const listing = await adapter.list('', { maxBytes: 1024 })
+    const version = sha256('x'.repeat(1024))
+    expect(listing).toEqual({ ok: true, entries: [{ key: 'edge.json', version }] })
+    expect(await adapter.read('edge.json', { maxBytes: 1024 })).toMatchObject({
+      ok: true,
+      status: 'found',
+      version,
+    })
+  })
+
+  it('hashes every file as before when no cap is given', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'big.json'), 'x'.repeat(4096))
+    expect(await adapter.list('')).toEqual({
+      ok: true,
+      entries: [{ key: 'big.json', version: sha256('x'.repeat(4096)) }],
+    })
+  })
+})
+
+describe('a file that changes after the listing looked at it', () => {
+  it('lists a file that grew past the cap after the size check as oversize, having read only one byte past the cap', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'grown.json'), 'x'.repeat(4096))
+    await stale(join(dir, 'grown.json'), 10)
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [{ key: 'grown.json', version: 'oversize:1025' }],
+    })
+  })
+
+  it('answers tooLarge to a read of a file that grew past the cap after the size check', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'grown.json'), 'x'.repeat(4096))
+    await stale(join(dir, 'grown.json'), 10)
+    expect(await file({ dir }).read('grown.json', { maxBytes: 1024 })).toEqual({
+      ok: false,
+      kind: 'tooLarge',
+    })
+  })
+
+  it('answers unchanged, with no bytes, to a read of a file that grew past the cap when the version matches', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'grown.json'), 'x'.repeat(4096))
+    await stale(join(dir, 'grown.json'), 10)
+    expect(
+      await file({ dir }).read('grown.json', { maxBytes: 1024, ifNoneMatch: 'oversize:1025' }),
+    ).toEqual({ ok: true, status: 'unchanged', version: 'oversize:1025' })
+  })
+
+  it('answers tooLarge to a read of a file that grew past the cap when the version differs', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'grown.json'), 'x'.repeat(4096))
+    await stale(join(dir, 'grown.json'), 10)
+    expect(
+      await file({ dir }).read('grown.json', { maxBytes: 1024, ifNoneMatch: 'oversize:4096' }),
+    ).toEqual({ ok: false, kind: 'tooLarge' })
+  })
+
+  it('does not follow a file swapped for a symbolic link after the check, in a listing or a read', async () => {
+    const dir = await tempDir()
+    const outside = await tempDir()
+    await writeFile(join(outside, 'secret.json'), 'secret')
+    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+    await stale(join(dir, 'x.json'), 6, join(outside, 'secret.json'))
+    const adapter = file({ dir })
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['x.json'],
+    })
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
+  })
+
+  it('does not hash or serve a file swapped for a folder after the check', async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, 'x.json'))
+    staleLstat.direntFiles.add('x.json')
+    await stale(join(dir, 'x.json'), 6)
+    const adapter = file({ dir })
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['x.json'],
+    })
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
+  })
+
+  it('refuses a file swapped for a link after the check where the platform has no O_NOFOLLOW', async () => {
+    staleLstat.noFollowOff = true
+    const dir = await tempDir()
+    const outside = await tempDir()
+    await writeFile(join(outside, 'secret.json'), 'secret')
+    await writeFile(join(outside, 'original.json'), 'orig')
+    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+    await stale(join(dir, 'x.json'), 6, join(outside, 'original.json'))
+    const adapter = file({ dir })
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['x.json'],
+    })
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
+  })
+  it('does not hash or serve a file swapped for a device after the check', async () => {
+    staleLstat.noFollowOff = true
+    staleLstat.direntFiles.add('x.json')
+    const dir = await tempDir()
+    await symlink('/dev/null', join(dir, 'x.json'))
+    await stale(join(dir, 'x.json'), 0, '/dev/null')
+    const adapter = file({ dir })
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['x.json'],
+    })
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
+  })
+
+  it('reads again when a writer replaced the file between the open and the check', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'x.json'), 'real')
+    const adapter = file({ dir })
+    const path = join(dir, 'x.json')
+    staleLstat.replaced = { path, wrongFor: 1, opens: 0 }
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [{ key: 'x.json', version: sha256('real') }],
+    })
+    staleLstat.replaced = { path, wrongFor: 1, opens: 0 }
+    const read = await adapter.read('x.json', { maxBytes: 1024 })
+    expect(read).toMatchObject({ ok: true, version: sha256('real') })
+    expect(staleLstat.replaced.opens).toBe(2)
+  })
+
+  it('refuses a file that is replaced again on every attempt, after a bounded number of opens', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'x.json'), 'real')
+    const adapter = file({ dir })
+    const path = join(dir, 'x.json')
+    staleLstat.replaced = { path, wrongFor: Infinity, opens: 0 }
+    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+      ok: true,
+      entries: [],
+      skipped: ['x.json'],
+    })
+    expect(staleLstat.replaced.opens).toBe(6)
+    staleLstat.replaced = { path, wrongFor: Infinity, opens: 0 }
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
+    expect(staleLstat.replaced.opens).toBe(6)
+  })
+})
+
+describe('keys the adapter must refuse', () => {
+  it('answer failed for read and write and create nothing', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const foreign = [
+      'nested/x.json',
+      '../x.json',
+      'x.json.lock',
+      'x.txt',
+      'Upper.json',
+      'docs/x.json',
+      '/abs.json',
+      '',
+      '.json',
+      '.openchameleon-init.lock',
+      'x.json\0',
+    ]
+    for (const key of foreign) {
+      expect(await adapter.read(key, { maxBytes: 100 }), key).toEqual({ ok: false, kind: 'failed' })
+      expect(await adapter.write(key, encoder.encode('x')), key).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+      expect(await adapter.write(key, encoder.encode('x'), 'v'), key).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+    }
+    expect(await readdir(dir)).toEqual([])
+    expect(await readdir(join(dir, '..')).then((names) => names.includes('x.json'))).toBe(false)
+  })
+})
+
+describe('the lock', () => {
+  it('a fresh lock makes the write answer conflict and is left alone', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await writeFile(join(dir, 'a.json.lock'), '')
+    expect(await adapter.write('a.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect((await readdir(dir)).sort()).toEqual(['a.json.lock'])
+  })
+
+  // The adapter reads `Date.now()`: the clock is pinned so the ages are exact, not a race with the wall clock.
+  const NOW = Date.UTC(2026, 10, 28, 12, 0, 0)
+  const agedLock = async (dir: string, ageMs: number): Promise<void> => {
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const mtime = new Date(NOW - ageMs)
+    await utimes(lock, mtime, mtime)
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('a lock exactly 10 seconds old is stale: it is broken and the write succeeds', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await agedLock(dir, 10_000)
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    expect(await adapter.write('a.json', encoder.encode('x'))).toMatchObject({ ok: true })
+    expect(await readdir(dir)).toEqual(['a.json'])
+  })
+
+  it('a stale lock (older than 10 seconds) is broken and the write succeeds', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await agedLock(dir, 11_000)
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    expect(await adapter.write('a.json', encoder.encode('x'))).toMatchObject({ ok: true })
+    expect(await readdir(dir)).toEqual(['a.json'])
+  })
+
+  it('a lock just under 10 seconds old (9.999 s) is still respected', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await agedLock(dir, 9_999)
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    expect(await adapter.write('a.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect((await readdir(dir)).sort()).toEqual(['a.json.lock'])
+  })
+
+  it('a second writer judging the same stale lock cannot remove the fresh lock the first one made', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    // Writer B has judged the stale lock. Before it acts, writer A breaks it and takes a fresh one.
+    let fresh: { dev: number; ino: number } | null = null
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        await rm(lock)
+        await writeFile(lock, 'A')
+        const { dev, ino } = await stat(lock)
+        fresh = { dev, ino }
+      },
+    }
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    // A's lock is still in place, the same file, and B left nothing behind.
+    expect(await readdir(dir)).toEqual(['a.json.lock'])
+    expect(await readFile(lock, 'utf8')).toBe('A')
+    const { dev, ino } = await stat(lock)
+    expect({ dev, ino }).toEqual(fresh)
+  })
+
+  it('a fresh lock that reuses the judged lock device and inode is told apart by its modification time', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    // Writer A's fresh lock gets the same device and inode as the stale one (a filesystem that
+    // reuses a just-freed inode number): rewriting the file in place keeps both and makes it newer.
+    let before: { dev: number; ino: number } | null = null
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        const { dev, ino } = await stat(lock)
+        before = { dev, ino }
+        await writeFile(lock, 'A')
+      },
+    }
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    // A's lock is still at the lock path, the same device and inode, and nothing was left behind.
+    expect(await readdir(dir)).toEqual(['a.json.lock'])
+    expect(await readFile(lock, 'utf8')).toBe('A')
+    const { dev, ino } = await stat(lock)
+    expect({ dev, ino }).toEqual(before)
+  })
+
+  it('a third writer that takes the lock while the breaker holds the fresh one aside is not overwritten', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    // Writer A breaks the stale lock and takes a fresh one before B acts.
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        await rm(lock)
+        await writeFile(lock, 'A')
+      },
+    }
+    // Writer C creates the lock in the instant after B moved A's fresh lock aside.
+    let third: { dev: number; ino: number } | null = null
+    staleLstat.afterRename = {
+      from: lock,
+      run: async () => {
+        await writeFile(lock, 'C')
+        const { dev, ino } = await stat(lock)
+        third = { dev, ino }
+      },
+    }
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(await readdir(dir)).toEqual(['a.json.lock'])
+    expect(await readFile(lock, 'utf8')).toBe('C')
+    const { dev, ino } = await stat(lock)
+    expect({ dev, ino }).toEqual(third)
+  })
+
+  it('without hard links, the fresh lock it moved aside is replaced by a lock at the path, not lost', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        await rm(lock)
+        await writeFile(lock, 'A')
+      },
+    }
+    staleLstat.linkFails = 'EPERM'
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    // A lock is back at the path and the moved file is gone.
+    expect(await readdir(dir)).toEqual(['a.json.lock'])
+    // A writer arriving now still finds a lock.
+    staleLstat.linkFails = null
+    expect(await adapter.write('a.json', encoder.encode('D'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+  })
+
+  it('without hard links, a failed re-create leaves the moved lock in place and the write fails', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        await rm(lock)
+        await writeFile(lock, 'A')
+      },
+    }
+    // Once the lock is moved aside, only the exclusive create of the lock fails; the folder stays
+    // writable, so a removal of the moved file would succeed if the code attempted one.
+    staleLstat.afterRename = {
+      from: lock,
+      run: async () => {
+        staleLstat.exclusiveCreateFails = { path: lock, code: 'EACCES' }
+      },
+    }
+    staleLstat.linkFails = 'EPERM'
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    const left = (await readdir(dir)).filter((name) => name.includes('.stale-'))
+    expect(left).toHaveLength(1)
+    expect(await readFile(join(dir, left[0] as string), 'utf8')).toBe('A')
+  })
+
+  it('a moved lock copy the holder swept before it was inspected means the lock is busy', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    staleLstat.afterStat = {
+      path: lock,
+      run: async () => {
+        await rm(lock)
+        await writeFile(lock, 'A')
+      },
+    }
+    // The lock holder's sweep removes the moved copy right after the rename.
+    staleLstat.afterRename = {
+      from: lock,
+      run: async () => {
+        for (const name of await readdir(dir)) {
+          if (name.includes('.stale-')) await rm(join(dir, name))
+        }
+      },
+    }
+    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+  })
+
+  it('sweeps the copy of a lock a dead breaker left, once it is old, and keeps a recent one', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const old = join(dir, '.a.json.lock.stale-old')
+    const recent = join(dir, '.a.json.lock.stale-recent')
+    await writeFile(old, '')
+    await writeFile(recent, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(old, past, past)
+    expect(await adapter.write('a.json', encoder.encode('x'))).toMatchObject({ ok: true })
+    expect((await readdir(dir)).sort()).toEqual(['.a.json.lock.stale-recent', 'a.json'])
+  })
+
+  it('a lock that is gone when the stale one is renamed lets the create decide', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    // Another writer broke the stale lock and finished before this one acts.
+    staleLstat.afterStat = { path: lock, run: () => rm(lock) }
+    expect(await adapter.write('a.json', encoder.encode('x'))).toMatchObject({ ok: true })
+    expect(await readdir(dir)).toEqual(['a.json'])
+  })
+
+  it('leaves no lock or temporary file after a success, a conflict or a failure', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const created = await adapter.write('a.json', encoder.encode('1'))
+    expect(created.ok).toBe(true)
+    expect(await readdir(dir)).toEqual(['a.json'])
+    expect(await adapter.write('a.json', encoder.encode('2'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(await readdir(dir)).toEqual(['a.json'])
+    expect(await adapter.write('a.json', encoder.encode('2'), 'wrong')).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(await readdir(dir)).toEqual(['a.json'])
+    // A folder where the document should be makes the compare step fail: a simulated failure.
+    await mkdir(join(dir, 'b.json'))
+    expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'failed',
+    })
+    expect((await readdir(dir)).sort()).toEqual(['a.json', 'b.json'])
+  })
+
+  it('two writes started together in one process: one wins, the other answers conflict, never failed', async () => {
+    for (let round = 0; round < 20; round += 1) {
+      const dir = await tempDir()
+      const adapter = file({ dir })
+      const results = await Promise.all([
+        adapter.write('r.json', encoder.encode('a')),
+        adapter.write('r.json', encoder.encode('b')),
+        adapter.write('r.json', encoder.encode('c')),
+      ])
+      expect(results.filter((r) => r.ok)).toHaveLength(1)
+      expect(results.filter((r) => !r.ok && r.kind === 'conflict')).toHaveLength(2)
+      expect(await readdir(dir)).toEqual(['r.json'])
+    }
+  })
+})
+
+describe('a size limit that is not a positive integer', () => {
+  const BAD = [NaN, -1, 0, 1.5, -Infinity, Infinity, '10' as unknown as number]
+
+  it('read answers failed for any such maxBytes, and a valid one still reads', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('doc.json', encoder.encode('0123456789'))
+    for (const maxBytes of BAD) {
+      expect(await adapter.read('doc.json', { maxBytes })).toEqual({ ok: false, kind: 'failed' })
+    }
+    expect(await adapter.read('doc.json', { maxBytes: 10 })).toMatchObject({ ok: true })
+  })
+
+  it('read answers failed when no options are given', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('doc.json', encoder.encode('0123456789'))
+    const bare = adapter.read as unknown as (key: string, options?: null) => Promise<unknown>
+    expect(await bare('doc.json')).toEqual({ ok: false, kind: 'failed' })
+    expect(await bare('doc.json', undefined)).toEqual({ ok: false, kind: 'failed' })
+    expect(await bare('doc.json', null)).toEqual({ ok: false, kind: 'failed' })
+  })
+
+  it('accepts the largest safe integer and refuses the first unsafe one', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('doc.json', encoder.encode('0123456789'))
+    expect(await adapter.read('doc.json', { maxBytes: Number.MAX_SAFE_INTEGER })).toMatchObject({
+      ok: true,
+    })
+    expect(await adapter.list('', { maxBytes: Number.MAX_SAFE_INTEGER })).toMatchObject({
+      ok: true,
+    })
+    expect(await adapter.read('doc.json', { maxBytes: 2 ** 53 })).toEqual({
+      ok: false,
+      kind: 'failed',
+    })
+    expect(await adapter.list('', { maxBytes: 2 ** 53 })).toEqual({ ok: false, kind: 'failed' })
+  })
+
+  it('list answers failed for any such maxBytes, but accepts none and Infinity', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('doc.json', encoder.encode('0123456789'))
+    for (const maxBytes of [NaN, -1, 0, 1.5, -Infinity, '10' as unknown as number]) {
+      expect(await adapter.list('', { maxBytes })).toEqual({ ok: false, kind: 'failed' })
+    }
+    expect(await adapter.list('', {})).toMatchObject({ ok: true })
+    expect(await adapter.list('', { maxBytes: Infinity })).toMatchObject({ ok: true })
+    expect(await adapter.list('', { maxBytes: 10 })).toMatchObject({ ok: true })
+  })
+})
+
+describe('reading', () => {
+  it('answers tooLarge from the size alone, without reading the file', async () => {
+    if (isRoot) return
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('big.json', encoder.encode('0123456789'))
+    // With no permission to read the file, any attempt to read it would answer accessDenied.
+    await chmod(join(dir, 'big.json'), 0o000)
+    expect(await adapter.read('big.json', { maxBytes: 9 })).toEqual({ ok: false, kind: 'tooLarge' })
+    expect(await adapter.read('big.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+  })
+
+  it('answers notFound for a missing file in an existing folder', async () => {
+    const dir = await tempDir()
+    expect(await file({ dir }).read('missing.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'notFound',
+    })
+  })
+})
+
+describe('failure kinds', () => {
+  it('a missing folder is unreachable for read, write and list', async () => {
+    const dir = join(await tempDir(), 'does-not-exist')
+    const adapter = file({ dir })
+    expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'unreachable',
+    })
+    expect(await adapter.write('a.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'unreachable',
+    })
+    expect(await adapter.list('')).toEqual({ ok: false, kind: 'unreachable' })
+    expect(await readdir(join(dir, '..'))).toEqual([])
+  })
+
+  it('a path that is a file, not a folder, is unreachable', async () => {
+    const dir = await tempDir()
+    const notDir = join(dir, 'plain-file')
+    await writeFile(notDir, 'x')
+    const adapter = file({ dir: notDir })
+    expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'unreachable',
+    })
+    expect(await adapter.write('a.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'unreachable',
+    })
+    expect(await adapter.list('')).toEqual({ ok: false, kind: 'unreachable' })
+  })
+
+  it.skipIf(isRoot)(
+    'permission denied is accessDenied (skipped when running as root)',
+    async () => {
+      const dir = await tempDir()
+      const adapter = file({ dir })
+      await adapter.write('a.json', encoder.encode('x'))
+      await chmod(join(dir, 'a.json'), 0o000)
+      expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
+        ok: false,
+        kind: 'accessDenied',
+      })
+      await chmod(join(dir, 'a.json'), 0o644)
+      await chmod(dir, 0o555)
+      expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
+        ok: false,
+        kind: 'accessDenied',
+      })
+      expect(await readdir(dir)).toEqual(['a.json'])
+      await chmod(dir, 0o000)
+      expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
+    },
+  )
+
+  it.skipIf(isRoot)('an unreadable document makes the listing answer accessDenied', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('a.json', encoder.encode('x'))
+    await chmod(join(dir, 'a.json'), 0o000)
+    expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
+  })
+})
+
+describe('read refuses what is not a regular file', () => {
+  it('a symbolic link is refused and its target is never read', async () => {
+    const dir = await tempDir()
+    const outside = await tempDir()
+    await writeFile(join(outside, 'secret.json'), 'secret')
+    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+    expect(await file({ dir }).read('x.json', { maxBytes: 100 })).toEqual({
+      ok: false,
+      kind: 'failed',
+    })
+  })
+
+  it('a folder named x.json is refused', async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, 'x.json'))
+    expect(await file({ dir }).read('x.json', { maxBytes: 100 })).toEqual({
+      ok: false,
+      kind: 'failed',
+    })
+  })
+})
+
+describe('a write sweeps temporary files left by a dead writer', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("removes this key's temp files at 10 seconds old and keeps one just under (9.999 s)", async () => {
+    const now = Date.UTC(2026, 10, 28, 12, 0, 0)
+    const dir = await tempDir()
+    const old = join(dir, '.a.json.11111111-old.tmp')
+    const fresh = join(dir, '.a.json.22222222-fresh.tmp')
+    const other = join(dir, '.b.json.33333333-other.tmp')
+    for (const p of [old, fresh, other]) await writeFile(p, 'x')
+    const stale = new Date(now - 10_000)
+    const justUnder = new Date(now - 9_999)
+    await utimes(old, stale, stale)
+    await utimes(fresh, justUnder, justUnder)
+    await utimes(other, stale, stale)
+    vi.useFakeTimers({ toFake: ['Date'], now })
+    expect(await file({ dir }).write('a.json', encoder.encode('{}'))).toMatchObject({ ok: true })
+    expect((await readdir(dir)).sort()).toEqual([
+      '.a.json.22222222-fresh.tmp',
+      '.b.json.33333333-other.tmp',
+      'a.json',
+    ])
+  })
+})
+
+describe('two concurrent writers lose no update', () => {
+  const increments = 40
+  const writers = 3
+  const hooks = fileURLToPath(new URL('../helpers/ts-register.mjs', import.meta.url))
+  const script = fileURLToPath(new URL('../helpers/file-adapter-writer.ts', import.meta.url))
+
+  it('separate processes each add 1 to a counter with read, write ifMatch and retry', async () => {
+    const dir = await tempDir()
+    await file({ dir }).write('counter.json', encoder.encode('{"counter":0}'))
+    const children: ChildProcess[] = []
+    try {
+      const reports = await Promise.all(
+        Array.from({ length: writers }, () => {
+          const child = fork(script, [dir, 'counter', String(increments)], {
+            execArgv: ['--experimental-strip-types', '--no-warnings', '--import', hooks],
+            stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+          })
+          children.push(child)
+          return new Promise<{ done: number; conflicts: number }>((resolve, reject) => {
+            let report: { done: number; conflicts: number } | undefined
+            child.on('message', (message) => {
+              report = message as { done: number; conflicts: number }
+            })
+            child.on('error', reject)
+            child.on('exit', (code) =>
+              report !== undefined && code === 0
+                ? resolve(report)
+                : reject(new Error(`writer exited with code ${String(code)}`)),
+            )
+          })
+        }),
+      )
+      expect(reports.map((r) => r.done)).toEqual(Array(writers).fill(increments))
+      const read = await file({ dir }).read('counter.json', { maxBytes: 100 })
+      if (!read.ok || read.status !== 'found') throw new Error('counter missing')
+      expect(JSON.parse(new TextDecoder().decode(read.bytes))).toEqual({
+        counter: writers * increments,
+      })
+      expect(await readdir(dir)).toEqual(['counter.json'])
+    } finally {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }
+    }
+  }, 30_000)
+})
