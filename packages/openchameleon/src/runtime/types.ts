@@ -1,0 +1,336 @@
+import type { ExperimentState, HistoryEntry } from '../core/history.js'
+import type { JsonValue } from '../core/json.js'
+import type { IStorageAdapter } from '../storage/adapter.js'
+
+/** The severity of a log line. */
+export type LogLevel = 'info' | 'warn' | 'error'
+
+/** The level of every log code the library writes. */
+export const LOG_LEVELS = {
+  EXPOSURES_NOT_RECORDED: 'warn',
+  REFRESH_FAILED: 'warn',
+  CONFIG_STALE: 'error',
+  CONFIG_RECOVERED: 'info',
+  DOCUMENT_REFUSED: 'error',
+  INVALID_PAYLOAD: 'error',
+  INVALID_ID: 'warn',
+  ON_EXPOSURE_FAILED: 'error',
+  HOOK_FAILED: 'error',
+} as const satisfies Record<string, LogLevel>
+
+/** The stable code on every log line. */
+export type LogCode = keyof typeof LOG_LEVELS
+
+/** The one object that follows the message on every log call. */
+export type LogFields = { readonly code: LogCode } & { readonly [field: string]: unknown }
+
+/** Where warnings and errors go: `console`, pino and winston fit as they are. */
+export interface Logger {
+  info(message: string, fields: LogFields): void
+  warn(message: string, fields: LogFields): void
+  error(message: string, fields: LogFields): void
+}
+
+/** What `onStart` receives: each instance's name and the hash of its document's bytes. */
+export interface StartInfo {
+  readonly instances: readonly { readonly name: string; readonly configVersion: string }[]
+}
+
+/** What `onRefresh` receives: the instances whose document changed or appeared, and those that went. */
+export interface RefreshInfo {
+  readonly changed: readonly string[]
+  readonly removed: readonly string[]
+}
+
+/** What `onError` receives: the same code and message as the log line; never an id or a payload. */
+export interface ErrorInfo {
+  readonly code: LogCode
+  readonly level: 'warn' | 'error'
+  /** The instance the line is about; absent for a line about the whole store. */
+  readonly instance?: string
+  readonly message: string
+}
+
+/** The three optional hooks. A hook that throws or rejects is caught and logged as `HOOK_FAILED`. */
+export interface Hooks {
+  readonly onStart?: (info: StartInfo) => unknown
+  readonly onRefresh?: (info: RefreshInfo) => unknown
+  readonly onError?: (info: ErrorInfo) => unknown
+}
+
+/**
+ * What `onExposure` receives: the record that a user was put in an arm and shown it. It never
+ * carries the payload, the locale or anything else about the user.
+ */
+export interface ExposureEvent {
+  /** The version of this event's shape. */
+  readonly schemaVersion: 1
+  /** The instance name. */
+  readonly instance: string
+  /** The experiment's key. */
+  readonly experiment: string
+  /** The arm the user was put in. */
+  readonly variation: string
+  /** What the experiment's ids identify: `user` by default. */
+  readonly unit: string
+  /** The id the caller passed, as the string the assignment used. */
+  readonly unitId: string
+  /** The experiment's revision the user saw. */
+  readonly revision: number
+  /** The SHA-256 hash of the instance document's bytes that decided it. */
+  readonly configVersion: string
+  /** The assignment algorithm's version. */
+  readonly algorithmVersion: number
+  /** ISO 8601 in UTC with milliseconds, from the library's clock. */
+  readonly timestamp: string
+  /**
+   * The same for every repeat of one exposure: a JSON array string of instance, experiment, arm and
+   * unit id. It has no revision, `configVersion` or time, so a payload fix is not a new exposure.
+   */
+  readonly exposureKey: string
+}
+
+/** What `create` takes. */
+export interface CreateOptions extends Hooks {
+  /** Where the documents live: any storage adapter. */
+  readonly storage: IStorageAdapter
+  /**
+   * Called when a user is put in a variation and shown it. Send it to your analytics.
+   */
+  readonly onExposure?: (event: ExposureEvent) => unknown
+  /** Where warnings and errors go; the console when absent. */
+  readonly logger?: Logger
+  /** How often the store is re-read, in milliseconds. Default 30,000; at most 715,827,882 (about 8 days). */
+  readonly refreshIntervalMs?: number
+  /** The largest document read, in bytes. Default 1,048,576. */
+  readonly maxDocumentBytes?: number
+  /**
+   * What `create` does when the store cannot be read at startup (`STORE_UNREACHABLE` or
+   * `STORE_ACCESS_DENIED`). `'fail-fast'` (the default) rejects. `'serve-defaults'` resolves
+   * anyway: every instance serves its default and records no exposure until a refresh reads the
+   * store, and `onStart` is called then. An invalid or newer document, and invalid options, still
+   * reject; any other value is a `RangeError`.
+   */
+  readonly startup?: 'fail-fast' | 'serve-defaults'
+}
+
+/** What `getInstance` takes. */
+export interface InstanceOptions<T> {
+  /** The payload served when no experiment is live; its shape is the shape stored payloads must have. */
+  readonly default: T
+  /**
+   * Your own check, which replaces the shape check: it must return exactly `true` for a payload
+   * that is acceptable, and the default must pass it. Throwing counts as failing.
+   */
+  readonly validate?: (payload: unknown) => payload is T
+}
+
+/** A value with every property, at any depth, read-only: what a frozen payload looks like. */
+export type DeepReadonly<T> = T extends (infer E)[]
+  ? readonly DeepReadonly<E>[]
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T
+
+/** What `getVariation` takes beside the id. */
+export interface GetVariationOptions {
+  /**
+   * A locale tag such as `es-MX`; absent or `null` means no locale. A string longer than 35
+   * characters is treated as no locale: the arm's base payload is served (no overlay), with no error and no log line.
+   */
+  readonly locale?: string | null
+  /** A QA override: serve this variation of this experiment, in any state a server holds. */
+  readonly force?: { readonly experiment: string; readonly variation: string }
+}
+
+/** What `getVariation` returns. It is never `null`. */
+export interface Variation<T> {
+  /** The variation's payload, or the default; deep-frozen. */
+  readonly data: DeepReadonly<T>
+  /** The variation the user is in, or `null` when the user is in no experiment. */
+  readonly variation: string | null
+  /** The experiment the user is in, or `null`. */
+  readonly experiment: string | null
+  /** `true` on a QA override; absent otherwise. A forced view is never an exposure. */
+  readonly forced?: true
+}
+
+// `ExperimentState` is where an experiment is in its life: draft, live, stopped or archived.
+// `HistoryEntry` is one recorded change: what, when, at which revision and, when given, by whom.
+export type { ExperimentState, HistoryEntry }
+
+/** An arm as a management call takes it: its name, its base payload and its locale overlays. */
+export interface ArmInput<T> {
+  readonly name: string
+  /** The payload; on an instance it must match the default's shape (or pass `validate`). */
+  readonly data: T
+  /** Locale tag to the overlay for it: only what differs from `data`, in the payload's own shape. */
+  readonly locales?: { readonly [tag: string]: JsonValue }
+}
+
+/** An arm as a management call returns it. */
+export interface ExperimentArm<T> {
+  readonly name: string
+  readonly data: DeepReadonly<T>
+  /** Every locale overlay as stored (not merged over the base); empty when there are none. */
+  readonly locales: { readonly [tag: string]: JsonValue }
+}
+
+/**
+ * An experiment as a management call returns it. The state and every time come from replaying the
+ * history, on each call; none is stored twice.
+ */
+export interface Experiment<T> {
+  readonly name: string
+  /** Free text for people; absent when the experiment has none. */
+  readonly label?: string
+  /** What the experiment's ids identify: `user` by default. */
+  readonly unit: string
+  readonly state: ExperimentState
+  /** Starts at 1; every payload or overlay change adds one. A label change does not. */
+  readonly revision: number
+  /** The earlier experiment this one continues, when it was created with `continueFrom`. */
+  readonly continueFrom?: string
+  /** Whole-number percentages, control first, as `createExperiment` took them. */
+  readonly splits: readonly number[]
+  readonly control: ExperimentArm<T>
+  readonly variations: readonly ExperimentArm<T>[]
+  /** ISO 8601 in UTC with milliseconds. */
+  readonly createdAt: string
+  /** The last change of any kind. */
+  readonly updatedAt: string
+  /** The last activation (a swap that made it live counts), or `null`. */
+  readonly activatedAt: string | null
+  /** The last deactivation (a swap that stopped it counts), or `null`. */
+  readonly deactivatedAt: string | null
+  /** Set only while the experiment is archived. */
+  readonly archivedAt: string | null
+  /** Every change, oldest first. */
+  readonly history: readonly HistoryEntry[]
+}
+
+/** Names an experiment on the instance. */
+export interface ExperimentRef {
+  readonly name: string
+}
+
+/** What `createExperiment` takes first: the experiment's name, and optionally its label and unit. */
+export interface ExperimentSpec extends ExperimentRef {
+  /** Free text for people: spaces, capitals, any language; it may repeat. */
+  readonly label?: string
+  /** What the ids identify; `user` when absent. */
+  readonly unit?: string
+}
+
+/** The last argument of every write. */
+export interface WriteOptions {
+  /** Who made the change: recorded in the history as given, unverified. */
+  readonly operator?: string
+}
+
+/** The last argument of `createExperiment`. */
+export interface CreateExperimentOptions extends WriteOptions {
+  /** The name of an earlier experiment on the instance whose salt this one takes, so every user keeps their arm. */
+  readonly continueFrom?: string
+}
+
+/** What `updateExperiment` may change. A `label` alone moves nobody and adds no revision. */
+export interface ExperimentChanges<T> {
+  /** Fix the control's payload or overlays. */
+  readonly control?: ArmInput<T>
+  /** Fix payloads or overlays, matched by name; only the arms named change. */
+  readonly variations?: readonly ArmInput<T>[]
+  /** Replace the label; allowed in every state. */
+  readonly label?: string
+  /** Whole-number percentages, control first; only a never-live draft may change them. */
+  readonly splits?: readonly number[]
+}
+
+/** What `swapExperiment` resolves to: the experiment that was stopped and the one now live. */
+export interface Swapped<T> {
+  readonly from: Experiment<T>
+  readonly to: Experiment<T>
+}
+
+/**
+ * The management calls: each change is one compare-and-set write that resolves to the new state or
+ * rejects with a typed error, and each reads the instance's current document from the store first.
+ */
+export interface ManagementHandle<T = JsonValue> {
+  readonly name: string
+  /** Add a draft at revision 1; the first one on an instance creates its document. */
+  createExperiment(
+    spec: ExperimentSpec,
+    control: ArmInput<T>,
+    variations: readonly ArmInput<T>[],
+    splits: readonly number[],
+    options?: CreateExperimentOptions,
+  ): Promise<Experiment<T>>
+  /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label alone. */
+  updateExperiment(
+    ref: ExperimentRef,
+    changes: ExperimentChanges<T>,
+    options?: WriteOptions,
+  ): Promise<Experiment<T>>
+  /** Make a draft or stopped experiment live; refused while another one is live. */
+  activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>
+  /** Stop the live experiment; users get the default. */
+  deactivateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>
+  /** Stop the live experiment `from` and make `to` live in one write, so no moment serves the default. */
+  swapExperiment(
+    from: ExperimentRef,
+    to: ExperimentRef,
+    options?: WriteOptions,
+  ): Promise<Swapped<T>>
+  /** Archive a draft or stopped experiment. */
+  archiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>
+  /** Bring an archived experiment back as stopped. */
+  unarchiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>
+  /** Remove an archived experiment, history included; resolves to it as it was. */
+  deleteExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>
+  /** The live experiment as this handle last knew it, or `null`. Synchronous. */
+  getActiveExperiment(): Experiment<T> | null
+  /** The draft, live and stopped experiments as this handle last knew them. Synchronous. */
+  getAllExperiments(): readonly Experiment<T>[]
+  /** The archived experiments, read from the store now. */
+  getAllArchivedExperiments(): Promise<readonly Experiment<T>[]>
+}
+
+/** One named instance. */
+export interface Instance<T> extends ManagementHandle<T> {
+  readonly name: string
+  /** The default, as a deep-frozen copy of what `getInstance` was given. */
+  readonly default: T
+  /**
+   * The payload for this user: synchronous, in memory, never `null`, and never throwing except
+   * for a `force` that names nothing that can be served (`FORCE_UNRESOLVED`).
+   */
+  getVariation(id: string | number, options?: GetVariationOptions): Variation<T>
+}
+
+/** What the static `OpenChameleon.manage` takes. */
+export interface ManageOptions {
+  /** Where the documents live: any storage adapter. */
+  readonly storage: IStorageAdapter
+  /** Accepted for symmetry with `create`; management calls raise typed errors and log nothing. */
+  readonly logger?: Logger
+  /** The largest document read or written, in bytes. Default 1,048,576. */
+  readonly maxDocumentBytes?: number
+}
+
+/** The running library: what `create` resolves to. */
+export interface Chameleon {
+  /** The instance called `name`; the same one every time for the same default. */
+  getInstance<T>(name: string, options: InstanceOptions<T>): Instance<T>
+  /**
+   * The management calls for the instance called `name`, with no default and no `getVariation`:
+   * for code that manages without serving. Payloads written through it are not shape-checked.
+   */
+  manage(name: string): ManagementHandle
+  /** The name of every instance that has a document, in alphabetical order. */
+  getAllInstances(): readonly string[]
+  /** The name of every instance whose document has a live experiment, in alphabetical order. */
+  getActiveInstances(): readonly string[]
+  /** Stop the refresh loop. Safe to call twice. */
+  close(): Promise<void>
+}

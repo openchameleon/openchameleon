@@ -1,0 +1,403 @@
+import { randomBytes } from 'node:crypto'
+import type { StoredArm, StoredDocument, StoredExperiment } from '../core/document.js'
+import { serializeDocument } from '../core/document.js'
+import { ConflictError, StartupError, StorageError, ValidationError } from '../core/errors.js'
+import type { StartupErrorCode } from '../core/errors.js'
+import type { JsonValue } from '../core/json.js'
+import { assertValidName } from '../core/names.js'
+import { mergeOverlay } from '../core/overlay.js'
+import {
+  activateExperiment,
+  archiveExperiment,
+  createExperiment,
+  deactivateExperiment,
+  deleteExperiment,
+  EMPTY_DOCUMENT,
+  swapExperiment,
+  unarchiveExperiment,
+  updateExperiment,
+  viewOf,
+} from '../core/lifecycle.js'
+import type { ChangeMeta } from '../core/lifecycle.js'
+import type { IStorageAdapter } from '../storage/adapter.js'
+import { instanceKey } from '../storage/instance-keys.js'
+import { systemClock } from './clock.js'
+import type { Clock } from './clock.js'
+import { checkedMaxDocumentBytes, heldExperiments, readDocument } from './documents.js'
+import { toExperiment } from './experiment.js'
+import type { HeldExperiment, PayloadCheck } from './snapshot.js'
+import type {
+  ArmInput,
+  CreateExperimentOptions,
+  Experiment,
+  ExperimentChanges,
+  ExperimentRef,
+  ExperimentSpec,
+  ManageOptions,
+  ManagementHandle,
+  Swapped,
+  WriteOptions,
+} from './types.js'
+
+/** A document as the store holds it: what a management call read or wrote. */
+export interface StoredCopy {
+  readonly document: StoredDocument
+  readonly version: string
+  readonly bytes: Uint8Array
+}
+
+/** What a management handle needs from whoever owns it; the owner decides what "in memory" means. */
+export interface ManagementContext {
+  readonly name: string
+  readonly adapter: IStorageAdapter
+  readonly maxDocumentBytes: number
+  /** The time of a change; only `now` is used, so no timer is ever started. */
+  readonly clock?: Pick<Clock, 'now'>
+  /** Draws an experiment's salt: 32 lowercase hex characters. */
+  readonly salt?: () => string
+  /** Payloads written are checked with this, when the instance has a default or a `validate`. */
+  readonly check?: PayloadCheck
+  /** The draft, live and stopped experiments the handle's owner holds in memory. */
+  readonly held: () => readonly HeldExperiment[]
+  /**
+   * A number that grows with each call: taken the moment a call's read comes back, it orders the
+   * writes of one instance, because each write read the document its predecessor wrote.
+   */
+  readonly readOrder: () => number
+  /**
+   * Told of every document a call read (`wrote` false) or wrote (`wrote` true) successfully, with
+   * the `readOrder` number taken when that call's read came back.
+   */
+  readonly observed?: (copy: StoredCopy, wrote: boolean, order: number) => void
+}
+
+/** What tests, and only tests, inject: the clock behind each change's time and the salt source. */
+export interface ManagementDeps {
+  readonly clock?: Pick<Clock, 'now'>
+  readonly salt?: () => string
+}
+
+const randomSalt = (): string => randomBytes(16).toString('hex')
+
+function storageFailed(message: string, cause?: unknown): StorageError {
+  return new StorageError('STORAGE_FAILED', message, cause === undefined ? undefined : { cause })
+}
+
+function find(document: StoredDocument, name: string): StoredExperiment {
+  return document.experiments.find((candidate) => candidate.name === name) as StoredExperiment
+}
+
+/**
+ * The management calls of one instance. Each change reads the instance's current document from the
+ * store, applies the change with the pure lifecycle functions, and writes the result back with
+ * compare-and-set. It resolves to the new state, or rejects with a typed error; it never works from
+ * an in-memory copy. Which document the synchronous listings read is the owner's `held`.
+ */
+export class Management<T> implements ManagementHandle<T> {
+  readonly name: string
+  readonly #context: ManagementContext
+
+  constructor(context: ManagementContext) {
+    this.name = context.name
+    this.#context = context
+  }
+
+  createExperiment(
+    spec: ExperimentSpec,
+    control: ArmInput<T>,
+    variations: readonly ArmInput<T>[],
+    splits: readonly number[],
+    options?: CreateExperimentOptions,
+  ): Promise<Experiment<T>> {
+    return this.#change(options, (document, meta) => {
+      const made = createExperiment(
+        document,
+        {
+          name: spec.name,
+          ...(spec.label === undefined ? {} : { label: spec.label }),
+          ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+          ...(options?.continueFrom === undefined
+            ? { salt: (this.#context.salt ?? randomSalt)() }
+            : { continueFrom: options.continueFrom }),
+          control: control as StoredArm,
+          variations: variations as readonly StoredArm[],
+          splits,
+        },
+        meta,
+      )
+      this.#checkPayloads(find(made, spec.name), [control, ...variations])
+      return made
+    }).then((document) => this.#resultOf(document, spec.name))
+  }
+
+  updateExperiment(
+    ref: ExperimentRef,
+    changes: ExperimentChanges<T>,
+    options?: WriteOptions,
+  ): Promise<Experiment<T>> {
+    return this.#change(options, (document, meta) => {
+      const made = updateExperiment(
+        document,
+        ref.name,
+        {
+          ...(changes.control === undefined ? {} : { control: changes.control as StoredArm }),
+          ...(changes.variations === undefined
+            ? {}
+            : { variations: changes.variations as readonly StoredArm[] }),
+          ...(changes.label === undefined ? {} : { label: changes.label }),
+          ...(changes.splits === undefined ? {} : { splits: changes.splits }),
+        },
+        meta,
+      )
+      const written = [
+        ...(changes.control === undefined ? [] : [changes.control]),
+        ...(changes.variations ?? []),
+      ]
+      this.#checkPayloads(find(made, ref.name), written)
+      return made
+    }).then((document) => this.#resultOf(document, ref.name))
+  }
+
+  activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    return this.#simple(ref, options, activateExperiment)
+  }
+
+  deactivateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    return this.#simple(ref, options, deactivateExperiment)
+  }
+
+  swapExperiment(
+    from: ExperimentRef,
+    to: ExperimentRef,
+    options?: WriteOptions,
+  ): Promise<Swapped<T>> {
+    return this.#change(options, (document, meta) =>
+      swapExperiment(document, from.name, to.name, meta),
+    ).then((document) => ({
+      from: this.#resultOf(document, from.name),
+      to: this.#resultOf(document, to.name),
+    }))
+  }
+
+  archiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    return this.#simple(ref, options, archiveExperiment)
+  }
+
+  unarchiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    return this.#simple(ref, options, unarchiveExperiment)
+  }
+
+  async deleteExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    let removed: Experiment<T> | undefined
+    await this.#change(options, (document) => {
+      const made = deleteExperiment(document, ref.name)
+      removed = this.#resultOf(document, ref.name)
+      return made
+    })
+    return removed as Experiment<T>
+  }
+
+  getActiveExperiment(): Experiment<T> | null {
+    const live = this.#context.held().find((held) => held.view.state === 'live')
+    return live === undefined ? null : toExperiment<T>(live)
+  }
+
+  getAllExperiments(): readonly Experiment<T>[] {
+    return this.#context.held().map((held) => toExperiment<T>(held))
+  }
+
+  async getAllArchivedExperiments(): Promise<readonly Experiment<T>[]> {
+    const { document } = await this.#read()
+    return document.experiments
+      .map((experiment) => ({ experiment, view: viewOf(experiment) }))
+      .filter((held) => held.view.state === 'archived')
+      .map((held) => toExperiment<T>(held))
+  }
+
+  #simple(
+    ref: ExperimentRef,
+    options: WriteOptions | undefined,
+    change: (document: StoredDocument, name: string, meta: ChangeMeta) => StoredDocument,
+  ): Promise<Experiment<T>> {
+    return this.#change(options, (document, meta) => change(document, ref.name, meta)).then(
+      (document) => this.#resultOf(document, ref.name),
+    )
+  }
+
+  #resultOf(document: StoredDocument, name: string): Experiment<T> {
+    const experiment = find(document, name)
+    return toExperiment<T>({ experiment, view: viewOf(experiment) })
+  }
+
+  /** A payload written must pass the instance's check, overlays merged over their base included. */
+  #checkPayloads(experiment: StoredExperiment, written: readonly ArmInput<T>[]): void {
+    const { check } = this.#context
+    if (check === undefined) return
+    const names = new Set(written.map((arm) => arm.name))
+    for (const arm of [experiment.control, ...experiment.variations]) {
+      if (!names.has(arm.name)) continue
+      const merged = Object.values(arm.locales ?? {}).map((overlay) =>
+        mergeOverlay(arm.data, overlay as JsonValue),
+      )
+      if (![arm.data, ...merged].every((payload) => check(payload))) {
+        throw new ValidationError(
+          'INVALID_PAYLOAD',
+          'a payload does not match the instance default or fails its validate: nothing was written',
+        )
+      }
+    }
+  }
+
+  /** Read the instance's current document from the store; a missing one is an empty document. */
+  async #read(): Promise<{
+    readonly document: StoredDocument
+    readonly version?: string
+    readonly order: number
+  }> {
+    const { adapter, maxDocumentBytes, observed, readOrder } = this.#context
+    const read = await readDocument(adapter, this.name, undefined, maxDocumentBytes)
+    const order = readOrder()
+    switch (read.kind) {
+      case 'found':
+        observed?.(read, false, order)
+        return { document: read.document, version: read.version, order }
+      case 'gone':
+        return { document: EMPTY_DOCUMENT, order }
+      case 'refused':
+        if (read.problem.rule === 'size') {
+          // Every call reads first, so deleting cannot help: only a higher limit lets calls through.
+          throw new ValidationError(
+            'DOCUMENT_TOO_LARGE',
+            `the stored document is already over the limit of ${maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes`,
+          )
+        }
+        throw storageFailed(
+          read.problem.rule === 'formatVersion'
+            ? 'the stored document has a format version newer than this library reads: upgrade openchameleon'
+            : `the stored document is invalid and cannot be changed: ${read.problem.message}`,
+        )
+      case 'failed':
+        throw storageFailed(`the store could not be read (${read.failure})`, read.cause)
+      case 'unchanged':
+        throw storageFailed(
+          'the store answered unchanged to a read that asked for the whole document',
+        )
+    }
+  }
+
+  /**
+   * Read, apply, write with compare-and-set. Resolves to the document that was written, or to the
+   * one read when the change leaves it as it was (nothing is written then).
+   */
+  async #change(
+    options: WriteOptions | undefined,
+    apply: (document: StoredDocument, meta: ChangeMeta) => StoredDocument,
+  ): Promise<StoredDocument> {
+    const { adapter, maxDocumentBytes, observed, clock = systemClock } = this.#context
+    if (!adapter.capabilities.conditionalWrites) {
+      throw new StorageError(
+        'CONDITIONAL_WRITES_UNSUPPORTED',
+        'this storage adapter cannot compare-and-set, so management writes through it are refused',
+      )
+    }
+    const current = await this.#read()
+    const at = new Date(clock.now()).toISOString()
+    const meta: ChangeMeta =
+      options?.operator === undefined ? { at } : { at, operator: options.operator }
+    const next = apply(current.document, meta)
+    if (next === current.document) return next
+    const bytes = serializeDocument(next, { maxDocumentBytes })
+    const key = instanceKey(this.name) as string
+    let result
+    try {
+      result = await adapter.write(key, bytes, current.version)
+    } catch (cause) {
+      throw storageFailed('the store could not be written', cause)
+    }
+    if (!result.ok) {
+      switch (result.kind) {
+        case 'conflict':
+          throw new ConflictError('CONFLICT', 'another write landed first: read again and retry')
+        case 'tooLarge':
+          throw new ValidationError(
+            'DOCUMENT_TOO_LARGE',
+            `the store refused the document as too large, though it is within maxDocumentBytes (${maxDocumentBytes} bytes): the store's own limit is lower (or that of a proxy in front of it). Delete archived experiments to make it smaller, or raise the store's limit and keep maxDocumentBytes no higher than it`,
+          )
+        default:
+          throw storageFailed(`the store could not be written (${result.kind})`)
+      }
+    }
+    observed?.({ document: next, version: result.version, bytes }, true, current.order)
+    return next
+  }
+}
+
+function startupError(code: StartupErrorCode, message: string, cause?: unknown): StartupError {
+  return new StartupError(code, message, cause === undefined ? undefined : { cause })
+}
+
+/**
+ * The static `OpenChameleon.manage`: a management handle for one instance that reads only that
+ * instance's document, once, now. It lists nothing, starts no timer and logs nothing. Its
+ * synchronous listings show the document as last read or written through this handle. Rejects with
+ * a `StartupError` when the store cannot be read or the document is invalid, as `create` would.
+ */
+export async function openManagement(
+  name: string,
+  options: ManageOptions,
+  deps: ManagementDeps = {},
+): Promise<ManagementHandle> {
+  if (typeof options?.storage?.read !== 'function') {
+    throw new TypeError('manage needs a storage adapter')
+  }
+  assertValidName(name, 'instance')
+  const maxDocumentBytes = checkedMaxDocumentBytes(options.maxDocumentBytes)
+  const adapter = options.storage
+  const first = await readDocument(adapter, name, undefined, maxDocumentBytes)
+  let held: readonly HeldExperiment[] = []
+  let readOrder = 0
+  let wroteOrder = 0
+  switch (first.kind) {
+    case 'found':
+      held = heldExperiments(first.document)
+      break
+    case 'gone':
+      break
+    case 'refused':
+      throw first.problem.rule === 'formatVersion'
+        ? startupError(
+            'UNKNOWN_FORMAT_VERSION',
+            `the document of instance '${name}' has a format version newer than this library reads: upgrade openchameleon`,
+          )
+        : startupError(
+            'INVALID_DOCUMENT',
+            `the document of instance '${name}' is invalid: ${first.problem.message}`,
+          )
+    case 'failed':
+      throw first.failure === 'accessDenied'
+        ? startupError(
+            'STORE_ACCESS_DENIED',
+            'the store refused access: the credentials need read on the document',
+            first.cause,
+          )
+        : startupError('STORE_UNREACHABLE', 'the store could not be reached or read', first.cause)
+    case 'unchanged':
+      throw startupError('STORE_UNREACHABLE', 'the store did not return the document')
+  }
+  return new Management<JsonValue>({
+    name,
+    adapter,
+    maxDocumentBytes,
+    ...(deps.clock === undefined ? {} : { clock: deps.clock }),
+    ...(deps.salt === undefined ? {} : { salt: deps.salt }),
+    held: () => held,
+    readOrder: () => ++readOrder,
+    observed: (copy, wrote, order) => {
+      if (wrote) {
+        if (order < wroteOrder) return
+        wroteOrder = order
+      }
+      held = heldExperiments(copy.document)
+    },
+  })
+}
