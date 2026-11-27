@@ -1,0 +1,300 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { FAKE_BUCKET, harness, withoutTimes, type Harness } from '../helpers/harness.js'
+import { sdkError } from '../../../s3/tests/helpers/fake-s3-client.js'
+import { s3, type S3AdapterOptions } from '@openchameleon/s3'
+import { createStorage } from '@/storage.js'
+import type { IStorageAdapter, ReadResult } from 'openchameleon/adapter-kit'
+import { experimentText } from '@/commands/show.js'
+
+let h: Harness
+beforeEach(async () => {
+  h = await harness()
+  await h.config({ dev: { bucket: FAKE_BUCKET } })
+})
+afterEach(() => h.cleanup())
+
+const arm = (name: string, data: unknown = { n: 1 }) => ({ name, data: data as never })
+
+/** An instance with a live experiment, a draft, a stopped one and an archived one. */
+async function seedPaywall(): Promise<void> {
+  const handle = await h.manage('paywall')
+  await handle.createExperiment(
+    { name: 'old-one', label: 'The old one' },
+    arm('control'),
+    [arm('b')],
+    [50, 50],
+  )
+  await handle.activateExperiment({ name: 'old-one' }, { operator: 'alice' })
+  await handle.deactivateExperiment({ name: 'old-one' })
+  await handle.createExperiment(
+    { name: 'draft-one' },
+    arm('control'),
+    [arm('b'), arm('c')],
+    [50, 25, 25],
+  )
+  await handle.createExperiment(
+    { name: 'live-one', label: 'Live\u202e one' },
+    arm('control'),
+    [arm('b')],
+    [50, 50],
+    {
+      continueFrom: 'old-one',
+    },
+  )
+  await handle.activateExperiment({ name: 'live-one' })
+  await handle.createExperiment({ name: 'gone-one' }, arm('control'), [arm('b')], [50, 50])
+  await handle.archiveExperiment({ name: 'gone-one' })
+}
+
+describe('show, for a person', () => {
+  it('lists every experiment, live first and archived last, with the archived one marked', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall')
+    expect(out.code).toBe(0)
+    expect(out.stderr).toBe('')
+    expect(withoutTimes(out.stdout)).toBe(
+      [
+        'paywall: 4 experiments',
+        '',
+        'live-one  [live]  Live? one',
+        '  revision 1 · unit user · continues old-one',
+        '  splits: control 50% · b 50%',
+        '  created <time> · updated <time> · activated <time> · deactivated never',
+        '  history:',
+        '    <time>  create  revision 1',
+        '    <time>  activate  revision 1',
+        '',
+        'old-one  [stopped]  The old one',
+        '  revision 1 · unit user',
+        '  splits: control 50% · b 50%',
+        '  created <time> · updated <time> · activated <time> · deactivated <time>',
+        '  history:',
+        '    <time>  create  revision 1',
+        '    <time>  activate  revision 1  by alice',
+        '    <time>  deactivate  revision 1',
+        '',
+        'draft-one  [draft]',
+        '  revision 1 · unit user',
+        '  splits: control 50% · b 25% · c 25%',
+        '  created <time> · updated <time> · activated never · deactivated never',
+        '  history:',
+        '    <time>  create  revision 1',
+        '',
+        'gone-one  [archived]',
+        '  revision 1 · unit user',
+        '  splits: control 50% · b 50%',
+        '  created <time> · updated <time> · activated never · deactivated never · archived <time>',
+        '  history:',
+        '    <time>  create  revision 1',
+        '    <time>  archive  revision 1',
+      ].join('\n') + '\n',
+    )
+  })
+
+  it('says so when the instance has no experiments', async () => {
+    const handle = await h.manage('empty')
+    await handle.createExperiment({ name: 'x' }, arm('control'), [arm('b')], [50, 50])
+    await handle.archiveExperiment({ name: 'x' })
+    await handle.deleteExperiment({ name: 'x' })
+    const out = await h.run('show', 'empty')
+    expect(out).toMatchObject({ code: 0, stdout: 'empty: 0 experiments\n' })
+  })
+
+  it('writes an operator with a bidirectional control as ?', async () => {
+    const handle = await h.manage('ops')
+    await handle.createExperiment({ name: 'x' }, arm('control'), [arm('b')], [50, 50], undefined)
+    await handle.activateExperiment({ name: 'x' }, { operator: 'eve\u202ex' })
+    expect((await h.run('show', 'ops')).stdout).toContain('by eve?x')
+  })
+
+  it('reads one instance only: one read of its document, no listing, no write', async () => {
+    await seedPaywall()
+    h.fake.calls.length = 0
+    await h.run('show', 'paywall')
+    // The handle, the stored text and the archived experiments all answer from the one read.
+    expect(h.fake.calls.map((c) => [c.command, c.input.Key])).toEqual([
+      ['GetObject', 'paywall.json'],
+    ])
+    expect(
+      h.fake.calls.some((c) => c.command === 'ListObjectsV2' || c.command === 'PutObject'),
+    ).toBe(false)
+  })
+})
+
+describe('show reads the document once', () => {
+  /** A store whose document is `first` on its first read and `later` on every read after it. */
+  function changing(first: ReadResult, later: ReadResult): IStorageAdapter {
+    const real = createStorage({ bucket: FAKE_BUCKET, prefix: '' }, { client: h.fake.client })
+    let reads = 0
+    return { ...real, read: async () => (reads++ === 0 ? first : later) }
+  }
+
+  async function documentNow(): Promise<ReadResult> {
+    const real = createStorage({ bucket: FAKE_BUCKET, prefix: '' }, { client: h.fake.client })
+    return real.read('paywall.json', { maxBytes: 8 * 1024 * 1024 })
+  }
+
+  it('prints one version of the document, never a mix of two', async () => {
+    const handle = await h.manage('paywall')
+    await handle.createExperiment({ name: 'only-one' }, arm('control'), [arm('b')], [50, 50])
+    await handle.activateExperiment({ name: 'only-one' })
+    const before = await documentNow()
+    await handle.deactivateExperiment({ name: 'only-one' })
+    await handle.archiveExperiment({ name: 'only-one' })
+    const after = await documentNow()
+    const out = await h.runWith(changing(before, after), 'show', 'paywall')
+    expect(out.code).toBe(0)
+    expect(out.stdout).toContain('paywall: 1 experiment\n')
+    expect(out.stdout).toContain('only-one  [live]')
+    expect(out.stdout).not.toContain('[archived]')
+  })
+
+  it('prints the same version in JSON as the one it read', async () => {
+    const handle = await h.manage('paywall')
+    await handle.createExperiment({ name: 'only-one' }, arm('control'), [arm('b')], [50, 50])
+    const before = await documentNow()
+    await handle.archiveExperiment({ name: 'only-one' })
+    const after = await documentNow()
+    const out = await h.runWith(changing(before, after), 'show', 'paywall', '--json')
+    expect(out.code).toBe(0)
+    const expected = JSON.parse(
+      new TextDecoder().decode((before as { bytes: Uint8Array }).bytes),
+    ) as unknown
+    expect(out.json()).toEqual(expected)
+  })
+})
+
+describe('show --json', () => {
+  it('prints the stored document formatted', async () => {
+    await seedPaywall()
+    const stored = JSON.parse(new TextDecoder().decode(h.fake.stored('paywall.json'))) as unknown
+    const out = await h.run('show', 'paywall', '--json')
+    expect(out.code).toBe(0)
+    expect(out.json()).toEqual(stored)
+    // The one bidirectional control in the document (a label) is written as an escape.
+    expect(out.stdout).toBe(`${JSON.stringify(stored, null, 2).replace('\u202e', '\\u202e')}\n`)
+    expect(out.stdout.split('\n').length).toBeGreaterThan(20)
+  })
+
+  it('finds the instance under the environment prefix', async () => {
+    await h.config({ dev: { bucket: FAKE_BUCKET, prefix: 'app/' } })
+    const handle = await h.manage('paywall', 'app/')
+    await handle.createExperiment({ name: 'x' }, arm('control'), [arm('b')], [50, 50])
+    expect(h.fake.stored('app/paywall.json')).toBeDefined()
+    const out = await h.run('show', 'paywall', '--json')
+    expect(out.code).toBe(0)
+    expect(out.json()).toMatchObject({ formatVersion: 1 })
+  })
+})
+
+describe('show fails with the documented exit code', () => {
+  it('3 when the instance has no document', async () => {
+    const out = await h.run('show', 'nothing-here')
+    expect(out).toMatchObject({ code: 3, stdout: '' })
+    expect(out.stderr).toBe(
+      "error: the instance 'nothing-here' has no document in this store (NOT_FOUND)\n",
+    )
+  })
+
+  it('3 in JSON, as an error document on stdout', async () => {
+    const out = await h.run('show', 'nothing-here', '--json')
+    expect(out.code).toBe(3)
+    expect(out.json()).toEqual({
+      error: {
+        code: 'NOT_FOUND',
+        message: "the instance 'nothing-here' has no document in this store",
+        exitCode: 3,
+      },
+    })
+    expect(out.stderr).toBe('')
+  })
+
+  it('1 for an instance name that breaks the name rule', async () => {
+    const out = await h.run('show', 'Not_A_Name', '--json')
+    expect(out.code).toBe(1)
+    expect(out.json()).toMatchObject({ error: { code: 'INVALID_NAME' } })
+    expect(h.fake.calls).toEqual([])
+  })
+
+  it('4 when the store holds an invalid document', async () => {
+    h.fake.seed('broken.json', new TextEncoder().encode('{"formatVersion":1,"experiments":"no"}'))
+    const out = await h.run('show', 'broken', '--json')
+    expect(out.code).toBe(4)
+    expect(out.json()).toMatchObject({ error: { code: 'INVALID_DOCUMENT', exitCode: 4 } })
+  })
+
+  it('4 when the store holds a document that is not JSON', async () => {
+    h.fake.seed('text.json', new TextEncoder().encode('not json'))
+    expect((await h.run('show', 'text')).code).toBe(4)
+  })
+
+  it('4 when the store refuses access', async () => {
+    const client = {
+      send: () => Promise.reject(sdkError('AccessDenied', 403)),
+    } as unknown as NonNullable<S3AdapterOptions['client']>
+    const out = await h.runWith(s3({ bucket: FAKE_BUCKET, client }), 'show', 'paywall', '--json')
+    expect(out.code).toBe(4)
+    expect(out.json()).toMatchObject({ error: { code: 'STORE_ACCESS_DENIED' } })
+  })
+
+  it('4 when the bucket cannot be reached', async () => {
+    await h.config({ dev: { bucket: 'no-such-bucket' } })
+    const out = await h.run('show', 'paywall')
+    expect(out.code).toBe(4)
+    expect(out.stderr).toBe('error: the store could not be reached or read (STORE_UNREACHABLE)\n')
+  })
+
+  it('4 when the document is already over the size limit', async () => {
+    h.fake.seed('huge.json', new Uint8Array(1_100_000).fill(32))
+    const out = await h.run('show', 'huge', '--json')
+    expect(out.code).toBe(4)
+    expect(out.json()).toMatchObject({ error: { exitCode: 4 } })
+  })
+})
+
+describe('show prints every stored text without raw controls', () => {
+  it('the unit and the label, read from a document', async () => {
+    const handle = await h.manage('texts')
+    await handle.createExperiment(
+      { name: 'x', label: 'L\u202eabel', unit: 'u\u2029nit' },
+      arm('control'),
+      [arm('b')],
+      [50, 50],
+    )
+    const text = (await h.run('show', 'texts')).stdout
+    expect(text).toContain('x  [draft]  L?abel')
+    expect(text).toContain('unit u?nit')
+    expect(text).not.toMatch(/[\u2029\u202e]/)
+  })
+
+  // The library accepts only plain names for an experiment, an arm, `continueFrom` and `with`, so a
+  // document that passes it cannot carry these characters there. The calls to `safe` are a second
+  // line of defence, tested on an experiment built by hand.
+  it('every field the view prints: names, arm names, unit, continues, with and operator', () => {
+    const lines = experimentText({
+      name: 'n\u202eame',
+      label: 'l\u202eabel',
+      state: 'live',
+      revision: 1,
+      unit: 'u\u202enit',
+      continueFrom: 'c\u202eont',
+      splits: [50, 50],
+      control: { name: 'co\u202entrol', data: {} },
+      variations: [{ name: 'va\u202eriant', data: {} }],
+      createdAt: 't',
+      updatedAt: 't',
+      activatedAt: null,
+      deactivatedAt: null,
+      archivedAt: null,
+      history: [
+        { at: 't', change: 'swap', revision: 1, with: 'w\u202eith', operator: 'o\u202eperator' },
+      ],
+    } as never)
+    const text = lines.join('\n')
+    expect(text).not.toMatch(/[\u202e]/)
+    expect(lines[0]).toBe('n?ame  [live]  l?abel')
+    expect(lines[1]).toBe('  revision 1 \u00b7 unit u?nit \u00b7 continues c?ont')
+    expect(lines[2]).toBe('  splits: co?ntrol 50% \u00b7 va?riant 50%')
+    expect(text).toContain('with w?ith  by o?perator')
+  })
+})

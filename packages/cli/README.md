@@ -1,0 +1,707 @@
+# @openchameleon/cli
+
+The command-line tool for [`openchameleon`](https://github.com/openchameleon/openchameleon): look at your
+experiments, create and change them, and check an experiment file before you create it, from a
+terminal, a script or a CI job.
+
+**Status:** first public release, 0.1.0. `list`, `show` and `validate` read; `init`, `create`, `update`,
+`activate`, `deactivate`, `archive`, `unarchive`, `delete` and `swap` change things; `import` moves
+an `aws-chameleon` bucket over (a dry run unless you ask it to write). Install it from npm.
+
+## Table of contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Configuration](#configuration)
+- [Commands](#commands)
+- [Changing experiments](#changing-experiments)
+- [Importing an aws-chameleon bucket](#importing-an-aws-chameleon-bucket)
+- [Output](#output)
+- [Exit codes](#exit-codes)
+- [Credentials and permissions](#credentials-and-permissions)
+- [S3-compatible stores](#s3-compatible-stores)
+- [Use from code](#use-from-code)
+- [How it works](#how-it-works)
+- [License](#license)
+
+## Requirements
+
+Node.js 22 or later, and an S3 bucket that holds your experiment documents (the bucket is created
+once, by you, with your own tools). The CLI never creates or deletes a bucket or a file. What it
+writes is objects it puts into your bucket: `create`, `update`, `activate`, `deactivate`, `archive`,
+`unarchive`, `swap` and `delete` rewrite an instance's document (`create` makes the document when
+the instance has none yet, and `delete` removes one archived experiment from inside its document,
+not a file), `init` writes one small probe object, `.openchameleon-init`, under your prefix, and
+`import --apply` creates or adds to instance documents. The read commands, and `import` without
+`--apply`, write nothing to any store (`--map` writes its two local files, on a dry run too); `import` never changes or deletes an object it reads from the old bucket, and writes only
+through the store you point it at, which can be the same bucket under another prefix.
+
+## Install
+
+```sh
+npm install --save-dev @openchameleon/cli
+npx openchameleon --help
+```
+
+The package ships one executable, `openchameleon`, with two dependencies: `openchameleon` and
+`@openchameleon/s3`. There is no command-line framework.
+
+## Configuration
+
+The CLI reads `openchameleon.config.json` in the current folder, or the file `--config <path>` names.
+It is JSON only, so the CLI never runs your code. Each environment says where one set of documents
+lives:
+
+```json
+{
+  "environments": {
+    "dev": { "bucket": "exp-dev", "region": "us-east-1" },
+    "production": { "bucket": "exp-prod", "region": "us-east-1", "prefix": "app/" },
+    "local": { "bucket": "exp", "endpoint": "http://localhost:9000" }
+  }
+}
+```
+
+| Field      | Meaning                                                                               |
+| ---------- | ------------------------------------------------------------------------------------- |
+| `bucket`   | Required. The bucket that holds the documents.                                        |
+| `prefix`   | Where in the bucket they live. `app` and `app/` mean the same. Default: the root.     |
+| `region`   | The bucket's region. Default: the AWS SDK's own choice (the environment or profile).  |
+| `endpoint` | The URL of an S3-compatible store. See [S3-compatible stores](#s3-compatible-stores). |
+
+- **`--env <name>`** picks an environment. With more than one environment in the file every command
+  needs it, and the error lists the names; with one, it is not needed. There is no default
+  environment to forget.
+- **No file:** `--bucket`, `--endpoint` and `--prefix` are enough for a one-off command or a CI job:
+  `openchameleon list --bucket exp-prod --prefix app/`. With a file, the same flags override the
+  chosen environment's fields.
+- **Credentials are never read from this file.** A field that looks like a credential (`accessKeyId`,
+  `secretAccessKey`, `sessionToken`, `password`, `token`, `credentials` and the like, at any depth)
+  makes the CLI refuse the file, name the field, and exit with code 64. The value is never printed.
+  An unknown field is refused too, so a typo does not pass silently.
+
+## Commands
+
+| Command                                               | Does                                                                                                                 |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                      |
+| `openchameleon list`                                  | the instances in the store, each with its live experiment and that experiment's label                                |
+| `openchameleon show <instance>`                       | every experiment of one instance, live first and archived last; `--json` prints the stored document                  |
+| `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                 |
+| `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                   |
+| `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label alone (`--label <text>`, no file) |
+| `openchameleon activate <instance> <experiment>`      | makes a draft or stopped experiment live                                                                             |
+| `openchameleon deactivate <instance> <experiment>`    | stops the live experiment; users get the default                                                                     |
+| `openchameleon archive <instance> <experiment>`       | archives a draft or stopped experiment                                                                               |
+| `openchameleon unarchive <instance> <experiment>`     | brings an archived experiment back as stopped                                                                        |
+| `openchameleon delete <instance> <experiment>`        | removes an archived experiment, its history included, from the instance's document (the file stays)                  |
+| `openchameleon swap <instance> <from> <to>`           | stops the live experiment and makes another live in one write, so there is no moment with no experiment              |
+| `openchameleon import --from-bucket <old>`            | moves an `aws-chameleon` bucket over: a dry run that reports what would be created, or with `--apply` creates it     |
+
+Global options: `--config <path>`, `--env <name>`, `--bucket <name>`, `--endpoint <url>`,
+`--prefix <path>`, `--operator <name>`, `--yes`, `--json`, `-h`/`--help` and `-v`/`--version`; and
+`--label <text>`, which only `update` takes, and the flags only `import` takes
+([below](#importing-an-aws-chameleon-bucket)). `--operator` is the name recorded in an experiment's
+history by every command that changes one, and `--yes` skips the confirmation of a change that needs
+one; the read commands accept both and ignore them.
+
+There is no `delete-instance`: no command deletes a file, so the credentials the CLI uses never need
+delete permission. To remove an instance, delete its file with your storage tool
+(`aws s3 rm s3://exp-prod/app/paywall.json`); code that still asks for it serves its default. The
+`delete` command removes one archived experiment from inside its instance's document, in one write.
+
+### list
+
+```sh
+$ openchameleon list --env production
+instance    live experiment  label
+checkout    -
+onboarding  steps
+paywall     paywall-2026     Paywall test, 2026
+```
+
+`list` lists the bucket once, then reads each instance's document. A `-` means the instance has no
+live experiment. A document that cannot be used (invalid, or in a newer format than this version
+reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 160
+characters), the other instances are still listed, and the exit code is the most severe of the
+failing rows: the highest, so 4 (store unusable) beats 3, 2 and 1.
+
+```sh
+$ openchameleon list --env production
+instance    live experiment      label
+checkout    -
+onboarding  ! INVALID_DOCUMENT
+paywall     paywall-2026         Paywall test, 2026
+
+could not be read:
+  onboarding: the document of instance 'onboarding' is invalid: a variation name breaks the name grammar
+```
+
+With `--json`, a failing row stays in `instances`, with its error beside its name, and the exit code
+is the same. This is not the top-level `{"error": ...}` of a command that fails as a whole:
+
+```json
+{
+  "instances": [
+    {
+      "name": "onboarding",
+      "live": null,
+      "error": { "code": "INVALID_DOCUMENT", "message": "..." }
+    },
+    { "name": "paywall", "live": { "name": "paywall-2026", "label": "Paywall test, 2026" } }
+  ]
+}
+```
+
+A store that cannot be listed at all (unreachable, access refused, or an answer that is not an S3
+listing, such as a web page from a wrong endpoint) is the top-level error and exit 4.
+
+### show
+
+```sh
+$ openchameleon show paywall --env production
+paywall: 2 experiments
+
+paywall-2026  [live]  Paywall test, 2026
+  revision 1 · unit user · continues paywall-2025
+  splits: control 50% · slideshow 50%
+  created 2026-11-01T10:00:00.000Z · updated 2026-11-02T10:00:00.000Z · activated 2026-11-02T10:00:00.000Z · deactivated never
+  history:
+    2026-11-01T10:00:00.000Z  create  revision 1
+    2026-11-02T10:00:00.000Z  activate  revision 1  by alice
+
+paywall-2025  [archived]
+  revision 1 · unit user
+  splits: control 50% · classic 50%
+  created 2026-02-01T10:00:00.000Z · updated 2026-03-01T10:00:00.000Z · activated 2026-02-02T10:00:00.000Z · deactivated 2026-02-20T10:00:00.000Z · archived 2026-03-01T10:00:00.000Z
+  history:
+    2026-02-01T10:00:00.000Z  create  revision 1
+    2026-02-02T10:00:00.000Z  activate  revision 1
+    2026-02-20T10:00:00.000Z  deactivate  revision 1
+    2026-03-01T10:00:00.000Z  archive  revision 1
+```
+
+Each experiment shows its name, state (`draft`, `live`, `stopped` or `archived`), label, revision,
+unit, splits per arm, times and full history. The live experiment comes first; archived ones come
+last and carry the `[archived]` mark. `openchameleon show paywall --json` prints the stored
+document itself, formatted over several lines (documents are stored compact). `show` reads the
+document once, so everything it prints comes from one version.
+
+An instance with no document exits with code 3. An instance name must be 1 to 64 characters of
+lowercase letters, digits, `_` and `-`.
+
+### validate
+
+```sh
+$ openchameleon validate experiment.json
+ok: 'paywall-2026' passes every check create makes on a file
+not checked: the payload shape (the instance default or its validate lives in your code)
+```
+
+`validate` reads one JSON file and runs the library's own `create` against a throwaway store in
+memory, so it applies exactly the rules `create` applies and writes nothing anywhere. The file:
+
+```json
+{
+  "name": "paywall-2026",
+  "label": "Paywall test, 2026",
+  "unit": "user",
+  "control": {
+    "name": "control",
+    "data": { "layout": "classic" },
+    "locales": { "es": { "layout": "clásico" } }
+  },
+  "variations": [
+    {
+      "name": "slideshow",
+      "data": { "layout": "slideshow" },
+      "locales": { "es": { "layout": "presentación" } }
+    }
+  ],
+  "splits": [50, 50],
+  "continueFrom": "paywall-2025"
+}
+```
+
+`name`, `control`, `variations` and `splits` are required; `label`, `unit` and `continueFrom` are
+optional. Each arm is `{ "name", "data", "locales"? }`. `splits` are whole-number percentages,
+control first, adding up to 100. A field it does not know is refused.
+
+Two things it cannot check, and says so on every run: a payload's shape (the default or the
+`validate` function lives in your app's code, which the CLI does not have), and, when the file has
+`continueFrom`, that the arm names, splits and unit match the earlier experiment (that experiment lives in
+an instance `validate` is not given; `create` compares them there). A file you write in YAML can be
+converted first: `yq -o json experiment.yml > experiment.json`.
+
+## Changing experiments
+
+Every change reads the instance's current document, applies the library's own rule for it, and
+writes it back only if nobody else wrote in between. Nothing is checked by the CLI itself beyond the
+shape of the files it reads, so a change the library refuses (for example activating while another
+experiment is live) is refused here with the library's code and exit code 1.
+
+### init
+
+```sh
+$ openchameleon init --env production
+ok: the store is reachable and honours conditional writes
+.openchameleon-init was written and stays in the store (nothing in OpenChameleon needs delete permission)
+no instance document was touched
+```
+
+Run `init` once, after you create the bucket and before anything writes to it. It checks that the
+store can be reached and runs the stale-write probe: it writes its own object, `.openchameleon-init`
+(under your prefix), updates it, then tries to write with the version it just replaced, which a store
+that honours conditional writes must refuse. This is the only way to find out that a store ignores
+the condition, and a store that does would let two people overwrite each other's changes without a
+word. The probe writes only that one object and never an instance document, so even a store that
+fails it loses nothing. The object stays: removing it would need delete permission. Running `init`
+again is safe. A store that fails the probe exits with code 4 and says it does not honour
+conditional writes; a store that refuses access or cannot be reached exits 4 with its own code.
+
+### create
+
+```sh
+$ openchameleon create paywall experiment.json --env production --operator alice
+create 'paywall-2026' in 'paywall': done
+  experiment: null -> {"name":"paywall-2026","state":"draft","splits":[50,50],"arms":["control","slideshow"]}
+```
+
+`create` reads the experiment file described under [validate](#validate) and writes the experiment
+as a draft. Nothing is live until you `activate` it, so `create` asks for no confirmation. Run
+`validate` first to see every rule it will face. A document that does not exist yet is created by
+the first `create`.
+
+### update
+
+```sh
+$ openchameleon update paywall paywall-2026 fix.json --env production --yes
+update 'paywall-2026' in 'paywall': done
+  variations.slideshow: {"name":"slideshow","data":{"layout":"slideshow"},"locales":{}} -> {"name":"slideshow","data":{"layout":"carousel"},"locales":{}}
+  the experiment is live: users get the change as servers refresh, and it adds a revision
+
+$ openchameleon update paywall paywall-2026 --label "Paywall test, second round" --env production
+```
+
+With a file, `update` fixes payloads or locale overlays as a new revision. The file holds any of
+`{ "control"?, "variations"?, "splits"? }` (arms as in the experiment file; variations are matched by
+name, and only those named change). Splits change only for a draft that was never live. On a live
+experiment a file change asks for a yes first (the example above skips it with `--yes`; see
+[Confirmations](#confirmations)). With
+`--label <text>` and no file, only the label changes: there is no new revision and no confirmation.
+Give a file or `--label`, not both. A change that leaves the experiment as it is says
+`nothing to change` and writes nothing.
+
+### activate, deactivate, archive, unarchive and delete
+
+```sh
+$ openchameleon activate paywall paywall-2026 --yes
+activate 'paywall-2026' in 'paywall': done
+  state: "draft" -> "live"
+  it makes the experiment live: servers start assigning users to it
+```
+
+Each takes `<instance> <experiment>`. `activate` refuses while another experiment of the instance is
+live. `deactivate` stops the live experiment. `archive` takes a draft or stopped experiment out of
+the way; `unarchive` brings it back as stopped; `delete` removes an archived experiment and its
+history from the document, and cannot be undone.
+
+### swap
+
+```sh
+$ openchameleon swap paywall paywall-2026 paywall-2027 --yes
+swap 'paywall-2026' for 'paywall-2027' in 'paywall': done
+  paywall-2026.state: "live" -> "stopped"
+  paywall-2027.state: "stopped" -> "live"
+  it stops the live experiment and makes another live: users move to 'paywall-2027' with no gap
+```
+
+`swap <instance> <from> <to>` stops the live experiment `from` and makes `to` live in one write, so
+no request sees the default in between.
+
+### Confirmations
+
+A change that affects a live experiment, or deletes anything, shows what will change and asks first:
+
+| Asks for a yes                                                                   | Does not ask                                                |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `activate`, `deactivate`, `swap`, `delete`                                       | `create`, `archive`, `unarchive`                            |
+| `update` with a file, when the experiment is live and the file changes something | `update` of a draft or stopped experiment, `update --label` |
+
+```sh
+$ openchameleon deactivate paywall paywall-2026 --env production
+deactivate 'paywall-2026' in 'paywall'
+  state: "live" -> "stopped"
+  it stops a live experiment: users get the default
+Apply this change? [y/N] y
+deactivate 'paywall-2026' in 'paywall': done
+...
+```
+
+`y` or `yes` (any case) applies it; anything else, including just Enter, does not: the command
+writes nothing and exits 1 with code `DECLINED`. The diff and the question go to standard error, so
+standard output stays the result.
+
+**What you are shown is what is applied.** The command reads the instance's document once. The diff,
+the library's checks and the write all work on that one copy, and the write goes to the store only
+if the stored document is still exactly that version. If someone else changes the document before you
+answer, nothing is applied unseen:
+
+- **In a terminal**, when you answer yes the CLI first asks the store whether the document is still
+  the one you were shown. If it changed, it says so, shows the new diff and asks again.
+- **With `--yes`, `--json` or no terminal** there is no question to ask again, so the write itself
+  loses: the command writes nothing and exits 2 with `CONFLICT`. Run it again.
+
+There is no gap: the write itself is conditional on the version you were shown. A change that lands
+after that last check, even just before the write, makes the write lose with `CONFLICT` (exit 2,
+nothing applied) instead of asking again; no one's update is lost, because the store refuses a write
+made against a version that is no longer the current one. The library's own rules apply on top, as always: for
+example, a live experiment's splits cannot change, whatever you answer.
+
+A change that needs a yes is first tried on an in-memory copy of the document with the library's own
+calls, before you are asked. One the library would refuse (`activate` while another experiment is
+live, `delete` of an experiment that is not archived, a live `update` that changes splits) is
+reported at once with the library's code and exit 1, without a question, and nothing is written.
+
+- **`--yes`** skips the question. Use it in scripts. The write is still conditional on the version
+  the command read.
+- **No terminal** (standard input or standard error is not a terminal, as in CI or a pipe) and no
+  `--yes`: the command refuses, writes nothing, prints the diff on standard error and exits 1 with
+  code `CONFIRMATION_REQUIRED`. It never goes ahead without a yes.
+- **`--json`** never asks. Without `--yes` it refuses the same way, and the error carries the diff
+  under `change`; with `--yes` it applies the change and the result carries the same `change`.
+
+A short value is shown whole on its line. A long one is shown only where it differs: one line per
+changed place, named by its path (`control.data.items[4321]: "x" -> "y"`), with each side cut around
+the first difference so the part that changed is always on the line (the first 20 places are
+listed, then a count). `--json` carries every value whole.
+
+```json
+{
+  "error": {
+    "code": "CONFIRMATION_REQUIRED",
+    "message": "this change needs a yes and --json never asks: run it again with --yes. Nothing was written",
+    "exitCode": 1,
+    "change": {
+      "summary": "deactivate 'paywall-2026' in 'paywall'",
+      "differences": [{ "field": "state", "before": "live", "after": "stopped" }],
+      "needsConfirmation": true,
+      "reason": "it stops a live experiment: users get the default"
+    }
+  }
+}
+```
+
+A successful write with `--json` prints `{ "ok": true, "action", "instance", "experiment" (or
+"from" and "to" for `swap`), "change" }`, where `experiment` is the experiment as it is now.
+
+## Importing an aws-chameleon bucket
+
+`import` reads a bucket the earlier `aws-chameleon` library kept, converts what is in it and, when you
+ask, creates the new documents. It is a dry run unless you pass `--apply`. The library itself never reads
+old data; this command does, once, and only to read.
+
+```text
+  old bucket (read only)                                          your store (the usual flags)
+  <prefix>/<instance>/index.json   ─┐                          ┌─ <prefix>/<instance>.json
+  <prefix>/<instance>/archive.json ─┼─► convert ─► validate ─► report ──(--apply, create only)──► new documents
+  --defaults <file> ────────────────┘   with the        with the     └─► --map <path>.json and .csv
+                                        key rule        library
+```
+
+```sh
+openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --map migration
+```
+
+| Flag                    | Meaning                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--from-bucket <name>`  | The old bucket. Give this or `--from-dir`.                                                                                                                                                       |
+| `--from-prefix <path>`  | Where in the old bucket the instance folders are. Default: the root.                                                                                                                             |
+| `--from-region <name>`  | The old bucket's region. Default: the AWS SDK's choice.                                                                                                                                          |
+| `--from-endpoint <url>` | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                 |
+| `--from-dir <folder>`   | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                   |
+| `--defaults <file>`     | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                    |
+| `--map <path>`          | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                       |
+| `--apply`               | Create the documents. Without it nothing is written anywhere.                                                                                                                                    |
+| the usual store flags   | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` is recorded on the one history entry the import itself makes. |
+
+The old bucket is opened so that a write to it cannot be expressed: the code that reads it can list and read
+objects and has no write call. The credentials for it need `s3:GetObject` and `s3:ListBucket`. The store the
+documents go to needs what the other commands that change experiments need, plus read, since a dry run reads
+the documents already there to tell you what would be refused.
+
+### The defaults file
+
+The old library stored a `template`, a shape check that `getVariation` never returned. OpenChameleon's
+instance default is what `getVariation` returns when no experiment serves the user, so it must be the value
+your app used when `getVariation` returned `null`, and only you know that. Give it per instance:
+
+```json
+{
+  "paywall": { "headline": { "title": "Welcome" }, "cta": [] },
+  "checkout": { "steps": 3 }
+}
+```
+
+The keys are the old instance names (the folder names in the old bucket). Every payload of the instance is
+checked against its default with the library's own rule, overlays merged over their payload included; an
+experiment that fails is skipped and the rest of the instance still imports. **An instance with no default is
+reported and not imported**, and a dry run lists them all, so one pass over the first report is enough to fill
+the file in. The report says whether an instance has an old template and whether it is only a blanked-out shape
+(every leaf empty, `0`, `false` or `[]`), and never prints it. A name in the file that the old bucket does not
+have is noted, to catch a typo.
+
+### What each old thing becomes
+
+| In the old bucket (`aws-chameleon` 2.0.4)                                                      | In OpenChameleon                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| an instance folder, `<instance>/index.json` and `archive.json`                                 | an instance whose name is the folder name made a valid key                                                                                                                                                   |
+| an experiment's free-text `name`                                                               | the experiment's name (a key) and its `label` (the old text, with any control character turned into a space)                                                                                                 |
+| an experiment's `id`, an arm's `id`                                                            | nothing: the name is the id. They are in the map, with the old `name-id` strings                                                                                                                             |
+| `control`, `variations[]` (`name`, `data`)                                                     | the control and the variations, each name made a key, the payload as it is                                                                                                                                   |
+| `splits`                                                                                       | the same percentages when they were whole numbers, one per arm, summing to 100 and not starting with `0`; otherwise the equal split the old library ran, written out (the extra points go to the first arms) |
+| `translationsMap`                                                                              | each arm's `locales`: one overlay per locale, in the payload's shape ([below](#translations))                                                                                                                |
+| `createdAt`, `activatedDeactivatedAtMap`, `archivedUnarchivedAtMap`                            | the experiment's history, with the old times ([below](#state-and-history))                                                                                                                                   |
+| in `index.json`, `activeExperiment`; in `archive.json`; neither                                | live (arrives stopped), archived, or draft or stopped by whether it was ever activated                                                                                                                       |
+| `template`, `skipTemplateValidation`                                                           | not imported: the default comes from `--defaults`                                                                                                                                                            |
+| `hashSeed`                                                                                     | not imported: each experiment draws a salt of its own, so users are drawn fresh when it is activated                                                                                                         |
+| `variationsMap`, `translatedVariationsMap`, the variation files, the bucket's own `index.json` | not read: they repeat what the index holds, and the old library served from the index                                                                                                                        |
+
+**Names.** A name that is not a valid key (1 to 64 characters of lowercase letters, digits, `_` and `-`,
+starting with a letter or digit) becomes one by one rule: accents are dropped, letters lower-cased, every run
+of any other character becomes a hyphen, leading characters that are not letters or digits are dropped, the
+result is cut at 64 characters and a trailing hyphen dropped; a name with nothing left (a script with no Latin
+letters or digits, say) becomes `x`. `Paywall Test (2020)` is `paywall-test-2020`. Names that make the same key
+are taken in the order of their old `name-id` strings (compared as text); the first keeps the plain key and the
+rest get `-2`, `-3` and so on, so the same bucket always gives the same keys, and each such experiment says so
+in the report. Experiments and arms are named this way within their instance and experiment, instances within
+the bucket.
+
+#### Translations
+
+An old locale was a map from a path such as `cta[0].label` to the translated text. The overlay keeps objects as
+objects down to the first array, and an array in an overlay replaces the base payload's whole, so a path through
+an array becomes the whole translated array:
+
+```text
+ payload      { headline: { title: 'Try it free' }, cta: [{ label: 'Start' }, { label: 'Skip' }], price: 5 }
+ old map (es) { 'headline.title': 'Pruébalo gratis', 'cta[0].label': 'Empezar', 'cta[1].label': 'Omitir' }
+ overlay (es) { headline: { title: 'Pruébalo gratis' }, cta: [{ label: 'Empezar' }, { label: 'Omitir' }] }
+```
+
+The arms of an experiment must cover the same locales. An arm with no translation for a locale that another
+arm has served its base payload in the old library, which is what an empty overlay `{}` means, so it gets
+one and the report says so. A path that leads nowhere in the payload, a value that is not text, and a locale
+tag that is not well-formed are left out and counted in the report; two tags that are the same locale in
+different spelling keep the first. Locale tags are stored in their canonical form.
+
+**Serving differs from the old library in one way.** The old library swapped in a locale's version only when the
+requested string matched a stored tag exactly, so `es-MX` or `ES` with only `es` stored got the base payload.
+OpenChameleon compares canonical tags and falls back from a region to its language, so `es-MX` now gets the `es`
+overlay and `en-US` matches a stored `en-us`. The library is not changed for this; the import notes, per instance, every
+locale tag that is not canonical or has no region, since those are the ones whose serving changes, so you can check
+what your app asks for.
+
+#### State and history
+
+Imported experiments are never live. An experiment that was live arrives **stopped**, with a `deactivate` entry
+at the time of the import (made by the import, with `--operator` when given), so nobody is drawn into it until
+your team activates it; one never activated arrives as a **draft**; one in `archive.json` arrives **archived**.
+The old times go into the history entry for entry: `create` at the old creation time, an `activate` and a
+`deactivate` for each span it was live, an `archive` and an `unarchive` for each span it was archived. What the
+format cannot hold is named in the report, per experiment, as `not carried`: a missing or unusable time (the
+import time is recorded for a creation that has none), a span that never closed on an experiment that was not
+live, and a change that does not fit the order of states. The revision of every imported experiment is 1.
+
+### What `--apply` does
+
+- Each instance's document is written with a condition: it is created only if it does not exist, and when the
+  target already holds one, the new experiments are added after those already in it with a compare-and-set on
+  the version read. Nothing already there is changed. A write that loses to another writer is built again from
+  the document that is there now, up to three times.
+- An experiment whose name the target already uses is refused (`EXPERIMENT_EXISTS` in the report) and never
+  overwritten, so running `--apply` a second time creates nothing and exits 1.
+- The documents are built with the library, so every rule it applies to a write (names, splits, locales, size,
+  payloads against the default) applies here, and the finished bytes are opened with the library before the
+  write.
+- When the store refuses a write, or a later instance's document cannot be read, or a defect stops the import, it
+  stops there: the report says which instances were written, which failed and which were not attempted, and the
+  exit code says why (conflict 2, store unusable 4, a defect 1). The map is still written.
+
+### The report and the map
+
+The report lists, per instance and experiment, the old name and the new, whether it was renamed, the state it
+had and the state it arrives in, and its status: `ready` (a dry run), `created`, `nothing` (an instance with
+nothing to add), `exists`, `skipped` (with the reason) or, after a failed write, `failed` and `notAttempted`.
+Under each are warnings (a name that took a suffix, a locale an arm did not have, an equal split written out, an
+experiment that was live) and what was not carried. **It never prints a payload, a translation, a default or an
+old template**; only names (the text report shows at most 120 characters of an old name, the JSON and the map hold it whole), states, counts and times. With `--json` it is one document of the same facts.
+
+```sh
+$ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
+import: dry run, nothing was written (add --apply to create what is ready)
+source: bucket 'old-experiments', prefix 'prod/'
+
+instance 'checkout' -> 'checkout': ready, new document
+  experiment 'One Page-1' -> 'one-page' (renamed) (draft): ready
+    warning: no splits were stored: the old library ran an equal split, so the new splits are written out
+
+instance 'paywall' -> 'paywall': ready, new document
+  warning: locales es: the old library matched the requested locale to a stored tag exactly; OpenChameleon matches canonical tags and falls back from a region to its language (es-MX now gets an es overlay, en-US matches a stored en-us), so check what is served for these tags
+  experiment 'Header Colour-1600' -> 'header-colour' (renamed) (draft): ready
+    warning: no splits were stored: the old library ran an equal split, so the new splits are written out
+  experiment 'Paywall Test (2020)-1587' -> 'paywall-test-2020' (renamed) (was live, arrives stopped): ready
+    warning: arm 'big-button' had no translation for es: it serves its base payload there, as before
+    warning: it was live: it arrives stopped, so nobody is drawn into it until it is activated
+
+instances: 2 ready
+experiments: 3 ready
+```
+
+`--map <path>` writes `<path>.json` (instances, experiments and arms, each with its old id, old name and old
+`name-id` string beside its new name and status) and `<path>.csv` (one row per instance, experiment and arm:
+`kind`, `old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`, `old_variation_name`,
+`old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`). It lists what was skipped too, with the
+names it would have had. A CSV cell that a spreadsheet would read as a formula (it starts with `=`, `+`, `-` or
+`@`) gets a leading `'`; the JSON holds the exact value. The map never overwrites: both files are created empty, exclusively, before anything is read or written, so if either exists, or the
+folder of the path is not there, the command exits 64 with nothing read and nothing written, and a run that ends without a report removes them again. Keep it under version control until the last row that needs it is
+gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
+
+### Errors you can see
+
+| Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                        |
+| ---- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    |                                                              | a dry run that ran (skipped items are in the report, not in the exit code), or an `--apply` that created everything                                                                                                                                                                                                         |
+| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object                                                                                                                                                                                                                                                                    |
+| 1    | (the report's statuses)                                      | an `--apply` after which anything was skipped, refused (`exists`) or failed, or a second `--apply`; the report says which                                                                                                                                                                                                   |
+| 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                               |
+| 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                            |
+| 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` file; a `--map` that exists or whose folder is not there; any flag of `import` on another command |
+
+Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
+does not match the default), `INDEX_UNREADABLE` (an `index.json` that is not valid UTF-8 JSON, is not an object or is over
+32 MiB), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, and the library's
+own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
+`DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE` and so on). After the import, `openchameleon show <instance>` lists what
+was created, and `openchameleon activate <instance> <experiment>` is what makes one live.
+
+## Output
+
+Output is for people by default. With `--json` every command prints one JSON document on stdout:
+its result, or on failure an error:
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "the instance 'paywall' has no document in this store",
+    "exitCode": 3
+  }
+}
+```
+
+The `code` is the library's stable error code (for example `INVALID_SPLIT_TABLE`, `NOT_FOUND`,
+`STORE_ACCESS_DENIED`), `USAGE` for wrong usage, `INVALID_FILE` for a file that is not valid JSON or
+has the wrong shape, and `UNEXPECTED` for a defect. Without `--json`, an error is one line on stderr:
+`error: <message> (<code>)`. `--help --json` prints `{"usage": "<the help text>"}` and
+`--version --json` prints `{"version": "<version>"}`. Advice such as the HTTPS warning below goes to
+stderr in both modes, so stdout stays parseable.
+
+Text that came from a document, a file, the config file or a flag (labels, operator names, an
+unknown key of an experiment file, an environment name) can hold characters that drive a terminal or
+hide what a line says. For people they are replaced by `?`: control characters (including the
+one-character CSI, U+009B), line and paragraph separators, bidirectional controls, zero-width
+characters, the byte order mark, the tag characters, every other Unicode format character (such as
+a soft hyphen or a word joiner) and every variation selector, the Mongolian ones included. In `--json` output, errors included, the
+same characters are written as `\uXXXX` escapes, so the JSON parses back to exactly the stored
+value and never carries a raw one.
+
+## Exit codes
+
+| Code | Meaning                                                                                                                                                                                                                                                                                                                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | success                                                                                                                                                                                                                                                                                                                                  |
+| 1    | refused: the input broke a rule (`ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                  |
+| 2    | a conflict: someone else wrote first (`ConflictError`); only a command that writes can give it. Nothing was applied: run it again                                                                                                                                                                                                        |
+| 3    | not found (`NotFoundError`): an instance with no document, or an experiment that is not in the instance                                                                                                                                                                                                                                  |
+| 4    | the store could not be used (`StartupError`, `StorageError`): unreachable (a timeout included), access refused, an answer that is not an S3 listing, a document that is invalid or too large when the command opens the instance (at startup or in `list`, as `INVALID_DOCUMENT`), or an `init` probe the store failed                   |
+| 64   | wrong usage: an unknown command or option, a missing or extra argument, a config file that is missing, malformed or holds credentials, `--label` on a command that is not `update` (or a flag of `import` on any other command), `update` with neither a file nor `--label` or with both, an `import` with the wrong set of source flags |
+
+A defect in the tool itself (`UNEXPECTED`) exits 1. When several instances of a `list` fail, the exit
+code is the highest of theirs. [`import`](#importing-an-aws-chameleon-bucket) has its own list of what each code means for it.
+
+## Credentials and permissions
+
+Credentials come from the AWS SDK's usual sources: environment variables, a shared profile, a role.
+They are never a flag and never a config field, and the CLI prints none. `STORE_ACCESS_DENIED` means
+the credentials may be missing or may lack permission, so check both. The read commands need
+`s3:GetObject` on the prefix and `s3:ListBucket` on the bucket (with an `s3:prefix` condition of
+your prefix). The commands that change experiments, and `init`, also need `s3:PutObject` on the
+prefix; nothing in OpenChameleon needs `s3:DeleteObject`, so do not grant it. `import` reads the old
+bucket with `s3:GetObject` and `s3:ListBucket` on it and writes only to the store you point the usual
+flags at.
+
+## S3-compatible stores
+
+Set `endpoint` (or `--endpoint`) for R2, MinIO or any store that speaks S3. The CLI then uses
+path-style addressing and the region `us-east-1` unless you set `region`. Use `https://` for any
+store that is not on your own machine: for an `http://` endpoint that is not `localhost`,
+`127.0.0.1` or `[::1]`, the CLI prints a warning on stderr (naming the scheme, host and port only)
+and carries on.
+
+The endpoint rules: it must be an `http://` or `https://` URL, and it must not hold a user name or
+password (`https://user:pw@host/`). Either breach, or a URL that does not parse, exits with code 64
+and a message that does not repeat what you typed, so a password mistyped there reaches no log. The
+user name and password rule holds for the flag and for every environment of the config file, chosen
+or not; the other rules are checked for the endpoint actually used. Credentials come
+from the AWS environment, profile or role.
+
+**Timeouts.** The CLI's S3 client waits 3 seconds to connect and 10 seconds for the store to answer
+(and 10 seconds of silence on an open connection), per attempt. The SDK tries a failed call three
+times in all, so a store that accepts connections and never answers makes the command fail after
+about 30 seconds (about 40 if it stalls half way through an answer) with `STORE_UNREACHABLE` and exit
+code 4, never hang. See the S3 adapter's
+README for the details.
+
+## Use from code
+
+The package also exports `run(argv, io)`, the function the executable calls, for tests and tooling.
+It takes the arguments (without `node` and the script) and an object with `stdout`, `stderr`, `cwd`
+and, optionally, `storage` (a function from the resolved target to a storage adapter), `sourceClient` and
+`now` (for `import`: the client it reads the old bucket with, and the time in milliseconds it records), and `prompt` (a
+function that asks one question and resolves to the answer; leave it out and a command that needs a
+yes refuses unless it was given `--yes`), and resolves to the exit code. It never exits the process.
+
+## How it works
+
+```text
+ argv ──► parse (node:util parseArgs) ──► command table ──► command ──► result { json, text, exitCode? }
+                                              │                 │
+                                              │                 ├─ storage() ─► config file + flags ─► target
+                                              │                 │                                      │
+                                              │                 │                  S3 adapter (owns the prefix)
+                                              │                 └─ the library: OpenChameleon.manage(instance, { storage })
+                                              ▼
+                              any error ─► one mapping ─► { code, message, exitCode } ─► stderr, or stdout with --json
+```
+
+The tool is a thin layer over the library's management calls, so a rule the library enforces is
+enforced here and the CLI adds none of its own beyond the shape of the files it reads. A command is
+one entry in a table; the configuration is read only when a command asks for the store (`validate`
+never does); every error goes through one mapping to its exit code. A command that changes an
+experiment reads the instance's document once and opens the library's management handle on that
+copy, works out what will change from it, asks for a yes when the change needs one (after trying the
+change on an in-memory copy with the library's own calls), checks the stored version is still the one
+it read, then makes the one library call, which writes with compare-and-set against that same
+version. `init` runs the library's stale-write probe through the same adapter,
+which owns the prefix, so its probe object lands under the same prefix the other writes do. `list` reads the bucket listing
+for the instance names and opens one handle per instance, so one invalid document does not stop the
+others from being listed. `import` is the one command that reads another layout: it lists and reads the old
+bucket through `@openchameleon/s3`'s read-only `s3Reader` (the adapter only touches `<name>.json` at its root),
+builds each instance's new experiments with the library's own calls on a throwaway in-memory store (so the
+library's checks are the checks), replaces the history times with the old ones and opens the finished bytes with the
+library again before it writes them with a condition.
+
+## License
+
+Apache-2.0. See `LICENSE` and `NOTICE`.

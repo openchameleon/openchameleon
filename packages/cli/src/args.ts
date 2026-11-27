@@ -1,0 +1,116 @@
+import { parseArgs } from 'node:util'
+import { UsageError } from './errors.js'
+
+/** The flags every command accepts. A flag a command does not use is still accepted and ignored. */
+export interface Flags {
+  readonly json: boolean
+  readonly yes: boolean
+  readonly help: boolean
+  readonly version: boolean
+  readonly config?: string
+  readonly env?: string
+  readonly bucket?: string
+  readonly endpoint?: string
+  readonly prefix?: string
+  readonly operator?: string
+  readonly label?: string
+  /** `import` only. */
+  readonly apply: boolean
+  readonly fromBucket?: string
+  readonly fromPrefix?: string
+  readonly fromRegion?: string
+  readonly fromEndpoint?: string
+  readonly fromDir?: string
+  readonly defaults?: string
+  readonly map?: string
+}
+
+/** What the command line said: the command word, the arguments after it, and the flags. */
+export interface Parsed {
+  readonly command: string | undefined
+  readonly positionals: readonly string[]
+  readonly flags: Flags
+}
+
+const OPTIONS = {
+  json: { type: 'boolean' },
+  yes: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+  config: { type: 'string' },
+  env: { type: 'string' },
+  bucket: { type: 'string' },
+  endpoint: { type: 'string' },
+  prefix: { type: 'string' },
+  operator: { type: 'string' },
+  label: { type: 'string' },
+  apply: { type: 'boolean' },
+  'from-bucket': { type: 'string' },
+  'from-prefix': { type: 'string' },
+  'from-region': { type: 'string' },
+  'from-endpoint': { type: 'string' },
+  'from-dir': { type: 'string' },
+  defaults: { type: 'string' },
+  map: { type: 'string' },
+} as const
+
+/** The flags that take a value, which may not be empty (an empty `--prefix` or `--from-prefix` is the way to say none). */
+const NEEDS_VALUE = [
+  'config',
+  'env',
+  'bucket',
+  'endpoint',
+  'operator',
+  'from-bucket',
+  'from-region',
+  'from-endpoint',
+  'from-dir',
+  'defaults',
+  'map',
+] as const
+
+function usageOf(error: unknown): UsageError {
+  const message = error instanceof Error ? error.message : String(error)
+  const unknown = /Unknown option '([^']+)'/.exec(message)
+  if (unknown !== null) return new UsageError(`unknown option '${unknown[1]}'`)
+  const missing = /Option '(--[a-z-]+)(?: <value>)?' argument missing/.exec(message)
+  if (missing !== null) return new UsageError(`option '${missing[1]}' needs a value`)
+  return new UsageError(message.split('. ')[0] ?? message)
+}
+
+/** Read the command line with Node's own parser. Throws `UsageError` for anything it cannot read. */
+export function parseArguments(argv: readonly string[]): Parsed {
+  let parsed
+  try {
+    parsed = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true, strict: true })
+  } catch (error) {
+    throw usageOf(error)
+  }
+  const { values, positionals } = parsed
+  for (const name of NEEDS_VALUE) {
+    if (values[name] === '') throw new UsageError(`option '--${name}' needs a value`)
+  }
+  const [command, ...rest] = positionals
+  const flags: Flags = {
+    json: values.json === true,
+    yes: values.yes === true,
+    help: values.help === true,
+    version: values.version === true,
+    ...(values.config === undefined ? {} : { config: values.config }),
+    ...(values.env === undefined ? {} : { env: values.env }),
+    ...(values.bucket === undefined ? {} : { bucket: values.bucket }),
+    ...(values.endpoint === undefined ? {} : { endpoint: values.endpoint }),
+    ...(values.prefix === undefined ? {} : { prefix: values.prefix }),
+    ...(values.operator === undefined ? {} : { operator: values.operator }),
+    ...(values.label === undefined ? {} : { label: values.label }),
+    apply: values.apply === true,
+    ...(values['from-bucket'] === undefined ? {} : { fromBucket: values['from-bucket'] }),
+    ...(values['from-prefix'] === undefined ? {} : { fromPrefix: values['from-prefix'] }),
+    ...(values['from-region'] === undefined ? {} : { fromRegion: values['from-region'] }),
+    ...(values['from-endpoint'] === undefined ? {} : { fromEndpoint: values['from-endpoint'] }),
+    ...(values['from-dir'] === undefined ? {} : { fromDir: values['from-dir'] }),
+    ...(values.defaults === undefined ? {} : { defaults: values.defaults }),
+    ...(values.map === undefined ? {} : { map: values.map }),
+  }
+  return { command, positionals: rest, flags }
+}

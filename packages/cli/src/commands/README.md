@@ -1,0 +1,184 @@
+# commands
+
+The command table and one file per command. `run` (in `src/run.ts`) parses the command line, finds the
+command here, checks its argument count, and prints the result it returns.
+
+Status: built; living.
+
+```text
+src/
+├── bin.ts            the executable: run(process.argv, real streams) and set the exit code
+├── index.ts          the package entry: run, Io, Target
+├── run.ts            parse -> find the command -> run it -> print the result or the one error mapping
+├── args.ts           Node's parseArgs, strict; every global flag; usage errors in words
+├── errors.ts         EXIT codes, UsageError, RefusedError, failureOf(error) -> { code, message, exitCode }
+├── io.ts             Io: stdout, stderr, cwd, the storage factory, the old-bucket client and the clock for import, and the terminal prompt, all injected
+├── prompt.ts         ask(input, output, question): one line from a terminal (end of input is an empty answer); hasTerminal(stdin, stderr)
+├── storage.ts        createStorage(target): the S3 adapter over the target's bucket and prefix
+├── import/           everything `import` uses: the old-bucket sources, the converters, the report (its own README)
+├── scratch-store.ts  an in-memory store for validate's dry run and for rehearsing a change (can start with one object)
+├── pinned-store.ts   pin(store, key): one read of a document, replayed to the library, writes carrying its version
+├── experiment-file.ts  reading and shape-checking the files create, validate and update take
+├── text.ts           safe() and jsonText() for text from a document, columns() for tables
+├── usage.ts, version.ts  the help text and the package version
+├── config/           the config file and the environment (its own README)
+└── commands/         this folder
+    ├── command.ts    Command, Context, Result
+    ├── index.ts      COMMANDS: every command, in the order help lists them
+    ├── change.ts     what every write shares: Plan, the diff text, confirmed(), snapshotOf, applyChange, locate, writeResult
+    ├── list.ts  show.ts  validate.ts      the read commands
+    ├── create.ts  update.ts  swap.ts  lifecycle.ts  init.ts   the commands that write
+    └── import.ts     the one command that reads another layout (a dry run unless --apply)
+```
+
+## Table of contents
+
+- [How a command runs](#how-a-command-runs)
+- [The commands](#the-commands)
+- [Adding a command](#adding-a-command)
+- [Errors a user can see](#errors-a-user-can-see)
+- [Tests](#tests)
+
+## How a command runs
+
+```text
+ run(argv, io)
+   ├─ parseArguments ───────────── bad flag ──► UsageError (64)
+   ├─ --help / --version ───────── print (JSON with --json), exit 0
+   ├─ findCommand(word) ────────── unknown (delete-instance too) ──► UsageError (64)
+   ├─ checkArguments ───────────── wrong count, --label on a command other than update, or a flag of import on any other command ──► UsageError (64)
+   ├─ command.run(context) ─────► { json, text, exitCode? }
+   │     context.storage() ─ once ─► resolveTarget ─► warnings to stderr ─► io.storage(target) or createStorage(target)
+   └─ print text (or json) on stdout, return exitCode ?? 0
+ any throw ──► failureOf ──► stderr "error: message (CODE)", or stdout {"error":{...}} with --json
+ every text printed for a person goes through safe(); every --json write goes through jsonText()
+```
+
+## The commands
+
+- **`list`**: `adapter.list('')` for the names (`instanceNameFromKey` drops the probe file, nested
+  keys and anything that is not `<name>.json`), then `OpenChameleon.manage(name, { storage })` for
+  each, eight at a time, and `getActiveExperiment()` for the live one. The library's
+  `getAllInstances` and `getActiveInstances` exist, but they belong to a running `create()`, which
+  loads every document, starts a refresh timer and stops at the first refused document; `list`
+  must keep working when one document is bad, so it builds the same answer from the listing and
+  one static `manage` per instance. A failing instance becomes a row with `error` and the command
+  prints every row, then exits with the most severe code of the failing rows: the highest, so 4
+  (store unusable) beats 3, 2 and 1. The table keeps its three columns: a failing row shows
+  `! CODE` in the second column, and a block headed `could not be read:` beneath the table gives each
+  message, cut at 160 characters. A listing answer that is not a listing (a 200 page from a wrong
+  endpoint) is the S3 adapter's `failed`: exit 4, no table.
+- **`show <instance>`**: refuses a bad name (`INVALID_NAME`), reads the document once through `pin()`
+  and opens the handle on that copy (which maps every store and document problem to a
+  `StartupError`). The stored bytes come from the same copy, so the text view, the archived list and
+  `--json` never show two versions: not found is `NotFoundError` (exit 3), and for `--json` the bytes
+  are parsed and printed with two-space indentation. The text view uses `getAllExperiments()` and
+  `getAllArchivedExperiments()`, reordered live first, archived last.
+- **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
+  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms, splits and unit is
+  created first, so the continuation's own checks run; whether the real earlier experiment matches is
+  the one thing it cannot know, and the result says so. No config file, no real store.
+
+- **The write commands** share one shape, in `change.ts`:
+
+```text
+ args ─► applyChange(context, instance, { plan(experiments), call(handle) })
+           │
+           ├─ snapshotOf(instance)
+           │     pin(store, "<instance>.json") ── ONE read: bytes + version V (or "no document", or the failure)
+           │     OpenChameleon.manage(instance, { storage: pinned view })   every read the handle makes replays that copy,
+           │     experiments = handle's live/draft/stopped + archived        every write goes to the real store with ifMatch V
+           ├─ plan(experiments) ── Plan { summary, differences[{field,before,after}], confirm: reason | null }; locate() gives NotFoundError (3)
+           ├─ no yes needed (confirm null) or --yes ──────────────► call(handle)   (the write is a compare-and-set on V)
+           ├─ a yes is needed:
+           │     rehearse: call(handle) on a scratch store seeded with the copy ── the library's own refusal is thrown here, exit 1, no question
+           │     confirmed(context, plan)
+           │         --json ──────────────► ConfirmationError CONFIRMATION_REQUIRED, diff in the error (1)
+           │         no io.prompt ────────► diff on stderr, ConfirmationError CONFIRMATION_REQUIRED (1)
+           │         io.prompt: diff on stderr, "Apply this change? [y/N]"; y or yes ► go on, else ConfirmationError DECLINED (1)
+           │     pinned.unchanged() ── asks the store (If-None-Match V, no bytes sent)
+           │         still V ─────────────► call(handle)
+           │         changed ─────────────► "the document changed while the question was open", snapshotOf again, plan again,
+           │                                ask again (even if the new plan needs no yes), loop
+           └─ call(handle) with { operator } ─► writeResult(action, instance, plan, { experiment | from, to })
+                 any write that lands after V ─► the store refuses the write ─► ConflictError ─► failureOf ─► exit 2, nothing applied
+```
+
+Why a pinned copy: the library's management calls read the document again at call time and write
+against that fresh version, so a change made while the person was deciding would be merged into the
+write without being shown. Replaying the CLI's own read to the library makes the library judge, and
+the store compare, the document the person saw. (This relies on the library writing with the version
+of the document it read through the adapter, which is how `management.ts` writes; the pinned-store
+tests prove the replay and the conflict.) A library option carrying an expected version would make
+the same thing explicit; the library has no such option today.
+
+`create` is a draft, so it asks nothing and reports the experiment it made. `update` with a file asks
+only for a live experiment whose content would change; `update --label` and a file that changes
+nothing ask nothing (a no-op says `nothing to change`). `activate`, `deactivate`, `swap` and
+`delete` always ask. `archive` and `unarchive` do not. The diff is for showing: the library alone
+decides what is allowed, and its refusal is reported before the question (the rehearsal), exit 1 with
+its own code, writing nothing. A long value is shown at the places that differ (`planText`: changed
+JSON paths, each side cut around the first difference); `--json` carries it whole.
+
+- **`init`** calls the library's `probeStaleWrite(adapter)` (from `openchameleon/testing`) on the
+  same adapter every command uses; the S3 adapter owns the prefix. The probe key `.openchameleon-init` is the only thing it
+  writes, so under a prefix it lands at `<prefix>.openchameleon-init`; it never touches an instance
+  document, which is what makes it safe on a store that ignores the condition. A failed probe is
+  mapped to exit 4: access refused to `STORE_ACCESS_DENIED`, unreachable to `STORE_UNREACHABLE`, any
+  other store failure, and a probe answer no store should give (a repeated version, or a refusal
+  with the current version), to `STORAGE_FAILED`, and a store that does not honour conditional writes
+  (or an adapter that declares it cannot) to `CONDITIONAL_WRITES_UNSUPPORTED`.
+- **`import`** (details in `src/import/README.md`) reads an old `aws-chameleon` bucket (`--from-bucket`, or a local
+  copy with `--from-dir`) and converts it. The command checks its flags before anything is read (exactly one of
+  the two sources; `--map` must not already exist), reads the `--defaults` file, reads the old store through a
+  read-only `OldSource`, and for each instance in folder order converts it, reads the document the target holds,
+  builds the new experiments with the library on a throwaway store and, with `--apply`, writes the bytes with
+  `target.write(key, bytes, version)` (create-only when the target has no document). It prints a report that never
+  holds a payload, writes the map files, and returns the report as `json` with an exit code: 0 for a dry run that
+  ran or a complete apply, 1 when an apply skipped, refused or failed something, 2 for a write that kept
+  conflicting, 4 for a store problem. A store problem on the old store or on reading the target aborts the run
+  (an exception, exit 4); a refused write is reported, the instances after it become `notAttempted`.
+- **There is no `delete-instance`**, and no command deletes a file: it is an unknown command (64).
+
+## Adding a command
+
+1. Write `commands/<name>.ts` exporting a `Command` (name, usage, summary, argument count, `run`).
+2. Add it to `COMMANDS` in `commands/index.ts`.
+3. Use `context.storage()` for the store, `context.operator` for the history, throw the library's
+   typed errors, and let `failureOf` map them. A command that changes an experiment builds a `Plan`,
+   calls `confirmed(context, plan)` before it writes, and returns `writeResult(...)`; none of the
+   plumbing above changes.
+
+## Errors a user can see
+
+Exit codes and where they come from are in `errors.ts` and the package README. In short: 0 success;
+1 a `ValidationError` (including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit; a document too large when a command opens the instance is a `StartupError`, exit 4), a file that is not valid JSON or has the
+wrong shape, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--json` without `--yes`;
+`DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
+produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
+or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a
+wrong argument count, `--label` or a flag of `import` on a command other than the one that takes it, `update` with neither a file nor
+`--label` or with both, an unreadable file or config). In `--json` an error is
+`{ "error": { code, message, exitCode, change? } }`; `change` is present only for a refused
+confirmation.
+
+Alerts: none. The CLI runs when a person or a job runs it and exits; the library's `ConflictError`
+(exit 2) is the one failure a script should retry.
+
+## Tests
+
+`tests/commands/import.test.ts` and `tests/import/*.test.ts` (see `src/import/README.md`), `tests/commands/*.test.ts` (one file per command, through the mocked S3 client; `validate-dry-run`
+reads what the dry run wrote to its throwaway store), `tests/output-safety.test.ts` (every `--json`
+output parses back to the data and holds no raw control; error messages are printed clean),
+`tests/run.test.ts` (help, usage, `--json` errors, config reaching the store, an endpoint with a
+password), `tests/errors.test.ts` (one test per error
+class), `tests/commands/{create,update,lifecycle,swap,init}.test.ts` (one file per write command, human and
+`--json`), `tests/commands/confirmation.test.ts` (accepted, refused, `--yes`, no terminal, `--json`, for
+every command that needs a yes and every one that does not), `tests/commands/conflict.test.ts` (two
+writers: the second exits 2), `tests/commands/rival.test.ts` (a change that lands after the read or while the
+question is open: asked again in a terminal, exit 2 otherwise, nothing applied unseen),
+`tests/commands/diff.test.ts` (the diff of a large value), `tests/pinned-store.test.ts` (the replay),
+`tests/usage.test.ts` (help columns), `tests/commands/operator-and-prefix.test.ts` (`--operator` in every
+history, every write under the prefix), `tests/prompt.test.ts` (the terminal question), `tests/bin.test.ts` (the executable bundled and run as a child process against a local
+server that speaks S3, one test per exit code, and the write commands conditional-writing to the local server, including `init` on a
+server that ignores conditions).
