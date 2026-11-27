@@ -1,0 +1,83 @@
+/**
+ * What every script in this folder shares: the rules, the one loader for the private needles, and how a hit is
+ * reported. The rules and the loader live in `scripts/verify-tarballs.mjs` (the tarball scan the release runs);
+ * this file only combines them, so there is one parser and one rule set.
+ *
+ * A hit is reported by rule name and place (a file, or a commit and field), never by the text it matched. A
+ * private needle is reported as `private needle #N`. A path that itself matches a rule is not printed either:
+ * the report would otherwise repeat the very name it is hiding.
+ */
+import { CUT_NEEDLES, NEEDLES, loadExtraNeedles } from '../verify-tarballs.mjs'
+import { URL } from 'node:url'
+
+/** The rules that apply to a folder made for the public cut, before the private needles. */
+export const CUT_RULES = [...NEEDLES, ...CUT_NEEDLES]
+
+/**
+ * Every rule a cut scan applies: the public ones and the private needles. Refuses (throws) when there are no
+ * private needles, the way `verify-tarballs.mjs --require-extra` does: a cut certified without the employer
+ * and private-repository names checked is not certified.
+ */
+export function cutRules() {
+  const extra = loadExtraNeedles()
+  if (extra.length === 0) {
+    throw new Error(
+      'no private needles supplied (.leak-needles in the main checkout, or LEAK_SCAN_EXTRA): ' +
+        'refusing to certify a cut with the employer and private-repository names unchecked',
+    )
+  }
+  return { rules: [...CUT_RULES, ...extra], needles: extra.length }
+}
+
+/**
+ * The bytes as the strings to scan. A text file is one string. When the bytes are not clean UTF-8 (a NUL or a
+ * replacement character after decoding) the same bytes are also read one byte per character, so a needle inside
+ * a binary file is found whatever surrounds it.
+ */
+function variants(data) {
+  if (typeof data === 'string') return [data]
+  const utf8 = data.toString('utf8')
+  return utf8.includes('\u0000') || utf8.includes('�') ? [utf8, data.toString('latin1')] : [utf8]
+}
+
+/** The rules that match, with how many lines each matches (at least 1). */
+export function findings(data, rules) {
+  const texts = variants(data)
+  const out = []
+  for (const { name, re } of rules) {
+    let lines = 0
+    for (const text of texts) {
+      if (!re.test(text)) continue
+      lines = Math.max(lines, 1, text.split('\n').filter((l) => re.test(l)).length)
+    }
+    if (lines > 0) out.push({ rule: name, lines })
+  }
+  return out
+}
+
+/**
+ * How to name a path in the report: itself when it is clean, else a number, and the rules it matches are
+ * returned so the caller can record them as hits in the path.
+ */
+export function labelPath(path, rules, ordinal) {
+  const inPath = findings(path, rules)
+  if (inPath.length === 0) return { label: path, inPath }
+  return { label: `<path #${ordinal}, withheld: the path itself matches a rule>`, inPath }
+}
+
+/** Print the hits grouped by rule, then one line per rule with its totals. Returns the number of hits. */
+export function report(tool, hits, out = console.error) {
+  const byRule = new Map()
+  for (const h of hits) byRule.set(h.rule, [...(byRule.get(h.rule) ?? []), h])
+  for (const [rule, list] of byRule) {
+    out(`${tool}: ${rule}: ${list.length} place(s)`)
+    for (const h of list.slice(0, 20)) out(`  ${h.where} (${h.lines} line(s))`)
+    if (list.length > 20) out(`  ... ${list.length - 20} more`)
+  }
+  return hits.length
+}
+
+/** `true` when the program was started as `node <this file>`, so a module can be imported without running. */
+export function isMain(metaUrl) {
+  return Boolean(process.argv[1]) && metaUrl === new URL(`file://${process.argv[1]}`).href
+}

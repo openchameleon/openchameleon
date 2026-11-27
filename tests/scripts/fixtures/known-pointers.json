@@ -1,0 +1,4 @@
+{
+  "why": "Lines allowed to match a leak-scan needle until they are fixed, each matched exactly. Keep it empty.",
+  "lines": []
+}
