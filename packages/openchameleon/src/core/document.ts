@@ -1,0 +1,535 @@
+import { ALGORITHM_VERSION } from './assign.js'
+import { InvalidSplitTableError, ValidationError } from './errors.js'
+import type { ValidationErrorCode } from './errors.js'
+import { freezeJson, stringifyJson } from './json.js'
+import type { JsonValue } from './json.js'
+import { canonicalLocale, isNonEmptyText, isTextWithoutControls, isValidName } from './names.js'
+import { replayDocument } from './history.js'
+import type { HistoryChange, HistoryEntry } from './history.js'
+import { HISTORY_CHANGES } from './history.js'
+import { assertValidCounts } from './splits.js'
+
+export { HISTORY_CHANGES }
+export type { HistoryChange, HistoryEntry }
+
+/** The document format this library reads and writes. */
+export const FORMAT_VERSION = 1
+
+/** The default `maxDocumentBytes`: 1 MiB. */
+export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
+
+/** One arm: its name, its base payload and its locale overlays. */
+export interface StoredArm {
+  readonly name: string
+  readonly data: JsonValue
+  /** Locale tag, exactly as given, to the overlay for that tag. */
+  readonly locales?: { readonly [tag: string]: JsonValue }
+}
+
+/** One experiment as stored. State and revision are not here: they come from the history. */
+export interface StoredExperiment {
+  readonly name: string
+  readonly label?: string
+  readonly unit: string
+  /** 32 lowercase hex characters. */
+  readonly salt: string
+  readonly algorithmVersion: number
+  /** Bucket counts, one per arm with the control first, summing to 10,000. */
+  readonly splits: readonly number[]
+  readonly control: StoredArm
+  readonly variations: readonly StoredArm[]
+  readonly continueFrom?: string
+  readonly history: readonly HistoryEntry[]
+}
+
+/** One instance's document: deep-frozen, and every field checked by the rules that need no replay. */
+export interface StoredDocument {
+  readonly formatVersion: typeof FORMAT_VERSION
+  readonly experiments: readonly StoredExperiment[]
+}
+
+/** The rule a document broke. */
+export type DocumentRule =
+  | 'size'
+  | 'encoding'
+  | 'json'
+  | 'forbiddenKey'
+  | 'formatVersion'
+  | 'structure'
+  | 'name'
+  | 'label'
+  | 'unit'
+  | 'operator'
+  | 'locale'
+  | 'duplicateExperiment'
+  | 'duplicateArm'
+  | 'salt'
+  | 'algorithmVersion'
+  | 'splits'
+  | 'history'
+  | 'liveExperiments'
+  | 'liveLocales'
+
+/**
+ * What was wrong with a document. `path` is where (`experiments[2].splits`, with indexes and the
+ * document's own field names only) and `message` states the rule. Neither ever holds text from the
+ * document: not a payload, a name, a label or a key.
+ */
+export interface DocumentProblem {
+  readonly rule: DocumentRule
+  readonly path: string
+  readonly message: string
+}
+
+export type ParseResult =
+  | { readonly ok: true; readonly document: StoredDocument }
+  | { readonly ok: false; readonly problem: DocumentProblem }
+
+export interface DocumentOptions {
+  /** The size ceiling in bytes. Defaults to {@link DEFAULT_MAX_DOCUMENT_BYTES}. */
+  readonly maxDocumentBytes?: number
+}
+
+const SALT_PATTERN = /^[0-9a-f]{32}$/
+const AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{3}Z$/
+
+/** True when `value` is `YYYY-MM-DDTHH:mm:ss.sssZ` and names a real calendar time. */
+function isInstant(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const match = AT_PATTERN.exec(value)
+  if (match === null) return false
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  return (
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= (daysInMonth as number) &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 59
+  )
+}
+
+/** Thrown inside the checks and caught at their entry; never leaves this file. */
+class Refusal {
+  constructor(readonly problem: DocumentProblem) {}
+}
+
+function refuse(rule: DocumentRule, path: string, message: string): never {
+  throw new Refusal({ rule, path, message })
+}
+
+type Obj = { readonly [key: string]: JsonValue }
+
+function isObj(value: JsonValue | undefined): value is Obj {
+  return value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isArr(value: JsonValue | undefined): value is readonly JsonValue[] {
+  return Array.isArray(value)
+}
+
+function object(value: JsonValue | undefined, path: string): Obj {
+  if (!isObj(value)) refuse('structure', path, 'must be an object')
+  return value
+}
+
+function array(value: JsonValue | undefined, path: string): readonly JsonValue[] {
+  if (!isArr(value)) refuse('structure', path, 'must be an array')
+  return value
+}
+
+/** An experiment's arms, control first. */
+function arms(experiment: StoredExperiment): readonly StoredArm[] {
+  return [experiment.control, ...experiment.variations]
+}
+
+/** True when every arm has overlays for exactly the same locales (spelling ignored). */
+export function armsCoverSameLocales(all: readonly StoredArm[]): boolean {
+  const tags = (arm: StoredArm): string[] =>
+    Object.keys(arm.locales ?? {})
+      .map((tag) => canonicalLocale(tag) as string)
+      .sort()
+  const first = tags(all[0] as StoredArm).join('\n')
+  return all.every((arm) => tags(arm).join('\n') === first)
+}
+
+function checkHistoryEntry(raw: JsonValue | undefined, path: string): HistoryEntry {
+  const entry = object(raw, path)
+  const change = entry.change
+  if (typeof change !== 'string' || !(HISTORY_CHANGES as readonly string[]).includes(change)) {
+    refuse('history', `${path}.change`, `must be one of ${HISTORY_CHANGES.join(', ')}`)
+  }
+  const at = entry.at
+  if (!isInstant(at)) {
+    refuse('history', `${path}.at`, 'must be an ISO 8601 UTC time with milliseconds')
+  }
+  const revision = entry.revision
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+    refuse('history', `${path}.revision`, 'must be a positive integer')
+  }
+  const out: {
+    change: HistoryChange
+    at: string
+    revision: number
+    with?: string
+    operator?: string
+  } = { change: change as HistoryChange, at, revision }
+  if (change === 'swap') {
+    if (!isValidName(entry.with)) {
+      refuse('history', `${path}.with`, 'a swap must name the other experiment, with a valid name')
+    }
+    out.with = entry.with
+  } else if (entry.with !== undefined) {
+    refuse('history', `${path}.with`, 'only a swap names another experiment')
+  }
+  if (entry.operator !== undefined) {
+    if (!isNonEmptyText(entry.operator)) {
+      refuse('operator', `${path}.operator`, 'must be non-empty text with no control characters')
+    }
+    out.operator = entry.operator
+  }
+  return Object.freeze(out)
+}
+
+function checkArm(raw: JsonValue | undefined, path: string): StoredArm {
+  const arm = object(raw, path)
+  if (!isValidName(arm.name)) {
+    refuse('name', `${path}.name`, 'a variation name breaks the name grammar')
+  }
+  if (arm.data === undefined) refuse('structure', `${path}.data`, 'is required')
+  const out: { name: string; data: JsonValue; locales?: { [tag: string]: JsonValue } } = {
+    name: arm.name,
+    data: arm.data,
+  }
+  if (arm.locales !== undefined) {
+    const locales = object(arm.locales, `${path}.locales`)
+    const seen = new Set<string>()
+    for (const tag of Object.keys(locales)) {
+      const canonical = canonicalLocale(tag)
+      if (canonical === null) {
+        refuse('locale', `${path}.locales`, 'a locale tag is not well-formed')
+      }
+      if (seen.has(canonical)) {
+        refuse(
+          'locale',
+          `${path}.locales`,
+          'two locale tags are the same tag in different spelling',
+        )
+      }
+      seen.add(canonical)
+    }
+    out.locales = locales as { [tag: string]: JsonValue }
+  }
+  return Object.freeze(out)
+}
+
+function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperiment {
+  const exp = object(raw, path)
+  if (!isValidName(exp.name)) {
+    refuse('name', `${path}.name`, 'an experiment name breaks the name grammar')
+  }
+  if (exp.label !== undefined && !isTextWithoutControls(exp.label)) {
+    refuse('label', `${path}.label`, 'must be text with no control characters')
+  }
+  if (!isNonEmptyText(exp.unit)) {
+    refuse('unit', `${path}.unit`, 'must be non-empty text with no control characters')
+  }
+  if (typeof exp.salt !== 'string' || !SALT_PATTERN.test(exp.salt)) {
+    refuse('salt', `${path}.salt`, 'must be 32 lowercase hex characters')
+  }
+  if (exp.algorithmVersion !== ALGORITHM_VERSION) {
+    refuse(
+      'algorithmVersion',
+      `${path}.algorithmVersion`,
+      `must be ${ALGORITHM_VERSION}, the only version known`,
+    )
+  }
+  const control = checkArm(exp.control, `${path}.control`)
+  const variations = array(exp.variations, `${path}.variations`).map((arm, i) =>
+    checkArm(arm, `${path}.variations[${i}]`),
+  )
+  const armNames = new Set<string>()
+  for (const arm of [control, ...variations]) {
+    if (armNames.has(arm.name)) {
+      refuse('duplicateArm', `${path}.variations`, 'two variations of one experiment share a name')
+    }
+    armNames.add(arm.name)
+  }
+  const splits = array(exp.splits, `${path}.splits`)
+  try {
+    assertValidCounts(splits as readonly number[])
+  } catch (error) {
+    if (!(error instanceof InvalidSplitTableError)) throw error
+    refuse('splits', `${path}.splits`, error.message)
+  }
+  if (splits.length !== variations.length + 1) {
+    refuse('splits', `${path}.splits`, 'there must be one count per arm, the control first')
+  }
+  if (exp.continueFrom !== undefined && !isValidName(exp.continueFrom)) {
+    refuse('name', `${path}.continueFrom`, 'a continueFrom name breaks the name grammar')
+  }
+  const history = array(exp.history, `${path}.history`).map((entry, i) =>
+    checkHistoryEntry(entry, `${path}.history[${i}]`),
+  )
+  const out: {
+    name: string
+    label?: string
+    unit: string
+    salt: string
+    algorithmVersion: number
+    splits: readonly number[]
+    control: StoredArm
+    variations: readonly StoredArm[]
+    continueFrom?: string
+    history: readonly HistoryEntry[]
+  } = {
+    name: exp.name,
+    unit: exp.unit,
+    salt: exp.salt,
+    algorithmVersion: ALGORITHM_VERSION,
+    splits: Object.freeze([...(splits as readonly number[])]),
+    control,
+    variations: Object.freeze(variations),
+    history: Object.freeze(history),
+  }
+  if (exp.label !== undefined) out.label = exp.label
+  if (exp.continueFrom !== undefined) out.continueFrom = exp.continueFrom
+  return Object.freeze(out)
+}
+
+/**
+ * Check a value against every rule of document format 1 that needs no replay of the history, and
+ * return the frozen document it describes. Fields the format does not know are dropped. Never
+ * throws for bad input.
+ */
+export function validateDocument(raw: unknown): ParseResult {
+  // A newer format is reported as newer even when the rest of it breaks this format's rules, so the
+  // caller can tell "upgrade the library" from "this document is broken".
+  if (typeof raw === 'object' && raw !== null && Object.hasOwn(raw, 'formatVersion')) {
+    const version = (raw as { readonly formatVersion?: unknown }).formatVersion
+    if (typeof version === 'number' && Number.isSafeInteger(version) && version > FORMAT_VERSION) {
+      return {
+        ok: false,
+        problem: {
+          rule: 'formatVersion',
+          path: 'formatVersion',
+          message: `is newer than the format this library reads (${FORMAT_VERSION})`,
+        },
+      }
+    }
+  }
+  const frozen = freezeJson(raw)
+  if (!frozen.ok) {
+    const { reason, path } = frozen.failure
+    return {
+      ok: false,
+      problem:
+        reason === 'forbiddenKey'
+          ? {
+              rule: 'forbiddenKey',
+              path,
+              message: 'an object has a forbidden key (__proto__, constructor or prototype)',
+            }
+          : { rule: 'json', path, message: 'a value is not plain JSON data' },
+    }
+  }
+  try {
+    const doc = object(frozen.value, '')
+    const version = doc.formatVersion
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
+      refuse('structure', 'formatVersion', 'must be a positive integer')
+    }
+    if (version > FORMAT_VERSION) {
+      refuse(
+        'formatVersion',
+        'formatVersion',
+        `is newer than the format this library reads (${FORMAT_VERSION})`,
+      )
+    }
+    const names = new Set<string>()
+    const experiments = array(doc.experiments, 'experiments').map((raw, i) => {
+      const experiment = checkExperiment(raw, `experiments[${i}]`)
+      if (names.has(experiment.name)) {
+        refuse('duplicateExperiment', `experiments[${i}].name`, 'two experiments share a name')
+      }
+      names.add(experiment.name)
+      return experiment
+    })
+    const replay = replayDocument(experiments)
+    if (!replay.ok) {
+      refuse(
+        'history',
+        `experiments[${replay.index}].${replay.problem.path}`,
+        replay.problem.message,
+      )
+    }
+    let live = -1
+    replay.views.forEach((view, i) => {
+      if (view.state !== 'live') return
+      if (live !== -1) {
+        refuse('liveExperiments', `experiments[${i}]`, 'more than one experiment is live')
+      }
+      live = i
+      if (!armsCoverSameLocales(arms(experiments[i] as StoredExperiment))) {
+        refuse(
+          'liveLocales',
+          `experiments[${i}]`,
+          'the arms of a live experiment do not cover the same locales',
+        )
+      }
+    })
+    return {
+      ok: true,
+      document: Object.freeze({
+        formatVersion: FORMAT_VERSION,
+        experiments: Object.freeze(experiments),
+      }),
+    }
+  } catch (error) {
+    if (error instanceof Refusal) return { ok: false, problem: error.problem }
+    throw error
+  }
+}
+
+function assertLimit(maxDocumentBytes: number | undefined): number {
+  const limit = maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new RangeError('maxDocumentBytes must be a positive integer')
+  }
+  return limit
+}
+
+function problem(rule: DocumentRule, message: string): ParseResult {
+  return { ok: false, problem: { rule, path: '', message } }
+}
+
+/**
+ * Read a stored document from its bytes. Untrusted input: the length is checked before anything is
+ * decoded, the bytes must be valid UTF-8, the text valid JSON, and every rule that needs no replay
+ * of the history is checked (see the README). Returns a problem and never throws for bad bytes.
+ */
+export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}): ParseResult {
+  const limit = assertLimit(options.maxDocumentBytes)
+  if (bytes.byteLength > limit) {
+    return problem('size', `the document is ${bytes.byteLength} bytes, over the limit of ${limit}`)
+  }
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    return problem('encoding', 'the bytes are not valid UTF-8')
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return problem('json', 'the text is not valid JSON')
+  }
+  return validateDocument(raw)
+}
+
+const REFUSAL_CODES: Partial<Record<DocumentRule, ValidationErrorCode>> = {
+  size: 'DOCUMENT_TOO_LARGE',
+  forbiddenKey: 'INVALID_PAYLOAD',
+  json: 'INVALID_PAYLOAD',
+  name: 'INVALID_NAME',
+  label: 'INVALID_NAME',
+  unit: 'INVALID_NAME',
+  operator: 'INVALID_NAME',
+  locale: 'INVALID_NAME',
+  duplicateArm: 'INVALID_NAME',
+  duplicateExperiment: 'EXPERIMENT_EXISTS',
+  liveExperiments: 'ANOTHER_EXPERIMENT_LIVE',
+  liveLocales: 'LOCALES_INCOMPLETE',
+  splits: 'INVALID_SPLIT_TABLE',
+}
+
+function refusedWrite(found: DocumentProblem): Error {
+  const where = found.path === '' ? '' : ` at ${found.path}`
+  const text = `the document was not written: ${found.message}${where}`
+  const code = REFUSAL_CODES[found.rule]
+  // A rule with no caller-facing code (a salt, a version, a history entry, the shape) can only be
+  // broken by a defect in the library's own code, never by a caller's input.
+  return code === undefined ? new RangeError(text) : new ValidationError(code, text)
+}
+
+/**
+ * Check a document with the rules a read applies and return it frozen. Throws what a write would:
+ * a `ValidationError` for a caller's mistake, a `RangeError` for a defect in the library's own code.
+ */
+export function assertValidDocument(document: StoredDocument): StoredDocument {
+  const checked = validateDocument(document)
+  if (!checked.ok) throw refusedWrite(checked.problem)
+  return checked.document
+}
+
+/**
+ * The exact bytes of a document: UTF-8, compact JSON, fields in the format's order, optional
+ * fields left out when absent. The document is checked first with the same rules as a read, so a
+ * document that would not read back is never written. Throws `ValidationError` (`INVALID_NAME`,
+ * `INVALID_PAYLOAD`, `INVALID_SPLIT_TABLE`, `EXPERIMENT_EXISTS`) for a caller's mistake, and
+ * `DOCUMENT_TOO_LARGE` when the bytes exceed `maxDocumentBytes`.
+ */
+export function serializeDocument(
+  document: StoredDocument,
+  options: DocumentOptions = {},
+): Uint8Array {
+  const limit = assertLimit(options.maxDocumentBytes)
+  const bytes = new TextEncoder().encode(
+    stringifyJson(orderedDocument(assertValidDocument(document))),
+  )
+  if (bytes.byteLength > limit) {
+    throw new ValidationError(
+      'DOCUMENT_TOO_LARGE',
+      `the document would be ${bytes.byteLength} bytes, over the limit of ${limit}: delete archived experiments to free space, or raise maxDocumentBytes`,
+    )
+  }
+  return bytes
+}
+
+function orderedArm(arm: StoredArm): JsonValue {
+  return arm.locales === undefined
+    ? { name: arm.name, data: arm.data }
+    : { name: arm.name, data: arm.data, locales: arm.locales }
+}
+
+function orderedEntry(entry: HistoryEntry): JsonValue {
+  const out: { [key: string]: JsonValue } = {
+    change: entry.change,
+    at: entry.at,
+    revision: entry.revision,
+  }
+  if (entry.with !== undefined) out.with = entry.with
+  if (entry.operator !== undefined) out.operator = entry.operator
+  return out
+}
+
+/** The document as plain JSON values with every key in the format's order. */
+function orderedDocument(document: StoredDocument): JsonValue {
+  return {
+    formatVersion: document.formatVersion,
+    experiments: document.experiments.map((exp) => {
+      const out: { [key: string]: JsonValue } = { name: exp.name }
+      if (exp.label !== undefined) out.label = exp.label
+      out.unit = exp.unit
+      out.salt = exp.salt
+      out.algorithmVersion = exp.algorithmVersion
+      out.splits = [...exp.splits]
+      out.control = orderedArm(exp.control)
+      out.variations = exp.variations.map(orderedArm)
+      if (exp.continueFrom !== undefined) out.continueFrom = exp.continueFrom
+      out.history = exp.history.map(orderedEntry)
+      return out
+    }),
+  }
+}
