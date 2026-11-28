@@ -1,0 +1,562 @@
+# openchameleon
+
+Open-source, server-side-first A/B/n experimentation for Node.js: deterministic variation assignment
+that runs in memory on the request path, with the experiment configuration kept in storage you
+already own.
+
+**Purpose:** the reference for the `openchameleon` package: every call, option, error code and log
+code. **Scope:** the library only; the S3 storage adapter is
+[`@openchameleon/s3`](https://github.com/openchameleon/openchameleon/tree/main/packages/s3) and the
+command line is [`@openchameleon/cli`](https://github.com/openchameleon/openchameleon/tree/main/packages/cli).
+To set a project up from nothing, follow the
+[usage guide](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md).
+**Status:** first public release, 0.1.0. The public surface may still change in a minor release before 1.0.
+
+## Table of contents
+
+- [Install](#install)
+- [How it works](#how-it-works)
+- [Start the library: `OpenChameleon.create`](#start-the-library-openchameleoncreate)
+- [Name the part under test: `getInstance`](#name-the-part-under-test-getinstance)
+- [Serve a user: `getVariation`](#serve-a-user-getvariation)
+- [Exposure: `onExposure`](#exposure-onexposure)
+- [Manage experiments](#manage-experiments)
+- [The other `Chameleon` calls and `close`](#the-other-chameleon-calls-and-close)
+- [The file adapter: `file()`](#the-file-adapter-file)
+- [`openchameleon/adapter-kit` and `openchameleon/testing`](#openchameleonadapter-kit-and-openchameleontesting)
+- [Split-table helpers](#split-table-helpers)
+- [Exported types](#exported-types)
+- [Payload keys that are refused](#payload-keys-that-are-refused)
+- [Errors](#errors)
+- [Log lines and hooks](#log-lines-and-hooks)
+- [Requirements and licence](#requirements-and-licence)
+
+## Install
+
+```sh
+npm install openchameleon
+mkdir -p ./experiments
+```
+
+The `mkdir` makes the folder the file adapter below reads and writes: `file({ dir })` never
+creates `dir`, so it must exist before the library starts.
+
+The package ships ESM and CommonJS builds with types, and three entry points: `openchameleon`,
+`openchameleon/adapter-kit` and `openchameleon/testing`. Importing a package does nothing by itself;
+only `OpenChameleon.create` reads the store.
+
+## How it works
+
+```text
+ your team / CLI / admin code                 your store                       every server
+ ────────────────────────────                 ──────────                       ────────────
+ createExperiment, activateExperiment ─write─► <instance>.json  ◄─ list + read ─ OpenChameleon.create()
+ (compare-and-set, one write each)             one file per                      keeps the files in memory,
+                                               instance                          re-reads them on a timer
+                                                                                 │
+                                                          instance.getVariation(id)   synchronous, no I/O
+                                                                                 │
+                                                                                 ▼
+                                                          onExposure(event) ─► your analytics
+```
+
+- An **instance** names a part of your product that you want to test, such as `paywall`. Your code
+  asks the instance what to show and never names an experiment. Each instance is one JSON file in the
+  store, and it holds that instance's experiments.
+- An **experiment** has a control, one or more variations, a split of traffic and a history. One
+  experiment is live per instance at a time.
+- A **default** lives in your code. It is what a user gets when no experiment is live, and its shape is
+  the shape every stored payload must have.
+- The library sends nothing anywhere except to the store you configured and to the functions you pass
+  in.
+
+```ts
+import { mkdirSync } from 'node:fs'
+import { OpenChameleon, file } from 'openchameleon'
+
+declare const analytics: { track(name: string, event: unknown): void }
+declare const user: { id: string }
+
+mkdirSync('./experiments', { recursive: true }) // the file adapter never creates its folder
+
+const chameleon = await OpenChameleon.create({
+  storage: file({ dir: './experiments' }),
+  onExposure: (event) => analytics.track('exposure', event),
+})
+
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
+
+const view = paywall.getVariation(user.id)
+view.data.layout // typed from the default; deep-frozen
+view.variation // 'slideshow', or null when the user is in no experiment
+
+await chameleon.close()
+```
+
+## Start the library: `OpenChameleon.create`
+
+`OpenChameleon.create(options)` lists the store once, reads every instance's document, builds an
+in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
+
+| Option              | Meaning                                                                                                                                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                |
+| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                          |
+| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                              |
+| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer, or `create` rejects with a `RangeError`.                                     |
+| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                |
+| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`. |
+| `onStart`           | Hook, called once after the first load with `{ instances: [{ name, configVersion }] }`. Under `startup: 'serve-defaults'` with the store down at startup, it is called at the first good read instead.                 |
+| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                 |
+| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                   |
+
+A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
+as a rejection, not a throw. A hook may be a plain or an async function; it is never awaited,
+and one that throws or rejects is caught and logged as `HOOK_FAILED` (which never calls `onError`).
+
+`create` rejects with a `StartupError` when the store cannot be listed or read, or a stored document is
+invalid or newer than this version understands; see [Errors](#errors). A rejected `create` leaves no
+timer behind.
+
+### Start when the store is down
+
+By default an unreachable store at startup rejects `create`, so an outage during a deploy stops the app
+from booting. Pass `startup: 'serve-defaults'` to boot anyway:
+
+```ts
+import { OpenChameleon, file } from 'openchameleon'
+
+declare const analytics: { track(name: string, event: unknown): void }
+
+const chameleon = await OpenChameleon.create({
+  storage: file({ dir: './experiments' }),
+  onExposure: (event) => analytics.track('exposure', event),
+  startup: 'serve-defaults',
+  onStart: ({ instances }) => console.info('experiments are live', instances.length),
+  onError: ({ code }) => {
+    if (code === 'REFRESH_FAILED') console.warn('booted on defaults: the store is down')
+  },
+})
+```
+
+Only a failure of the store itself is absorbed: `STORE_UNREACHABLE` and `STORE_ACCESS_DENIED`. A document
+that is invalid or newer than this version reads, and invalid options, still reject. While the store has
+not been read, every `getVariation` answers the default you gave `getInstance`, with `variation` and
+`experiment` `null`, and no exposure is recorded. The refresh keeps running on its normal schedule; the
+first pass that reads every document switches to the stored documents, calls `onStart` (not
+`onRefresh`) and, from then on, behaves as if startup had succeeded. `REFRESH_FAILED` is logged at
+startup, `CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval) and `CONFIG_RECOVERED` at the switch. A `force` option
+throws `FORCE_UNRESOLVED` until then, as it does for an instance with no document.
+
+Under this option the first read is given 5 seconds (a fixed bound, not an option): a hung store makes `create` resolve within 5 s on defaults. A healthy store that is slower than that on its first read also boots on defaults, logs `REFRESH_FAILED`, and goes live at the next refresh. Without the option `create` waits the full pass deadline (three intervals, at least 30 seconds) and rejects.
+
+**The refresh.** After startup the store is listed on a timer, and only documents whose version
+changed are read again. A refresh that finds nothing new is one listing call. If the store fails or a
+document is refused, the library keeps serving the last good copy of it; `REFRESH_FAILED`, then after
+ten refreshes in a row that did not fully succeed `CONFIG_STALE`, say so, and `CONFIG_RECOVERED`
+says it is over. A change made through the management calls in this process is served at once, before
+the next refresh; a change made elsewhere (the CLI, another server) reaches a server within 1.1
+intervals (the wait is jittered by up to 10 %) plus the time a pass takes. `onRefresh` is called after
+a refresh that refused a document as well; it is skipped only when the store failed to answer or a
+document could not be read.
+
+## Name the part under test: `getInstance`
+
+`chameleon.getInstance(name, { default, validate? })` returns the instance called `name`; the same
+name with the same default returns the same instance. It is synchronous and does no I/O.
+
+- `name` is 1 to 64 characters of lowercase letters, digits, `_` and `-`, starting with a letter or a
+  digit (`^[a-z0-9][a-z0-9_-]{0,63}$`); anything else throws `INVALID_NAME`.
+- `default` is the payload served when no experiment is live. It must be plain JSON data. Its shape is
+  the shape every stored payload must have: the same JSON kinds all the way down, every key the
+  default has, and possibly more keys. A payload that does not match is not served: that experiment
+  gives everyone the default on that server, and `INVALID_PAYLOAD` is logged. A locale overlay whose
+  merged payload does not match is treated differently: that locale is ignored for every arm of the
+  experiment (those users get the arm's base payload), the experiment keeps serving, and
+  `INVALID_PAYLOAD` is logged.
+- `validate`, optional, replaces the shape check: `(payload: unknown) => payload is T`. It must return
+  exactly `true` for an acceptable payload, and the default must pass it. A throw counts as failing.
+- The same name with a different default throws `DEFAULT_MISMATCH`.
+
+## Serve a user: `getVariation`
+
+`instance.getVariation(id, { locale?, force? })` is synchronous and in memory. It never returns
+`null` and never throws, except for a `force` that names nothing that can be served.
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
+
+const view = paywall.getVariation('user-42', { locale: 'es-MX' })
+view.data // the arm's payload for that locale, or the default
+view.variation // the arm's name, or null
+view.experiment // the experiment's name, or null
+view.forced // true on a QA override; absent otherwise
+```
+
+- **The id** is a non-empty string of at most 256 UTF-8 bytes, or a safe integer, which is turned into
+  its decimal digits (`123` and `'123'` give the same arm). Anything else is not bucketed: the user
+  gets the default with `variation: null`, and `INVALID_ID` is logged. The id travels in every
+  exposure to your analytics, so hash personal data such as an email address before passing it.
+- **The result.** `data` is the arm's payload, or the default, deep-frozen, so changing it throws in
+  strict mode and cannot change what the next request gets. `variation` and `experiment` are the arm
+  and the experiment the user is in, or `null` and `null` when no experiment is live, the user is in no
+  range, or the id is invalid.
+- **Assignment** is a pure function of the id, the experiment's salt and the split table, so a user
+  keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
+  arm.
+- **`locale`** is a tag such as `es-MX`. The payload is matched on the canonical tag, then on the
+  language alone (`es`), then falls back to the arm's base payload. An absent, `null`, ill-formed or
+  over-long locale (more than 35 characters, the practical limit of a tag) means no locale, with no
+  error and no log line.
+- **`force: { experiment, variation }`** serves that arm of that experiment, whether it is live,
+  stopped or a draft, so QA can see a variation without being assigned to it. The id is not read, a
+  forced view is never an exposure, and it never falls back to bucketing. It throws a `ValidationError`
+  with code `FORCE_UNRESOLVED` when the experiment is not on the instance (an archived one is not
+  held), has no such variation, or cannot be served on this server because a payload failed its check.
+
+## Exposure: `onExposure`
+
+`onExposure` is called when a user is put in a variation and shown it. Send it to your analytics; the
+library sends nothing anywhere itself.
+
+An exposure is recorded by construction, in exactly one place: when `getVariation` puts an id in an
+arm. The default, a forced view, an invalid id and a user in no range record none. The event has these
+fields and nothing else; it never carries the payload, the locale or anything else about the user:
+
+```ts
+import type { ExposureEvent } from 'openchameleon'
+
+const example: ExposureEvent = {
+  schemaVersion: 1,
+  instance: 'paywall',
+  experiment: 'paywall-2026',
+  variation: 'slideshow',
+  unit: 'user', // what the experiment's ids identify
+  unitId: 'user-42', // the id as the string the assignment used: 42 and '42' both give '42'
+  revision: 1, // the experiment's revision the user saw
+  configVersion: '9b74c9897bac', // SHA-256 of the instance document's bytes that decided it (shortened here)
+  algorithmVersion: 1,
+  timestamp: '2026-11-26T00:00:01.234Z', // ISO 8601 in UTC with milliseconds
+  exposureKey: '["paywall","paywall-2026","slideshow","user-42"]',
+}
+```
+
+- **At least once.** The library may call `onExposure` on every request for the same user, and your
+  pipeline may retry. Every delivery of one exposure has the same `exposureKey`, which has no
+  revision, `configVersion` or time, so a payload fix is not a new exposure. The library does not
+  de-duplicate, so its memory does not grow with the number of users: drop repeats in your pipeline
+  by `exposureKey`.
+- **Synchronous and never awaited.** The function is called once, after the result is built. A throw
+  or a rejected promise is caught and logged as `ON_EXPOSURE_FAILED` (the error's name and code, never
+  its message, which can hold the event); nothing reaches the caller of `getVariation`.
+- **Missing `onExposure`** (absent, `null` or not a function): one `EXPOSURES_NOT_RECORDED` warning at
+  startup, and nothing is recorded.
+
+## Manage experiments
+
+The management calls change the stored documents. Each is one read of the instance's document from the
+store, a pure change, and one compare-and-set write; it resolves to the new state, or rejects with a
+typed error and writes nothing. They are on every instance, on `chameleon.manage(name)` and on the
+handle the static `OpenChameleon.manage(name, { storage })` resolves to.
+
+| Call                                                                     | What it does                                                                                                                                        |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createExperiment(spec, control, variations, splits, options?)`          | Adds a draft at revision 1. The first one on an instance creates its document. `splits` are whole-number percentages, control first, adding to 100. |
+| `updateExperiment(ref, changes, options?)`                               | Changes payloads or overlays (a new revision), a never-live draft's arms and splits, or the label alone.                                            |
+| `activateExperiment(ref, options?)`                                      | Makes a draft or stopped experiment live; refused while another is live.                                                                            |
+| `deactivateExperiment(ref, options?)`                                    | Stops the live experiment; users get the default.                                                                                                   |
+| `swapExperiment(from, to, options?)`                                     | Stops `from` and makes `to` live in one write, so no moment serves the default. Resolves to `{ from, to }`.                                         |
+| `archiveExperiment(ref, options?)`, `unarchiveExperiment(ref, options?)` | Archive a draft or stopped experiment (servers drop it from memory); bring an archived one back as stopped.                                         |
+| `deleteExperiment(ref, options?)`                                        | Removes an archived experiment, history included; resolves to it as it was.                                                                         |
+| `getActiveExperiment()`                                                  | The live experiment as this handle last knew it, or `null`. Synchronous.                                                                            |
+| `getAllExperiments()`                                                    | The draft, live and stopped experiments as this handle last knew them. Synchronous.                                                                 |
+| `getAllArchivedExperiments()`                                            | The archived experiments, read from the store now. Unlike the calls above, it returns a `Promise` that resolves to the list.                        |
+
+The shapes the calls take and return:
+
+| Shape                             | Fields                                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| spec (`createExperiment`'s first) | `name` (required, the name rule); `label` (optional text for people, no control characters, may repeat); `unit` (optional, what the ids identify, non-empty text with no control characters; default `'user'`).                                                                                                                                   |
+| arm (control and each variation)  | `{ name, data, locales? }`: `name` follows the name rule and is unique in the experiment; `data` is the payload; `locales` maps a locale tag to its overlay.                                                                                                                                                                                      |
+| `updateExperiment`'s `changes`    | any of `control` (an arm), `variations` (arms), `label` (text) and `splits` (percentages, control first).                                                                                                                                                                                                                                         |
+| the `Experiment` result           | `name`, `label?`, `unit`, `state`, `revision`, `continueFrom?`, `splits`, `control`, `variations` (each `{ name, data, locales }`, the overlays as stored), `createdAt`, `updatedAt`, `activatedAt`, `deactivatedAt` and `archivedAt` (each `null` until it happens), and `history` (oldest first: `{ change, at, revision, with?, operator? }`). |
+
+Two rules govern `changes`. First, arms are matched by name and only the arms named change, unless
+`splits` is given on a draft that has never been live and was not made with `continueFrom`: then
+`variations` is the whole new list of arms, and `splits` has one percentage per arm. Adding an arm
+without `splits` is refused with `INVALID_SPLIT_TABLE`. Second, once an experiment is or was live, or a
+draft was made with `continueFrom`, a change to the splits, the arm names or the set of arms is refused
+with `LIVE_CHANGE_REFUSED`; only payloads and overlays of existing arms (a new revision) and the label
+(no new revision) can change.
+
+`options` is `{ operator? }`: who made the change, recorded in the history as given and not verified
+(`createExperiment` also takes `continueFrom`, the name of an earlier experiment whose salt the new
+one takes, so every user keeps their arm; it requires the same unit, arm names and splits). A change that
+leaves the document unchanged resolves without a write.
+
+An experiment moves between states like this. A move that is not in the diagram is refused:
+`EXPERIMENT_IS_LIVE` for an archive of the live one, `NOT_ARCHIVED` for a delete of one that is not
+archived, and `INVALID_STATE` for every other (for example activating a live one, or changing the
+payloads of an archived one; only its label may change there):
+
+```text
+ draft ──activate──► live ──deactivate──► stopped ──activate──► live
+   │                  │                      │
+   └──archive──┐      └─ archive refused     └──archive──┐
+               ▼        (EXPERIMENT_IS_LIVE)             ▼
+            archived ──unarchive──► stopped          archived ──delete──► gone
+```
+
+```ts
+import { mkdirSync } from 'node:fs'
+import { OpenChameleon, file } from 'openchameleon'
+
+mkdirSync('./experiments', { recursive: true }) // the file adapter never creates its folder
+
+// A script or CI job with no default and no server: one document read, no timer, no warning.
+const admin = await OpenChameleon.manage('paywall', { storage: file({ dir: './experiments' }) })
+
+const draft = await admin.createExperiment(
+  { name: 'paywall-2026', label: 'Paywall test' },
+  { name: 'control', data: { layout: 'classic', trialDays: 7 } },
+  [{ name: 'slideshow', data: { layout: 'slideshow', trialDays: 7 } }],
+  [50, 50],
+  { operator: 'alice' },
+)
+draft.state // 'draft'
+
+const live = await admin.activateExperiment({ name: 'paywall-2026' }, { operator: 'alice' })
+live.state // 'live'
+```
+
+- **Locale overlays.** An arm may carry `locales`, a map from a locale tag to an overlay: only what
+  differs from the arm's `data`, in the payload's own shape. The arms of an experiment must cover the
+  same locales (`LOCALES_INCOMPLETE`), and the check applies whatever the state: on create, update,
+  activate and swap alike.
+- **Which handle checks payloads.** On an instance a payload written is checked against the default's
+  shape or `validate` (`INVALID_PAYLOAD`). On `chameleon.manage(name)` and the static `manage` there is
+  no default, so the shape is not checked there; every server checks a payload when it loads it.
+- **The static `manage`** reads only that instance's document: no listing, no timer, no log line and
+  no exposure warning, so another instance's broken document cannot stop it. It rejects with
+  `StartupError` when that document cannot be read, and with `INVALID_NAME` for a bad name. An app that
+  serves and manages in one process uses an instance or `chameleon.manage(name)`. Its options are
+  `storage` (required; a missing one rejects with a `TypeError`), `maxDocumentBytes` (as in `create`:
+  a positive integer or a `RangeError` rejection; a stored document over the limit rejects with
+  `INVALID_DOCUMENT` at open, and a write that would exceed it with `DOCUMENT_TOO_LARGE`) and `logger`,
+  which is accepted for symmetry with `create` and unused: the static `manage` logs nothing.
+- **Which copy the listings read.** On an instance or `chameleon.manage(name)`, `getActiveExperiment()`
+  and `getAllExperiments()` show what this process serves, and a write through any of them is served by
+  `getVariation` at once. The static handle holds the document it last read or wrote.
+- **Adapters without compare-and-set.** A write through an adapter that does not declare conditional
+  writes rejects with `CONDITIONAL_WRITES_UNSUPPORTED`; the library never degrades to last write wins.
+- **A lost race.** When another write landed first, the call rejects with `CONFLICT` and writes
+  nothing: read again and retry.
+
+## The other `Chameleon` calls and `close`
+
+- `chameleon.manage(name)` is the management handle for an instance without a default and without
+  `getVariation`, for code that manages but does not serve.
+- `chameleon.getAllInstances()` is the name of every instance that has a document, in alphabetical
+  order, as of the last refresh.
+- `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
+  in alphabetical order.
+- `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
+  call twice. A refresh already running finishes its store calls but applies nothing and calls no
+  hook. Calls made after `close` keep working on the last snapshot. The timers never keep the process
+  alive, but call `close` in scripts and tests so they exit cleanly.
+
+## The file adapter: `file()`
+
+`file({ dir })` is a storage adapter over one folder: each instance document is `<dir>/<name>.json`.
+It is for local development, tests and a document shipped with a deploy, on one machine on a POSIX
+file system. It is not for several servers: it relies on the operating system letting one process
+create a file exclusively, which is not reliable on network file systems such as NFS. For anything
+shared between machines use a bucket.
+
+- **`dir` must already exist.** The adapter never creates it: with the folder missing (or not a
+  folder), `create` and the static `manage` reject with `STORE_UNREACHABLE`. Create it first, as the
+  examples do.
+- A relative `dir` is resolved once, when `file()` is called.
+- Every write takes `<name>.json.lock`, checks the document's version, writes a temporary file and
+  renames it over the document, so a reader sees the old file or the new one and two writers holding
+  the same version cannot both win. A lock older than 10 seconds, left by a crashed writer, is broken.
+- A version is the SHA-256 of the file's bytes, in lowercase hexadecimal.
+- **It skips anything that is not a regular file, and says so.** A link named `<name>.json` is never
+  followed: `list` returns its key in `skipped`, the runtime logs `DOCUMENT_REFUSED` (level `error`)
+  with the check `not-a-regular-file` at startup and on each refresh while it is there, at most once
+  per instance per minute, and reading one fails. A folder or a device with such a name is reported
+  the same way. A skipped name is treated as absent: a copy already served for it is dropped and the
+  defaults serve until a regular file is back. Mount or copy real files into `dir`.
+- **An oversized file is refused on its own.** The listing never reads a file larger than
+  `maxDocumentBytes`: it lists the version `oversize:<bytes>`, and the read that follows answers
+  `tooLarge`. At a refresh only that instance is refused (`DOCUMENT_REFUSED`) and the rest keep serving;
+  at startup `create()` rejects with `INVALID_DOCUMENT` naming that instance, instead of `STORE_UNREACHABLE`.
+- Only regular files named `<name>.json` with a valid instance name are listed; other files,
+  uppercase names, lock and temporary files and nested folders are skipped.
+
+```ts
+import { mkdirSync } from 'node:fs'
+import { OpenChameleon, file } from 'openchameleon'
+
+mkdirSync('./experiments', { recursive: true })
+
+const chameleon = await OpenChameleon.create({ storage: file({ dir: './experiments' }) })
+await chameleon.close()
+```
+
+There is no in-memory adapter: tests and scripts use `file()` on a temporary folder.
+
+## `openchameleon/adapter-kit` and `openchameleon/testing`
+
+**`openchameleon/adapter-kit`** is for writing a storage adapter. It exports the `IStorageAdapter`
+interface (`read`, `write` and `list`, each returning a typed result, plus a `capabilities` object;
+`list(prefix, { maxBytes? })` takes the same size limit as `read`, and its result may carry `skipped`,
+the keys named like documents that the adapter will not serve, which the runtime logs as
+`DOCUMENT_REFUSED`), its result types, the six failure kinds (`notFound`, `conflict`, `accessDenied`,
+`unreachable`, `tooLarge`, `failed`), listed in the constant `STORAGE_FAILURE_KINDS`, with
+`storageFailure(kind)` to build one, and the helpers `instanceKey`, `instanceNameFromKey`,
+`normalizePrefix`, `probeKey` and `isValidName`. Someone writing a third-party adapter starts here:
+implement `IStorageAdapter`, return the failure kinds instead of throwing, then run the conformance
+suite from `openchameleon/testing` against it. Keys
+are relative to the adapter's own root. An adapter that reads documents answers `failed` for a
+`maxBytes` that is not a positive whole number (`list` also accepts none or `Infinity`), and an adapter
+that wraps another passes `list`'s options through whole, or the size limit is silently dropped. Its
+types resolve under `node16`, `nodenext` and `bundler` module resolution.
+
+**`openchameleon/testing`** is the conformance suite every adapter must pass. `conformanceChecks(factory)`
+returns a list of named checks, `{ name, run() }`, each against a fresh empty store the factory
+makes. The factory returns `{ adapter, cleanup? }`; the optional `cleanup` (sync or async) is called
+after each check, pass or fail, to remove whatever the factory created. You run them inside your own test runner, and the suite imports none. `probeStaleWrite(adapter)`
+is the stale-write probe on its own. An adapter that passes is one the library can trust with
+compare-and-set.
+
+```ts
+import { conformanceChecks } from 'openchameleon/testing'
+import { file } from 'openchameleon'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const checks = conformanceChecks(() => ({
+  adapter: file({ dir: mkdtempSync(join(tmpdir(), 'conformance-')) }),
+}))
+
+for (const check of checks) {
+  await check.run() // rejects with a message naming the check when the adapter breaks the interface
+}
+```
+
+## Split-table helpers
+
+The deterministic assignment's split-table helpers are exported from `openchameleon` too:
+`N_BUCKETS` (10,000, the number of buckets a table divides), `resolveVariation(table, bucket)` (the
+variation whose range holds the bucket, or `null` when none does) and `assertValidSplitTable(table)`
+(throws `InvalidSplitTableError` for a table with non-integer bounds, a range outside `[0, N_BUCKETS)`,
+an inverted range or an overlap; gaps are legal and mean unassigned). `InvalidSplitTableError` is a
+`ValidationError` whose `code` is `INVALID_SPLIT_TABLE`.
+
+## Exported types
+
+Names only; each is exported as a type.
+
+- `openchameleon`: `ArmInput`, `Chameleon`, `ChameleonErrorOptions`, `ConflictErrorCode`,
+  `CreateExperimentOptions`, `CreateOptions`, `ErrorCode`, `ErrorInfo`, `Experiment`, `ExperimentArm`,
+  `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExposureEvent`,
+  `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Hooks`, `Instance`, `InstanceOptions`,
+  `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
+  `NotFoundErrorCode`, `RefreshInfo`, `SplitRange`, `SplitTable`, `StartInfo`, `StartupErrorCode`,
+  `StorageErrorCode`, `Swapped`, `ValidationErrorCode`, `Variation`, `VariationKey`, `WriteOptions`.
+- `openchameleon/adapter-kit`: `AdapterCapabilities`, `IStorageAdapter`, `ListEntry`, `ListOptions`,
+  `ListResult`, `ListSucceeded`, `ReadFound`, `ReadOptions`, `ReadResult`, `ReadUnchanged`, `StorageFailure`,
+  `StorageFailureKind`, `WriteResult`, `WriteSucceeded`.
+- `openchameleon/testing`: `AdapterFactory`, `AdapterHarness`, `ConformanceCheck`,
+  `StaleWriteProbeProblem`, `StaleWriteProbeResult`.
+
+## Payload keys that are refused
+
+The keys `__proto__`, `constructor` and `prototype` are refused at any depth, in a stored document, a
+payload or a locale overlay, including their JSON-escaped spellings. A payload that has one is rejected
+with `INVALID_PAYLOAD` when written, and a stored document that has one is refused when read. This is
+the standard defence against prototype pollution. A payload must also be plain JSON data: no
+`undefined`, functions or class instances.
+
+## Errors
+
+Every error the library raises is a `ChameleonError` with a stable `code`, and none of their messages
+holds a user's id, a payload or a stored key. Branch on `code`, which keeps working when two copies of
+the package are loaded and `instanceof` cannot match across them. `ChameleonError` is the base class;
+the subclasses are `StartupError`, `ValidationError` (with its subclass `InvalidSplitTableError`),
+`ConflictError`, `NotFoundError` and `StorageError`, all exported.
+
+| Code                             | Class             | Raised when                                                                                                                                                                                                                                                                                                   | What you see                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | `create` or the static `manage` is refused by the store (under `startup: 'serve-defaults'`, `create` boots on defaults instead)                                                                                                                                                                               | `create` or `manage` rejects; check credentials and permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw (the throw is the `cause`; under `startup: 'serve-defaults'`, `create` boots on defaults instead)                                                                                                                       | `create` or `manage` rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document was written by a newer major version                                                                                                                                                                                                                                                               | rejects, naming the instance; upgrade the library                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `INVALID_DOCUMENT`               | `StartupError`    | a document is too large, not UTF-8, not JSON or breaks a rule                                                                                                                                                                                                                                                 | rejects, naming the instance and the rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule: an instance, experiment, arm or `continueFrom` name breaks the name rule; a label has a control character; a unit or operator is empty or has one; two arms of an experiment share a name; a locale tag is malformed or repeated in another spelling | the call throws or rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                                                                                                                                                                                                   | the call throws or rejects; a stored base payload that fails is logged and its experiment is not served; a stored locale overlay that fails is logged and that locale is ignored, the experiment still serving                                                                                                                                                                                                                                                                                                 |
+| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a management read finds a document over `maxDocumentBytes`, or a write would make one, or the store refuses the body for its size                                                                                                                                                                             | the call rejects. A write that would grow the document past the limit: archive and delete experiments, or raise `maxDocumentBytes`. A stored document already over the limit, which every management call reads first: only raising `maxDocumentBytes` helps, because deleting needs that read. A body the store refuses for its size, though within `maxDocumentBytes`: the store's own limit is lower; delete archived experiments, or raise the store's limit and keep `maxDocumentBytes` no higher than it |
+| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages, one per arm, adding to 100                                                                                                                                                                                                                                       | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                                                                                                                                                                                      | `getInstance` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                                                                                                                                                                                                  | `getVariation` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                                                                                                                                                                                                | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                                                                                                                                                                                                | the call rejects; deactivate or swap instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state (see the state diagram), or a swap with a wrong state or with itself                                                                                                                                                                                    | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to splits or arm names of an experiment that is or was live, or of one made with `continueFrom`                                                                                                                                                                                                      | the call rejects; create a new experiment                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                                                                                                                                                                                             | the call rejects; deactivate first                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                                                                                                                                                                                                | the call rejects; archive first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, other arm names, order or splits than the earlier experiment                                                                                                                                                                                                                | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales, in any state                                                                                                                                                                                                                                         | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document                                                                                                                                                                                                                                                        | the call rejects, nothing written; read again and retry                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target (a missing document reads as an empty one)                                                                                                                                                                                         | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, the adapter threw, or the stored document is invalid or newer                                                                                                                                                                                                           | the call rejects (a throw is the `cause`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                                                                                                                                                                                                   | the call rejects before anything is read                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+Other things you can see:
+
+- `create` and the static `manage` are asynchronous, so they reject (not throw) with a `TypeError` for
+  a missing `storage`, and a `RangeError` for a `refreshIntervalMs` or `maxDocumentBytes` that is not a
+  positive integer, or a `startup` that is not `'fail-fast'` or `'serve-defaults'`. A time, salt or similar
+  value that is malformed is a `RangeError`, a defect in the calling code, with no code.
+- After startup nothing is thrown for a store failure, a refused document or a bad stored payload:
+  the library keeps serving the last good copy and writes the log lines below.
+- `getVariation` throws only for `FORCE_UNRESOLVED`; a bad id, a bad locale and no live experiment
+  give the default.
+
+## Log lines and hooks
+
+Every line is `logger.<level>(message, { code, ...fields })`; a `warn` or `error` line also calls
+`onError` with the same code and message, except `HOOK_FAILED`, which never calls `onError`. No line and no hook argument carries a payload, a user's id,
+a stored key or document text. A line is rate-limited to one per code and instance per 60 seconds,
+for the logger and `onError` alike. A logger that throws is ignored.
+
+| Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                      |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                      |
+| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                   |
+| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last success                                                            |
+| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure                                                                                                                                 | `staleMs`                                                                                 |
+| `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes` |
+| `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                     |
+| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                      |
+| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                      |
+| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                          |
+
+Lines for `getVariation`
+(`INVALID_ID`, `ON_EXPOSURE_FAILED`) are delivered in a microtask after it returns, so neither the
+logger nor `onError` can delay a request. Hooks are called synchronously on the refresh path and are
+never awaited.
+
+A store outage of 12 minutes at the default interval gives one `REFRESH_FAILED` at the first failed
+refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the tenth, and one `CONFIG_RECOVERED`
+(`staleMs` about 720,000) at the first success, with every request served from the snapshot taken
+before.
+
+## Requirements and licence
+
+Node.js 22 or later. Apache-2.0; see `LICENSE` and `NOTICE`.
