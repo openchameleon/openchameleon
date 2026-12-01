@@ -1,0 +1,958 @@
+# OpenChameleon usage guide
+
+> **Purpose:** take you from an empty AWS account to a running experiment, then show how to do the
+> things the library leaves to your own code.
+> **Scope:** the quickstart (the bucket, `openchameleon init`, the library, the CLI) and the recipe
+> book. The call-by-call record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
+> [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
+> There is no generated API reference; the types ship with the package and your editor shows them.
+> **Status:** first public release, 0.1.0: the packages are on npm, and these commands install them. Every `ts` block in this guide is compiled against the code in this repository
+> (`pnpm check:examples`); shell blocks are not run by any check.
+
+## Table of contents
+
+- [How the pieces fit](#how-the-pieces-fit)
+- [Quickstart](#quickstart)
+  - [1. Create the bucket](#1-create-the-bucket)
+  - [2. Point the CLI at it and run init](#2-point-the-cli-at-it-and-run-init)
+  - [3. Install](#3-install)
+  - [4. Start the library](#4-start-the-library)
+  - [5. Name the part of the product under test](#5-name-the-part-of-the-product-under-test)
+  - [6. Send exposures to your analytics](#6-send-exposures-to-your-analytics)
+  - [7. Create and activate an experiment](#7-create-and-activate-an-experiment)
+  - [8. Read the result](#8-read-the-result)
+  - [9. Watch it run](#9-watch-it-run)
+  - [10. Shut down](#10-shut-down)
+- [Recipe book](#recipe-book)
+  - [Drop repeated exposures](#drop-repeated-exposures)
+  - [Do not count staff and test accounts](#do-not-count-staff-and-test-accounts)
+  - [Build the default per request](#build-the-default-per-request)
+  - [Run a setup step before activating](#run-a-setup-step-before-activating)
+  - [Serve and manage in one process](#serve-and-manage-in-one-process)
+  - [Test on a temporary folder](#test-on-a-temporary-folder)
+  - [List instances that exist only in code](#list-instances-that-exist-only-in-code)
+  - [Remove an instance's file](#remove-an-instances-file)
+  - [Convert YAML experiment files to JSON](#convert-yaml-experiment-files-to-json)
+  - [Ship a winner](#ship-a-winner)
+  - [Keep one identity across login](#keep-one-identity-across-login)
+- [When something goes wrong](#when-something-goes-wrong)
+
+## How the pieces fit
+
+```text
+ your team                      your bucket (the only shared state)              every server
+ ──────────                     ───────────────────────────────────              ────────────
+ openchameleon CLI  ── write ─► <prefix>/paywall.json   one JSON file per   ◄── read + list ── OpenChameleon.create()
+ (or admin code)                <prefix>/checkout.json   instance                               │  keeps the files in memory,
+                                <prefix>/.openchameleon-init  (setup probe)                     │  re-reads them every 30 s
+                                                                                                ▼
+                                                                          instance.getVariation(id)   no I/O, no await
+                                                                                                │
+                                                                                                ▼
+                                                                          onExposure(event) ─► your analytics
+```
+
+- An **instance** names a part of your product that you want to test, such as `paywall`. Your code
+  asks the instance for what to show; it never names an experiment.
+- An **experiment** lives in the instance's JSON file, with its variations, split and history. One
+  experiment is live per instance at a time.
+- A **default** lives in your code. It is what users get when no experiment is live, and its shape is
+  the shape every stored payload must have.
+- The library sends nothing anywhere except to the bucket you configured and to the functions you
+  pass in.
+
+## Quickstart
+
+You need Node.js 22 or later, an AWS account and the AWS CLI. Every step below is one you do once,
+except steps 4 to 6, which are your application's code.
+
+```text
+ 1 bucket ─► 2 init ─► 3 install ─► 4 create() ─► 5 getInstance ─► 6 onExposure ─► 7 CLI: create, activate
+                                                                                          │
+                                                          10 close() ◄─ 9 watch ◄─ 8 read the result
+```
+
+### 1. Create the bucket
+
+OpenChameleon never creates infrastructure, so the bucket is yours to create, and it is the first
+thing you do. Create it **private, versioned and encrypted**. These commands only show the shape;
+pick your own bucket name and region, and run them with credentials that may create buckets (a
+separate setup role, not the one your servers use).
+
+```sh
+BUCKET=acme-experiments
+REGION=eu-west-1
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+```
+
+Create the bucket with access control lists switched off, so the bucket policy and IAM are the only
+way in:
+
+```sh
+aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" --create-bucket-configuration "LocationConstraint=$REGION" --object-ownership BucketOwnerEnforced
+```
+
+For `us-east-1`, leave out `--create-bucket-configuration`. Every later command passes
+`--expected-bucket-owner`, so a mistyped bucket name that another account owns is refused instead of
+configured.
+
+**Private.** Block every kind of public access, so that no later policy or ACL mistake can publish
+your experiment configuration:
+
+```sh
+aws s3api put-public-access-block --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+**Versioned.** Every write keeps the file it replaced, so a bad change can be undone by copying an
+older version back, and a deleted file is recoverable:
+
+```sh
+aws s3api put-bucket-versioning --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --versioning-configuration Status=Enabled
+```
+
+**Encrypted.** Files are encrypted at rest with S3-managed keys. AWS's documentation says it
+encrypts new objects this way by default; saying it explicitly keeps the choice visible and is the place
+to switch to a KMS key (`SSEAlgorithm` `aws:kms` with a `KMSMasterKeyID`) if your policies need one. With
+a KMS key, the roles that read need `kms:Decrypt` on it, the roles that write also need
+`kms:GenerateDataKey`, and `"BucketKeyEnabled": true` cuts the KMS requests; with S3-managed keys, as
+here, neither applies:
+
+```sh
+aws s3api put-bucket-encryption --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+```
+
+**HTTPS only.** Refuse any request that is not encrypted in transit:
+
+```sh
+cat > bucket-policy.json <<EOF
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::$BUCKET", "arn:aws:s3:::$BUCKET/*"],
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+    }
+  ]
+}
+EOF
+```
+
+```sh
+aws s3api put-bucket-policy --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --policy file://bucket-policy.json
+```
+
+Check what you set:
+
+```sh
+aws s3api get-public-access-block --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
+aws s3api get-bucket-versioning --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
+aws s3api get-bucket-encryption --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
+aws s3api get-bucket-policy --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
+```
+
+Then decide who may touch it. Servers only read and list. People and scripts that change experiments
+also write. Nothing in OpenChameleon deletes, so grant no `s3:DeleteObject` to either:
+
+| Role                                | Actions                                                                                                         |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| every server (the request path)     | `s3:GetObject` on `BUCKET/PREFIX/*` and `s3:ListBucket` on `BUCKET` with an `s3:prefix` condition of `PREFIX/*` |
+| the CLI and admin code (management) | the same, plus `s3:PutObject` on `BUCKET/PREFIX/*`                                                              |
+| `openchameleon init`                | the management role: it writes one probe file                                                                   |
+
+The [S3 adapter README](../packages/s3/README.md#permissions) lists the same permissions, and the adapter's
+`expectedBucketOwner` option does for the library what the flag does above.
+
+### 2. Point the CLI at it and run init
+
+The `openchameleon` command comes from its own package. Install it in your app's folder first:
+
+```sh
+npm install --save-dev @openchameleon/cli
+```
+
+The CLI reads `openchameleon.config.json` in the current folder. It holds where the files live, never
+credentials; those come from the AWS SDK's usual sources (environment, profile or role).
+
+```json
+{
+  "environments": {
+    "production": { "bucket": "acme-experiments", "region": "eu-west-1", "prefix": "prod/" }
+  }
+}
+```
+
+Run `init` once, after the bucket exists and before anything is written to it:
+
+```sh
+npx openchameleon init --env production
+```
+
+```text
+ok: the store is reachable and honours conditional writes
+.openchameleon-init was written and stays in the store (nothing in OpenChameleon needs delete permission)
+no instance document was touched
+```
+
+What it checks, and why it matters: changes are written with a condition ("only if nobody else wrote
+since I read"), so two people changing the same instance cannot silently overwrite each other. A
+store that accepts a write while ignoring the condition would lose one of two simultaneous changes.
+`init` proves that your store enforces it: it writes its own probe file, updates it, then tries to
+write with the version it just replaced, which must be refused. It also proves the bucket is
+reachable and your credentials may read, list and write under the prefix.
+
+What it leaves behind: one small file, `.openchameleon-init`, under your prefix. It stays, because
+removing it would need delete permission; servers ignore it. It never touches an instance file, so a
+store that fails the probe loses nothing. Running it again is safe.
+
+| Exit code | Meaning                                                                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0         | the store is reachable and honours conditional writes                                                                                         |
+| 4         | the store could not be used: unreachable (a wrong bucket name or region, or a timeout), access refused, or a store that ignores the condition |
+| 64        | wrong usage: no config file, a config file with a credential field, or several environments and no `--env`                                    |
+
+The CLI has no `expectedBucketOwner` setting; the library's S3 adapter does (step 4).
+
+### 3. Install
+
+```sh
+npm install openchameleon @openchameleon/s3
+```
+
+The CLI is already installed from step 2. `@openchameleon/s3` brings the AWS SDK v3 S3 client; nobody who
+uses another store carries it. Both libraries ship ESM and CommonJS builds with their types.
+
+### 4. Start the library
+
+`create()` loads every instance's file and **resolves only once the configuration is in memory**, so
+there is no moment in which a call returns nothing useful. If the bucket cannot be reached or read it
+rejects with a `StartupError`, and your application decides whether to start without experiments, or
+passes `startup: 'serve-defaults'` (below) and boots on the defaults.
+
+```ts
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void } // your analytics client
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({
+    bucket: 'acme-experiments',
+    prefix: 'prod/',
+    region: 'eu-west-1',
+    expectedBucketOwner: '111122223333',
+  }),
+  onExposure: (event) => analytics.track('exposure', event),
+})
+```
+
+The adapter owns the prefix: the library asks it for `paywall.json` and the adapter stores that at
+`prod/paywall.json`. Importing the package does nothing; only `create()` reads the bucket. Credentials
+and, without `region`, the region come from the AWS SDK's default chain. Every `create()` option is in
+the table below.
+
+| Option                            | Meaning                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `storage`                         | Required. Where the files live: `s3(...)` or `file({ dir })`.                                              |
+| `onExposure`                      | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.           |
+| `logger`                          | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console. |
+| `refreshIntervalMs`               | How often the bucket is re-read. Default 30 seconds.                                                       |
+| `startup`                         | `'fail-fast'` (default) rejects when the store cannot be read at boot; `'serve-defaults'` boots anyway.    |
+| `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                  |
+| `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                             |
+
+**Booting while the store is down.** With `startup: 'serve-defaults'`, an outage of the store (the
+bucket unreachable, timing out or refusing the read) at startup no longer stops the app: `create()`
+resolves, every `getVariation` answers the default you gave `getInstance`, and no exposure is recorded.
+The refresh keeps retrying on its schedule, and the first pass that reads every file switches to the
+stored experiments and calls `onStart`. The usual alerts tell the team: `REFRESH_FAILED` at once,
+`CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval), `CONFIG_RECOVERED` at the switch. An invalid or newer file, or
+a bad option, still rejects. The first read gets 5 seconds: if the bucket hangs, `create()` resolves within 5 s on defaults (without the option it waits the full 90 seconds at the default interval before rejecting), and a first read slower than 5 s also boots on defaults and goes live at the next refresh. Only an app whose users can safely see the default while the store is down
+should choose it; the default stays fail-fast.
+
+Each refresh makes one listing call per 1,000 keys under the prefix and downloads only files that changed.
+A bucket listing returns up to 1,000 keys per call and walks every key under the prefix, so give the
+documents a dedicated prefix or bucket to keep it small. A client you pass in to the S3 adapter gets no
+timeouts from the adapter: it keeps its own. The file adapter reads and hashes every file up to
+`maxDocumentBytes` on each refresh and never reads a larger one. A
+change made by the CLI reaches every server within one interval, and an instance created after the
+server started is picked up the same way.
+
+### 5. Name the part of the product under test
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const user: { id: string }
+declare function render(page: { layout: string; trialDays: number }): void
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+// where the result is used, in the request handler:
+const view = paywall.getVariation(user.id)
+render(view.data)
+```
+
+- **The default** is what everyone gets when no experiment is live, so a brand-new instance, or one
+  whose experiment you stopped, needs no special case. Its shape is the shape every payload must have:
+  each key the default has must be present in a payload with a value of the same kind, and extra keys
+  are allowed. For a different rule, pass your own `validate` type guard, which replaces the shape
+  check.
+- `getInstance` is called again with the same name and default and returns the same instance; with a
+  different default it throws `DEFAULT_MISMATCH`. Put the instance in one shared module.
+- `getVariation` is **synchronous and in memory**: no I/O, no `await`. It never returns `null` and
+  never throws for anything about the data or the store.
+- **The id** is any stable string for what you are testing on, usually a user. Use a UUID. If all you
+  have is an email or other personal data, hash it in your own code first, because the id travels in
+  every exposure to your analytics:
+  `paywall.getVariation(createHash('sha256').update(email.trim().toLowerCase()).digest('hex'))`. An id
+  must be a non-empty string of at most 256 UTF-8 bytes (a safe integer is turned into its digits);
+  anything else is not bucketed, the default is served and `INVALID_ID` is logged.
+- **Whoever controls the id controls the arm.** Pass an id from the authenticated session, never one the
+  request supplies.
+- **Call `getVariation` where the result is used**, not early in middleware for every request, or you
+  count users who never saw the variation and dilute the result.
+- The result is `{ data, variation, experiment }`. `variation` is `null`, and `data` is the default,
+  whenever the user is in no experiment; `null` is never control. `data` is frozen, typed from the
+  default.
+
+### 6. Send exposures to your analytics
+
+`onExposure` is called when a user is put in a variation and shown it. Send it to your analytics. It
+is the half of an experiment's data that only the library knows: who was put in which arm. What those
+users then did is already in your analytics, and the two joined answer "did it win?".
+
+```ts
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void }
+
+function recordExposure(event: ExposureEvent): void {
+  analytics.track('exposure', {
+    instance: event.instance,
+    experiment: event.experiment,
+    variation: event.variation,
+    unit: event.unit,
+    unitId: event.unitId,
+    revision: event.revision,
+    exposureKey: event.exposureKey,
+    timestamp: event.timestamp,
+  })
+}
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: recordExposure,
+})
+```
+
+What to know about it:
+
+- It is called **every time** `getVariation` puts an id in an arm, so a user served on every request
+  produces one call per request. All of them carry the same `exposureKey`. The library keeps no record
+  of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
+- It is never called for the default, for a forced (QA) view or for an invalid id.
+- It never carries the payload, the locale or anything about the user beyond the id you passed.
+- It must be quick: it runs on the request path. Batch or queue inside it if your analytics is slow.
+- If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
+  request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
+- Delivery is at least once, not exactly once; `exposureKey` makes a duplicate harmless.
+
+The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
+`revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
+READMEs and your editor's hover text carry the rest.
+
+### 7. Create and activate an experiment
+
+An experiment is one JSON file. The names (the experiment, its variations and the instance) are 1 to
+64 characters of lowercase letters, digits, `_` and `-`; the `label` is free text for people. Each
+arm's `data` must have the default's shape. `splits` are whole-number percentages, control first,
+adding up to 100.
+
+```json
+{
+  "name": "paywall-2026",
+  "label": "Paywall test, 2026",
+  "control": { "name": "control", "data": { "layout": "classic", "trialDays": 7 } },
+  "variations": [{ "name": "slideshow", "data": { "layout": "slideshow", "trialDays": 7 } }],
+  "splits": [50, 50]
+}
+```
+
+Save it as `experiment.json`, then:
+
+```sh
+npx openchameleon validate experiment.json
+```
+
+```sh
+npx openchameleon create paywall experiment.json --env production --operator alice
+```
+
+```sh
+npx openchameleon activate paywall paywall-2026 --env production --operator alice
+```
+
+- `validate` runs the checks `create` makes, writes nothing and needs no config file or bucket. It
+  cannot check a payload's shape, because your default lives in your code; every server checks a
+  payload when it loads it, and a payload that fails is not served (users get the default and
+  `INVALID_PAYLOAD` is logged).
+- `create` writes a **draft**. Nothing is live, and nothing asks for a confirmation. The first
+  `create` on an instance makes its file.
+- `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.
+  In a script or CI, where there is no terminal to ask, pass `--yes`; without it the command refuses and
+  writes nothing.
+- `--operator` is the name recorded in the experiment's history. It is not verified.
+- Servers pick the change up at their next refresh, within 30 seconds by default.
+
+The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
+name, control, variations and splits, and every write takes an optional `{ operator }`:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+await paywall.createExperiment(
+  { name: 'paywall-2026', label: 'Paywall test, 2026' },
+  { name: 'control', data: { layout: 'classic', trialDays: 7 } },
+  [{ name: 'slideshow', data: { layout: 'slideshow', trialDays: 7 } }],
+  [50, 50],
+  { operator: 'alice' },
+)
+await paywall.activateExperiment({ name: 'paywall-2026' }, { operator: 'alice' })
+```
+
+A change made through the library or the CLI is one write, checked against the version it read. If
+someone else wrote first you get `CONFLICT` (CLI exit code 2): nothing was applied, so run it again.
+Other lifecycle calls are `updateExperiment`, `deactivateExperiment`, `swapExperiment`,
+`archiveExperiment`, `unarchiveExperiment` and `deleteExperiment`, each with a CLI command of the same
+name; the [CLI README](../packages/cli/README.md#changing-experiments) shows them all.
+
+### 8. Read the result
+
+Two different things are meant by this.
+
+**What a user got.** After the refresh, the live experiment's arms are served:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const user: { id: string }
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+const view = paywall.getVariation(user.id, { locale: 'es-MX' })
+view.variation // 'slideshow', or null when the user is in no experiment
+view.experiment // 'paywall-2026', or null
+view.data // the payload, or the default
+```
+
+To see what the bucket holds, read it with the CLI:
+
+```sh
+npx openchameleon list --env production
+```
+
+```sh
+npx openchameleon show paywall --env production
+```
+
+`list` shows every instance and its live experiment; `show` shows each experiment's state, revision,
+splits, times and full history. In code, `paywall.getActiveExperiment()` and
+`paywall.getAllExperiments()` return the same, and `chameleon.getAllInstances()` and
+`chameleon.getActiveInstances()` list instances.
+
+**Whether it won.** The library does not compute statistics and keeps no counts. The exposures you
+sent in step 6 and the outcomes already in your analytics are joined on the user's id:
+
+```text
+ onExposure events ──┐                                      per experiment, per variation:
+  (who saw which arm) ├──► your analytics, joined on id ──►  unique users exposed
+ outcome events ─────┘    (unitId = the id you passed)      unique users who then converted
+ (signup, purchase, ...)
+```
+
+Count unique users per `variation` within an `experiment`, from `unitId`, which makes repeated
+exposures harmless; `revision` says which payload version a user saw, so an analysis can start at a fix.
+
+### 9. Watch it run
+
+The library writes a line, with a stable `code`, to your logger whenever something needs attention. Pass
+`logger` and the three hooks and alert on them:
+
+```ts
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const alerts: { send(code: string, where: string): void }
+declare const metrics: { gauge(name: string, value: number): void }
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: () => {},
+  logger: console,
+  onStart: ({ instances }) => metrics.gauge('chameleon.instances', instances.length),
+  onError: ({ code, instance }) => {
+    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE')
+      alerts.send(code, instance ?? 'store')
+  },
+})
+```
+
+(The empty `onExposure` only keeps this example short; a real application sends exposures.)
+
+Alert at least on these two. The others are `REFRESH_FAILED` (the first failed refresh of a streak),
+`CONFIG_RECOVERED`, `INVALID_PAYLOAD`, `INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`
+and `HOOK_FAILED`.
+
+| Code               | What it means                                                                                                                                             | What to do                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `DOCUMENT_REFUSED` | a stored instance file is invalid at a refresh and is not served; users get the last good copy                                                            | read the message, fix the file or the change                                   |
+| `CONFIG_STALE`     | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | check the bucket, the credentials, the network and any `DOCUMENT_REFUSED` line |
+
+When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
+`onError` is called for every warning and error line with the same code, never with an id or a payload.
+`onRefresh` runs after every successful refresh, so you can alert when it goes quiet.
+
+### 10. Shut down
+
+`close()` stops the refresh timer, so a script or a test exits cleanly. The timer never holds a process
+open on its own, but close it anyway when you shut down. If your app already has a shutdown path, call
+`close()` there, after the server stops taking requests; the handler below is for an app with none, since
+a `SIGTERM` listener replaces Node's default exit:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+process.on('SIGTERM', () => {
+  void chameleon.close().then(() => process.exit(0))
+})
+```
+
+## Recipe book
+
+The library stays light and keeps no per-user state, so these are left to your code. Each is a few lines.
+
+### Drop repeated exposures
+
+`onExposure` is called on every `getVariation` that puts an id in an arm, and every repeat carries the
+same `exposureKey` (a JSON array of instance, experiment, variation and unit id, with no time or
+revision). Three ways to drop repeats, from the least to the most shared.
+
+**In the process.** A set of keys seen so far; bound it, because it grows with the number of users:
+
+```ts
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void }
+
+const seen = new Set<string>()
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: (event) => {
+    if (seen.has(event.exposureKey)) return
+    if (seen.size >= 50_000) seen.clear()
+    seen.add(event.exposureKey)
+    analytics.track('exposure', event)
+  },
+})
+```
+
+Each process records a user once, until the set is cleared, so a user served by two servers is
+recorded twice, and your analytics must count unique users anyway.
+
+**In a shared store.** `SET` only if absent, with a time to live, keyed by `exposureKey`. The first
+server to see a user records it; for the next 24 hours nobody else does:
+
+```ts
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void }
+declare const redis: {
+  set(key: string, value: string, options: { NX: true; EX: number }): Promise<string | null>
+}
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: async (event) => {
+    let first = true
+    try {
+      first =
+        (await redis.set(`exposure:${event.exposureKey}`, '1', { NX: true, EX: 86_400 })) !== null
+    } catch {
+      // the store is down: record anyway; a repeat is harmless, a lost exposure is not
+    }
+    if (first) analytics.track('exposure', event)
+  },
+})
+```
+
+A user seen again after the time to live is recorded again, so this too relies on unique-user counts
+downstream. Never drop an exposure silently: if the store fails, record it.
+
+**Downstream.** Send every event and let the analytics tool count unique users per variation by
+`unitId`. This is the simplest and needs no state at all; it costs one event per request.
+
+### Do not count staff and test accounts
+
+The library has no per-call "do not record" option. A forced view never records, and everything else
+records. So drop staff and test accounts inside `onExposure`, by `event.unitId`:
+
+```ts
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void }
+declare const internalIds: ReadonlySet<string>
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: (event) => {
+    if (internalIds.has(event.unitId)) return
+    analytics.track('exposure', event)
+  },
+})
+```
+
+The ids in that set are the ids you pass to `getVariation`, so a hashed email is hashed the same way
+here. These users are still assigned an arm and see it; only the record is dropped.
+
+To let staff or QA look at a particular variation, use `force`: it serves that variation of that
+experiment, in any state a server holds (draft, live or stopped), says `forced: true` in the result
+and **never records an exposure**. Set it on the server, and only after checking the requester may
+preview; never from a value an end user can send. An override that names nothing that can be served
+throws `FORCE_UNRESOLVED`, the one time `getVariation` throws, and never falls back to bucketing:
+
+```ts
+import { ValidationError, type Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const user: { id: string; canPreview: boolean }
+declare const requestedVariation: string | undefined
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+function paywallFor(): { layout: string; trialDays: number } {
+  if (user.canPreview && requestedVariation !== undefined) {
+    try {
+      return paywall.getVariation(user.id, {
+        force: { experiment: 'paywall-2026', variation: requestedVariation },
+      }).data
+    } catch (error) {
+      if (!(error instanceof ValidationError && error.code === 'FORCE_UNRESOLVED')) throw error
+    }
+  }
+  return paywall.getVariation(user.id).data
+}
+```
+
+### Build the default per request
+
+The default is fixed when you call `getInstance`; there is no default function. When the default depends
+on the request, branch on `variation`, which is `null` whenever the user is in no experiment:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const user: { id: string; country: string }
+declare function buildDefault(country: string): { layout: string; trialDays: number }
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+const view = paywall.getVariation(user.id)
+const page = view.variation ? view.data : buildDefault(user.country)
+```
+
+Keep the instance's default in the same shape as `buildDefault`'s result, because it sets the shape
+every stored payload must match.
+
+### Run a setup step before activating
+
+If an experiment needs something prepared first, such as registering it in an analytics tool, do it,
+**then** call `activateExperiment`. The library has no hook before a management change, and servers
+start exposing users within one refresh of the activation:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const registry: {
+  register(experiment: string, variations: readonly string[]): Promise<void>
+}
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+await registry.register('paywall-2026', ['control', 'slideshow'])
+await paywall.activateExperiment({ name: 'paywall-2026' }, { operator: 'alice' })
+```
+
+Do the step first so that no exposure arrives at a tool that does not know the experiment yet. And
+never drop an exposure silently in `onExposure` because a step is missing: let a failure throw (the
+library logs `ON_EXPOSURE_FAILED`) or log it yourself.
+
+### Serve and manage in one process
+
+Keep the credentials that serve separate from the ones that write. Call `create()` twice, one with a
+read-only credential and one with a read-write credential, and use the second only for management.
+This recipe builds its own `S3Client`, so the app needs `@aws-sdk/client-s3` as a dependency of its own
+(`npm install @aws-sdk/client-s3`):
+
+```ts
+import { S3Client } from '@aws-sdk/client-s3'
+import { OpenChameleon } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { track(event: string, properties: object): void }
+
+const bucket = 'acme-experiments'
+const prefix = 'prod/'
+const region = 'eu-west-1'
+
+export const serving = await OpenChameleon.create({
+  storage: s3({ bucket, prefix, region }),
+  onExposure: (event) => analytics.track('exposure', event),
+})
+
+export const admin = await OpenChameleon.create({
+  storage: s3({ bucket, prefix, client: new S3Client({ region, profile: 'experiments-admin' }) }),
+  onExposure: () => {},
+})
+
+await admin.manage('paywall').deactivateExperiment({ name: 'paywall-2026' }, { operator: 'alice' })
+```
+
+The second handle serves nothing, so it only calls `manage(name)` and never `getVariation`; its empty
+`onExposure` just silences the startup warning. Both handles read the same bucket, so a change through
+`admin` reaches `serving` at its next refresh. Code that has no `chameleon` at all can use
+`await OpenChameleon.manage(name, { storage })` instead, which reads only that one instance's file and
+starts no timer.
+
+### Test on a temporary folder
+
+There is no in-memory adapter. Tests and scripts use the file adapter on a temporary folder, which
+behaves like the bucket, compare-and-set included. It is for one machine only, not a network file
+system. It skips anything that is not a regular file (a link, a folder, a device) and logs `DOCUMENT_REFUSED` for
+each, so mount or copy real files. A Kubernetes ConfigMap or Secret mount is made of links, so it is skipped:
+
+```ts
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { OpenChameleon, file, type ExposureEvent } from 'openchameleon'
+
+const dir = await mkdtemp(join(tmpdir(), 'experiments-'))
+const exposures: ExposureEvent[] = []
+const chameleon = await OpenChameleon.create({
+  storage: file({ dir }),
+  onExposure: (event) => exposures.push(event),
+})
+try {
+  const paywall = chameleon.getInstance('paywall', {
+    default: { layout: 'classic', trialDays: 7 },
+  })
+  await paywall.createExperiment(
+    { name: 'paywall-2026' },
+    { name: 'control', data: { layout: 'classic', trialDays: 7 } },
+    [{ name: 'slideshow', data: { layout: 'slideshow', trialDays: 7 } }],
+    [50, 50],
+  )
+  await paywall.activateExperiment({ name: 'paywall-2026' })
+  const view = paywall.getVariation('user-1')
+  console.log(view.variation, exposures.length)
+} finally {
+  await chameleon.close()
+  await rm(dir, { recursive: true })
+}
+```
+
+A change made through the same handle is visible to that handle at once; another handle on the folder
+sees it at its next refresh, so pass a small `refreshIntervalMs` when a test needs one. `onExposure` is
+called while `getVariation` runs, so `exposures` already holds the event on the next line; work that an
+async handler of your own starts may finish later.
+
+### List instances that exist only in code
+
+`getAllInstances()` lists instances that have a file in storage. An instance you declared in code whose
+file does not exist yet, or no longer does, is not in it. A console that shows both merges its own list:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const declared = ['paywall', 'checkout', 'onboarding']
+const stored = new Set(chameleon.getAllInstances())
+const live = new Set(chameleon.getActiveInstances())
+
+const rows = [...new Set([...declared, ...stored])].sort().map((name) => ({
+  name,
+  inCode: declared.includes(name),
+  inStorage: stored.has(name),
+  hasLiveExperiment: live.has(name),
+}))
+```
+
+### Remove an instance's file
+
+An instance is only its file, so removing it is a storage operation. No OpenChameleon command or call
+deletes a file, which is why the roles above never need `s3:DeleteObject`. Use a credential that has
+it, for this one task:
+
+```sh
+aws s3 rm "s3://$BUCKET/prod/paywall.json"
+```
+
+On a versioned bucket this leaves a delete marker and keeps the older versions, so the file can be
+recovered. Servers drop the instance at their next refresh; code that still asks for it serves its
+default. If you only want one experiment gone, not the instance, use `archive` and then `delete` on
+that experiment: that rewrites the instance's file and needs no delete permission.
+
+### Convert YAML experiment files to JSON
+
+Experiment files are JSON. YAML's implicit types can change values (a YAML 1.1 parser reads `no` as
+`false`, and an unquoted `1.10` is a number that can become `1.1`), and inside a payload that changes
+what users see, so the CLI does not read YAML. If your team writes it, convert it with one command and
+check the result:
+
+```sh
+yq -o json experiment.yml > experiment.json
+```
+
+```sh
+npx openchameleon validate experiment.json
+```
+
+Quote any value that must stay a string (`"no"`, `"1.10"`), and read `experiment.json` before you
+`create` it. `yq` here is the Go tool of that name.
+
+### Ship a winner
+
+There is no "ship" state. There are two ways, and neither moves anyone mid-experiment.
+
+**Make the winner the code default, then stop the experiment.** This is the usual way. Change the default
+in your code to the winning payload, deploy, and only then deactivate, so nobody falls back to the old
+default when the experiment stops:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'slideshow', trialDays: 7 },
+})
+
+await paywall.deactivateExperiment({ name: 'paywall-2026' }, { operator: 'alice' })
+```
+
+Stopped experiments stay in the file as history; `archive` them when you want them out of every
+server's memory.
+
+**Without a deploy: swap in an experiment that gives the winner every user.** Create a new experiment
+whose split gives the winning arm 100%, and swap it in for the live one in a single write, so no
+request sees the default in between. Here the winner is `slideshow`, so control gets 0:
+
+```json
+{
+  "name": "paywall-2026-ship",
+  "label": "Paywall: slideshow for everyone",
+  "control": { "name": "control", "data": { "layout": "classic", "trialDays": 7 } },
+  "variations": [{ "name": "slideshow", "data": { "layout": "slideshow", "trialDays": 7 } }],
+  "splits": [0, 100]
+}
+```
+
+```sh
+npx openchameleon create paywall ship.json --env production --operator alice
+```
+
+```sh
+npx openchameleon swap paywall paywall-2026 paywall-2026-ship --env production --operator alice
+```
+
+A script or CI job has no terminal to ask, so it passes `--yes` to `swap`, as to `activate`; without it the command refuses and writes nothing.
+
+Do not use `continueFrom` here: it requires the same arm names and the same split as the earlier
+experiment, and a 0/100 split is not. The new experiment draws arms of its own, but with every bucket
+on `slideshow` everyone gets it. Users are exposed under the new experiment, so your analysis should
+ignore it. Make the winner the code default later, when you next deploy.
+
+### Keep one identity across login
+
+Assignment is a pure function of the id, so **any change of id can change the arm**. A visitor
+assigned under an anonymous id who then logs in and is assigned under their account id is a different
+unit, with about even odds of landing in a different arm in a two-arm test, in the middle of a funnel.
+The library has no alias or merge call, so keep one id for the whole funnel:
+
+- Mint a stable id when the visitor is first seen (a first-party cookie or a device id).
+- At signup or login, store that same id on the account, and keep passing it to `getVariation` for that
+  person from then on.
+- Set the experiment's `unit` to what that id identifies (`visitor`, `account`, `device`; `user` is the
+  default), because every exposure carries it and analysis joins on it: `"unit": "visitor"` in the
+  experiment file, or `createExperiment({ name, label, unit: 'visitor' }, …)` in code.
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+declare const request: {
+  account: { experimentId: string } | null
+  visitorCookie: string
+}
+
+const paywall = chameleon.getInstance('paywall', {
+  default: { layout: 'classic', trialDays: 7 },
+})
+
+const id = request.account?.experimentId ?? request.visitorCookie
+const view = paywall.getVariation(id)
+```
+
+Accounts created before you adopted this, which only have an account id, keep using that id. Your
+analytics can still join the anonymous events and the account's by its own alias, but that does not
+move the arm: the arm follows the id you passed to `getVariation`.
+
+## When something goes wrong
+
+At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
+
+| Code                     | Usual cause                                                                                                                                                    |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), no network, a timeout                                                                            |
+| `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set |
+| `UNKNOWN_FORMAT_VERSION` | a stored file written by a newer version of OpenChameleon: upgrade the server                                                                                  |
+| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                          |
+
+After startup, a management call can reject with `CONFLICT` (someone wrote first; run it again),
+`NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
+`DOCUMENT_TOO_LARGE` (delete archived experiments, or raise `maxDocumentBytes` on every server and
+writer; when the store itself refused the write, raise the store's limit instead) and the other
+typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
+exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.

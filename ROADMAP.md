@@ -1,0 +1,67 @@
+# OpenChameleon roadmap
+
+What the first release holds, what comes after it, and how releases work.
+
+**Scope:** the technical direction of the three packages in this repository. It lists what is built and what is planned, and it
+labels each item.
+**Status:** first public release, 0.1.0. The first-release list below is what that version holds; the lists after it are
+expected to change. An item marked planned is intended, not promised.
+
+## Table of contents
+
+- [The first release](#the-first-release)
+- [What is next](#what-is-next)
+- [How releases work](#how-releases-work)
+
+## The first release
+
+The first release is three packages, published together at one version:
+
+| Package                                             | What it does                                                                                                                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`openchameleon`](packages/openchameleon/README.md) | The library: deterministic assignment from memory on the request path, the experiment lifecycle, the exposure callback (`onExposure`), management calls, the file adapter and the adapter kit |
+| [`@openchameleon/s3`](packages/s3/README.md)        | The Amazon S3 storage adapter: reads and writes experiment documents in a bucket you own, with a condition on every write                                                                     |
+| [`@openchameleon/cli`](packages/cli/README.md)      | The command line: look at experiments, create and change them, check an experiment file before creating it, and import an `aws-chameleon` bucket                                              |
+
+It also holds:
+
+- **The guides.** The [usage guide](guide/usage.md), the [migration guide from `aws-chameleon`](guide/migrating-from-aws-chameleon.md)
+  and the [specification of assignment](guide/assignment.md) with its conformance vectors.
+- **An import command in the CLI** (`openchameleon import`, built). It reads an `aws-chameleon` bucket
+  and never changes or deletes an object it reads, converts each instance to an OpenChameleon document, validates it and prints a report; with `--map` it also writes a map of
+  the old ids to the new names. A dry run is the default; applying it creates the new documents, refuses to overwrite and
+  leaves every imported experiment paused (an archived one arrives archived), with the old creation, activation and archive times carried into its history where
+  the format allows. The library itself still reads no old data.
+- **A startup option.** `OpenChameleon.create({ startup: 'serve-defaults' })` lets an application boot when the store is
+  unreachable: every instance serves its default, no exposure is recorded until the first good read, and the refresh keeps
+  retrying. Failing fast stays the default. It is built on `main`; see
+  [Start when the store is down](packages/openchameleon/README.md#start-when-the-store-is-down).
+
+## What is next
+
+After the first release, in the order the work is expected to come:
+
+- **Reference sinks for `onExposure`** (planned). The library calls `onExposure` when a user is put in a variation and shown it, so
+  the team can send it to its analytics, and sends nothing itself. Reference sinks would be small, tested examples of
+  sending exposures to common destinations, so a team does not write the same adapter again.
+- **An analysis package** (later, separate from the library). The library records who was put in which variation and never owns
+  results. A separate package would read the exposures and compute them; it is not started, and the library stays free of it.
+- **An expected-version option on management calls** (planned, after the first release). A management call reads the document
+  again when it is called, so it applies a change against whatever is stored at that moment. An option to say "apply this only
+  if the document is still at this version" would make "what was shown is what is applied" true for any caller; today the CLI
+  gets that behaviour by replaying its own read.
+
+Smaller fixes and documentation changes are made as they are found and are in the changelog.
+
+## How releases work
+
+- **Changesets.** A pull request that changes what a package ships adds a small note under `.changeset/`
+  ([how](.changeset/README.md)). The release workflow gathers the notes into one "Version Packages" pull request that bumps the
+  version and writes the changelog; merging it, then a maintainer's approval, publishes.
+- **One version for all packages.** `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are a fixed group, so a bump to
+  any bumps all three to the same version.
+- **Below 1.0, a breaking change takes a minor bump.** The public surfaces can still change before 1.0; the changelog says what
+  broke.
+- **1.0.0 when a production application has switched.** Version 1.0.0 is released when a production application has moved to
+  OpenChameleon and run on it. At 1.0.0, `aws-chameleon` is marked deprecated on npm.
+- **Releases are published with provenance** through npm trusted publishing from the release workflow, not from a laptop.

@@ -1,0 +1,52 @@
+# OpenChameleon guides
+
+The index of the guides: how to use OpenChameleon, how to move to it from `aws-chameleon`, and how its assignment works.
+
+**Scope:** the documents in this folder. The call-by-call record is each package's README, linked below; there is no generated
+API reference, because the types ship with the packages and your editor shows them.
+**Status:** first public release, 0.1.0. These guides describe the packages on npm, and their public surfaces may still
+change in a minor release before 1.0. Every `ts` block in these guides is compiled against the code in this repository
+(`pnpm check:examples`); shell blocks are not run by any check.
+
+## Table of contents
+
+- [Start here](#start-here)
+- [Move from `aws-chameleon`](#move-from-aws-chameleon)
+- [Port or check the assignment](#port-or-check-the-assignment)
+- [Reference](#reference)
+- [Write a storage adapter](#write-a-storage-adapter)
+
+## Start here
+
+- [**Usage guide**](usage.md): create the bucket, run `openchameleon init`, start the library, name the part of the product
+  under test, send exposures to your analytics, create and activate an experiment, and read the result. It ends with a recipe
+  book for the things the library leaves to your own code (dropping repeated exposures, leaving out staff and test accounts,
+  building the default per request).
+
+## Move from `aws-chameleon`
+
+- [**Migrating from `aws-chameleon`**](migrating-from-aws-chameleon.md): every old call and where it went, the ids your own code
+  stored, translations, exposure, operations, the order to roll it out in, and moving the experiments. The library reads no
+  `aws-chameleon` bucket and keeps no compatibility shim; the command line's `import` reads one, read only, once.
+
+## Port or check the assignment
+
+- [**How an id becomes a variation**](assignment.md): the key, the hash, the salt, the id rule, the split table and the bucket,
+  specified for someone porting assignment to another language, and where the conformance vectors live and how to run them.
+
+## Reference
+
+- [`openchameleon`](../packages/openchameleon/README.md): the library: every call, option, error code and log code.
+- [`@openchameleon/s3`](../packages/s3/README.md): the Amazon S3 storage adapter and the permissions it needs.
+- [`@openchameleon/cli`](../packages/cli/README.md): the command line.
+- [The roadmap](../ROADMAP.md): what the first release holds and what comes next.
+
+## Write a storage adapter
+
+There is no separate guide: the storage module README is the one source of truth for the adapter contract, and the testing
+module README for the conformance suite an adapter must pass.
+
+- [The storage module](../packages/openchameleon/src/storage/README.md): the interface, the rules an adapter follows and the
+  file adapter as a worked example.
+- [The testing module](../packages/openchameleon/src/testing/README.md): the conformance suite and how to run it against an
+  adapter.
