@@ -45,6 +45,7 @@ const FILES = [
   '.github/workflows/ci.yml',
   '.changeset/README.md',
   'RELEASING.md',
+  'CHANGELOG.md',
   'CONTRIBUTING.md',
   'ROADMAP.md',
   'README.md',
