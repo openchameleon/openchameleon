@@ -69,8 +69,37 @@ describe('release workflow — shape', () => {
       )
     }
     assert.equal(job('prepare').if, undefined, 'prepare runs on every push to main')
-    assert.match(String(job('publish').if), /needs\.prepare\.outputs\.should_publish == 'true'/)
-    assert.match(String(job('github-release').if), /needs\.publish\.outputs\.published == 'true'/)
+    // The whole expression, not a substring, so an added `|| ...` or `always()` cannot slip through.
+    assert.equal(
+      String(job('publish').if).trim(),
+      "${{ needs.prepare.outputs.should_publish == 'true' }}",
+    )
+    assert.equal(
+      String(job('github-release').if).trim(),
+      "${{ !cancelled() && needs.publish.outputs.published == 'true' }}",
+    )
+  })
+
+  test('a commit with pending changeset notes is never due for a publish', () => {
+    // Without the switch, the first push of a family whose manifests carry a version npm never had would ask
+    // for a release approval with nothing to release. Known limit: read as text, this checks the probe step
+    // carries the rule after its registry loop, not how bash runs it.
+    const probe = job('prepare').steps.find((st) => st.id === 'check')
+    assert.ok(probe, 'prepare has the registry probe step (id: check)')
+    const run = String(probe.run)
+    const guard = run.indexOf('for note in .changeset/*.md')
+    assert.ok(
+      guard > run.lastIndexOf('done', guard - 1) && guard > run.indexOf('npm view'),
+      'the guard follows the registry loop',
+    )
+    assert.match(
+      run,
+      /if \[ "\$should" = true \] && \[ "\$pending" -gt 0 \]; then[\s\S]*?should=false/,
+    )
+    assert.ok(
+      guard < run.indexOf('should_publish=$should'),
+      'the guard runs before the output is written',
+    )
   })
 
   test('only the publish job is gated on the release environment', () => {

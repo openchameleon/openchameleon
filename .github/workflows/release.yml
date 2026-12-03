@@ -145,6 +145,18 @@ jobs:
               exit 1
             fi
           done
+          # A commit that still holds changeset notes is not a release commit: the Version Packages pull request
+          # consumes every note, so its merge is the commit whose versions are meant for npm. Without this, the first
+          # push of a package family whose manifests carry a version npm never had would ask for a release approval
+          # with nothing to release, and park it in the publish job's concurrency group.
+          pending=0
+          for note in .changeset/*.md; do
+            [ "$(basename "$note")" = README.md ] || pending=$((pending + 1))
+          done
+          if [ "$should" = true ] && [ "$pending" -gt 0 ]; then
+            echo "  $pending changeset note(s) pending: not a release commit, the Version Packages pull request carries them"
+            should=false
+          fi
           echo "should_publish=$should" >> "$GITHUB_OUTPUT"
 
       # Opens/updates the Version Packages PR while changesets are pending; a no-op once it is merged.

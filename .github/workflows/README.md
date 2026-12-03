@@ -101,8 +101,9 @@ that mapping first.
 Publishes the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`, one version
 between them) to npm. It runs on every push to `main`, with no on/off switch: a publish waits for a maintainer twice,
 to merge the Version Packages pull request and to approve the `release` environment. **Status:** written, linted with
-actionlint and covered by the tests in `tests/scripts/`; no release has gone through it yet. The script-level detail, how the workflow's checks overlap with the ones in
-`scripts/checks/`, and the error table are in [`scripts/README.md`](../../scripts/README.md#release-scripts).
+actionlint and covered by the tests in `tests/scripts/`; no release has gone through it yet. The script-level
+detail, how the workflow's checks overlap with the ones in `scripts/checks/`, and the error table are in
+[`scripts/README.md`](../../scripts/README.md#release-scripts).
 
 The packages depend on each other: `@openchameleon/s3` has `openchameleon` as a peer dependency and
 `@openchameleon/cli` depends on both. `changeset publish` publishes in dependency levels, so
@@ -119,6 +120,7 @@ Figure — one release (expected; the order and the permissions are those of rel
    ▼
  prepare            contents: write, pull-requests: write, actions: read    no environment, never cancelled
    1  registry probe on the PRISTINE tree: is any package@version missing from npm?  ──► should_publish
+      (never while a changeset note is pending: such a commit is not a release commit)
    2  changesets/action ── changesets pending? opens or updates the "Version Packages" PR (bump + CHANGELOG)
    3  check-release.mjs --environment ── is the `release` environment really protected?
    │ should_publish = true  (a Version Packages PR was merged: its versions are not on npm yet)
@@ -146,14 +148,14 @@ Figure — one release (expected; the order and the permissions are those of rel
 (a comment says why where the reason is not obvious). No job has an npm token and
 no `.npmrc` is written.
 
-| Job              | Runs when                              | Permissions                                                | Why those, and no more                                                                                                                                                                                                                                                           |
-| ---------------- | -------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`        | every push to `main`                   | `contents: write`, `pull-requests: write`, `actions: read` | pushes the `changeset-release/main` branch and opens or updates the pull request; publishes nothing. `actions: read` lets the environment check read the `release` environment's rules while the repository is private                                                           |
-| `publish`        | `prepare` found a version not on npm   | `contents: read`, `id-token: write`, `actions: read`       | the OIDC identity for trusted publishing and provenance, and the checkout. **No write scope**: `changesets/action` puts the workflow token in the publish script's environment, so a write scope would reach every build tool and dependency script that runs during the publish |
-| `github-release` | `publish` reported something published | `contents: write`                                          | tags and Releases. It cannot publish: it has no `id-token`. It runs even after a partly failed publish (`!cancelled()`), because the packages that did land need their tag and Release                                                                                           |
+| Job              | Runs when                                                            | Permissions                                                | Why those, and no more                                                                                                                                                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepare`        | every push to `main`                                                 | `contents: write`, `pull-requests: write`, `actions: read` | pushes the `changeset-release/main` branch and opens or updates the pull request; publishes nothing. `actions: read` lets the environment check read the `release` environment's rules while the repository is private                                                           |
+| `publish`        | `prepare` found a version not on npm, with no changeset note pending | `contents: read`, `id-token: write`, `actions: read`       | the OIDC identity for trusted publishing and provenance, and the checkout. **No write scope**: `changesets/action` puts the workflow token in the publish script's environment, so a write scope would reach every build tool and dependency script that runs during the publish |
+| `github-release` | `publish` reported something published                               | `contents: write`                                          | tags and Releases. It cannot publish: it has no `id-token`. It runs even after a partly failed publish (`!cancelled()`), because the packages that did land need their tag and Release                                                                                           |
 
 No job reads a repository variable: there is no switch to forget. `publish` runs only when `prepare` found a version
-not on npm, and `github-release` only when `publish` reported something published (with `!cancelled()`, so a partly
+not on npm at a commit with no changeset note pending, and `github-release` only when `publish` reported something published (with `!cancelled()`, so a partly
 failed publish still gets its tags). `tests/scripts/release-workflow.test.mjs` asserts both conditions, and that no
 job's `if:` reads a variable.
 
