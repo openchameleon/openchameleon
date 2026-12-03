@@ -1,5 +1,0 @@
----
-'@openchameleon/cli': minor
----
-
-Add the commands that change experiments: `init` (checks the store honours conditional writes with a probe that writes only `.openchameleon-init`), `create`, `update` (a file, or `--label` alone), `activate`, `deactivate`, `archive`, `unarchive`, `delete` and `swap`. A change that affects a live experiment or deletes something shows what will change and asks for a yes; `--yes` skips the question, and with no terminal or with `--json` and no `--yes` the command refuses and writes nothing (exit 1). What is shown is what is applied: a change made by someone else while the question is open is shown and asked about again in a terminal, and refused with exit 2 otherwise; a change the library would refuse is reported before any question; a long value in the diff is shown at the places that differ. `--operator` is recorded in the history of every write, and a write that loses to another writer exits 2. There is no `delete-instance`: no command deletes a file.
