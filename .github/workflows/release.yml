@@ -86,6 +86,8 @@ jobs:
   verify:
     name: verify (gate, pack, scan)
     runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sha256 }}
     # 60: the job's work is the whole gate, a build and a pack. It has no environment, so no reviewer wait: a
     # bound a few times the real duration is right, and a hung step fails in an hour rather than six.
     timeout-minutes: 60
@@ -105,6 +107,9 @@ jobs:
         with:
           # The whole history: the tagged commit is checked against `main`'s, and the gate reads history.
           fetch-depth: 0
+          # Nothing here writes to the repository, so the token is not left in the checkout's git config for
+          # the dependencies' scripts to read; `main` is fetched without it (the repository is public).
+          persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -122,6 +127,14 @@ jobs:
             echo "::error::the tagged commit $(git rev-parse HEAD) is not on main. Tag the commit the release pull request made on main."
             exit 1
           fi
+          # The approver reads this on the run's summary page before approving `release`.
+          {
+            echo "### Tagged commit"
+            echo
+            echo "- tag: \`${GITHUB_REF_NAME}\`"
+            echo "- commit: \`$(git rev-parse HEAD)\`"
+            echo "- on main: yes (an ancestor of \`origin/main\` at $(git rev-parse --short FETCH_HEAD))"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # What a version tag promises, checked against the tree before the slow gate and before anything is packed:
       # the tag is `v` plus the version of every package, all three move in lockstep, no changeset note is left
@@ -157,9 +170,14 @@ jobs:
       - name: Audit what actually ships
         run: node scripts/audit-release.mjs --level=high
 
-      # Pack every package to a tarball the way a publish does: `pnpm pack` runs the build and rewrites each
-      # `workspace:` and `catalog:` range to the exact version, so the tarball's `package.json` is the one npm
-      # will publish. These files are what the next steps scan, checksum and upload, and what `publish` publishes.
+      # No package has a `prepack` script, so `pnpm pack` does not build: build explicitly, so the tarballs never
+      # depend on `pnpm run check` having left a fresh `dist/` behind.
+      - name: Build every package
+        run: pnpm run build
+
+      # Pack every package to a tarball the way a publish does: `pnpm pack` rewrites each `workspace:` and
+      # `catalog:` range to the exact version, so the tarball's `package.json` is the one npm will publish. These
+      # files are what the next steps scan, checksum and upload, and what `publish` publishes.
       - name: Pack every package to a tarball
         run: |
           shopt -s nullglob # an unmatched glob would otherwise loop once on the literal string
@@ -195,10 +213,15 @@ jobs:
 
       # The sums are written after the scan, over the scanned files. `publish` checks them before it does
       # anything else: they catch a file that changed or went missing between the two jobs.
+      #
+      # SHA256SUMS travels inside the artifact it protects, so its own digest is also handed to `publish` as a job
+      # output, which does not travel with the artifact: a replaced artifact cannot carry a matching sums file.
       - name: Record the tarball checksums
+        id: sums
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
           sha256sum -- *.tgz > SHA256SUMS
+          echo "sha256=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           # The approver reads this on the run's summary page: what `publish` will upload, by name and sum.
           {
             echo "### Tarballs that \`publish\` will upload"
@@ -244,11 +267,19 @@ jobs:
           name: release-tarballs
           path: ${{ runner.temp }}/release-tarballs
 
-      # Before anything else touches the files: every tarball matches its recorded sum, and the directory holds
+      # Before anything else touches the files: the sums file is the one `verify` recorded (its digest arrives as a
+      # job output, not inside the artifact), every tarball matches its recorded sum, and the directory holds
       # nothing but those tarballs and the sums file (an extra .tgz would be published unchecked).
       - name: Check the tarball checksums
+        env:
+          EXPECTED_SUMS_SHA256: ${{ needs.verify.outputs.sums }}
         run: |
           cd "$RUNNER_TEMP/release-tarballs"
+          actual="$(sha256sum SHA256SUMS | cut -d' ' -f1)"
+          if [ -z "$EXPECTED_SUMS_SHA256" ] || [ "$actual" != "$EXPECTED_SUMS_SHA256" ]; then
+            echo "::error::SHA256SUMS is not the file verify recorded (expected ${EXPECTED_SUMS_SHA256:-nothing}, got $actual): the artifact was replaced or damaged"
+            exit 1
+          fi
           sha256sum --check --strict SHA256SUMS
           listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
           present="$(find . -maxdepth 1 -mindepth 1 ! -name SHA256SUMS -printf '%f\n' | sort)"
@@ -444,6 +475,9 @@ jobs:
       contents: write # create the Release object; NOT granted to the publish job above
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `gh` authenticates with GH_TOKEN, so the checkout's git config needs no token.
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc

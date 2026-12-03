@@ -250,6 +250,7 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
       at('verify', 'Verify the release environment is really configured'),
       atRun('verify', /^pnpm run check$/),
       at('verify', 'Audit what actually ships'),
+      at('verify', 'Build every package'),
       at('verify', 'Pack every package to a tarball'),
       at('verify', 'Leak-scan the packed tarballs'),
       at('verify', 'Record the tarball checksums'),
@@ -379,6 +380,52 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
     for (const s of job('github-release').steps) {
       assert.doesNotMatch(s.run ?? '', /\b(pnpm|npm|yarn)\b/)
     }
+  })
+
+  test("the sums file's own digest reaches publish outside the artifact, and is compared first", () => {
+    // SHA256SUMS travels inside the artifact it protects, so a replaced artifact could carry a matching file.
+    // The digest is a job output, which the artifact cannot carry.
+    assert.equal(job('verify').outputs.sums, '${{ steps.sums.outputs.sha256 }}')
+    const record = job('verify').steps[at('verify', 'Record the tarball checksums')]
+    assert.equal(record.id, 'sums')
+    assert.match(
+      record.run,
+      /echo "sha256=\$\(sha256sum SHA256SUMS \| cut -d' ' -f1\)" >> "\$GITHUB_OUTPUT"/,
+    )
+    const check = job('publish').steps[at('publish', 'Check the tarball checksums')]
+    assert.equal(check.env.EXPECTED_SUMS_SHA256, '${{ needs.verify.outputs.sums }}')
+    const compare = check.run.indexOf('"$actual" != "$EXPECTED_SUMS_SHA256"')
+    assert.ok(compare > 0, 'publish compares the downloaded SHA256SUMS with the recorded digest')
+    assert.match(check.run, /-z "\$EXPECTED_SUMS_SHA256"/, 'an empty expected digest fails closed')
+    assert.ok(
+      compare < check.run.indexOf('sha256sum --check --strict SHA256SUMS'),
+      'the comparison comes before the sums are used',
+    )
+  })
+
+  test('the checkouts leave no token in git config, and verify builds before it packs', () => {
+    for (const name of ['verify', 'github-release']) {
+      const co = job(name).steps.find((s) => (s.uses ?? '').startsWith('actions/checkout'))
+      assert.equal(
+        co.with['persist-credentials'],
+        false,
+        `${name}'s checkout must not persist the token`,
+      )
+    }
+    assert.equal(
+      job('verify').steps[at('verify', 'Build every package')].run.trim(),
+      'pnpm run build',
+    )
+  })
+
+  test('verify shows the approver the tagged commit and that it is on main', () => {
+    const run = job('verify').steps[at('verify', 'Refuse a tagged commit that is not on main')].run
+    assert.match(run, /git rev-parse HEAD\)[^\n]*\n[^\n]*on main: yes/)
+    assert.match(run, />> "\$GITHUB_STEP_SUMMARY"/)
+    assert.ok(
+      run.indexOf('exit 1') < run.indexOf('GITHUB_STEP_SUMMARY'),
+      'only a commit on main is shown as such',
+    )
   })
 
   test('the checkout that feeds the on-main check is not shallow', () => {
