@@ -90,7 +90,8 @@ describe('release workflow — shape', () => {
     // Read EFFECTIVE permissions: a `contents: write` or `id-token: write` at the WORKFLOW level is inherited
     // by every job without a block of its own, and a job-level assertion would pass while the claim was false.
     assert.deepEqual(wf.permissions, { contents: 'read' })
-    assert.deepEqual(job('verify').permissions, { contents: 'read' })
+    // `actions: read` is read-only; it lets the environment check read the environment's rules with the token.
+    assert.deepEqual(job('verify').permissions, { contents: 'read', actions: 'read' })
     assert.deepEqual(job('publish').permissions, { 'id-token': 'write', contents: 'read' })
     assert.deepEqual(job('github-release').permissions, { contents: 'write' })
     for (const name of Object.keys(wf.jobs)) {
@@ -222,6 +223,19 @@ describe('release workflow — who publishes', () => {
     }
     assert.match(job('publish').steps[at('publish', 'Publish (dry-run)')].run, /--dry-run/)
     assert.doesNotMatch(job('publish').steps[at('publish', 'Publish (real)')].run, /--dry-run/)
+  })
+
+  test('a prerelease is published under the next dist-tag, in the dry run and the real publish', () => {
+    // npm refuses to publish a prerelease without an explicit --tag, and `latest` must not move to one.
+    for (const name of ['Publish (dry-run)', 'Publish (real)']) {
+      const run = job('publish').steps[at('publish', name)].run
+      assert.match(run, /tag=\(\)\n\s*case "\$VER" in \*-\*\) tag=\(--tag next\) ;; esac/, name)
+      assert.match(run, /--access public (--dry-run )?"\$\{tag\[@\]\}"/, `${name} passes the tag`)
+      assert.match(run, /read -r (NAME|_) VER FILE/, `${name} reads the version`)
+    }
+    // A release version must NOT carry the flag: the rule is on the hyphen alone.
+    const run = job('publish').steps[at('publish', 'Publish (real)')].run
+    assert.doesNotMatch(run, /--tag latest|--tag next --provenance/)
   })
 
   test('npm is installed at ONE exact version, 11.5.1 or newer, in the publish job', () => {

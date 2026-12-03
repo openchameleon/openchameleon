@@ -92,9 +92,12 @@ jobs:
     # bound a few times the real duration is right, and a hung step fails in an hour rather than six.
     timeout-minutes: 60
     # No `id-token`, no write scope, no environment: this job runs every dependency's install scripts and test
-    # code, so it holds nothing that could publish or write.
+    # code, so it holds nothing that could publish or write. `actions: read` is read-only and costs nothing: it lets
+    # the environment check read the `release` environment's rules with the workflow token, which a private
+    # repository would require (on a public one the endpoint answers without it).
     permissions:
       contents: read
+      actions: read
     steps:
       # A real publish by hand is allowed only from a version tag. A dispatch with dryRun=false on a branch (or on
       # any ref that is not a version tag) fails here, first, before the checkout, the install or the build.
@@ -428,7 +431,10 @@ jobs:
               echo "::notice::$NAME@$VER is already on the registry; npm's dry run would refuse it, so it is skipped"
               continue
             fi
-            npm publish "$RUNNER_TEMP/release-tarballs/$FILE" --provenance --access public --dry-run
+            # npm refuses to publish a prerelease without an explicit dist-tag, and `latest` must not move to one.
+            tag=()
+            case "$VER" in *-*) tag=(--tag next) ;; esac
+            npm publish "$RUNNER_TEMP/release-tarballs/$FILE" --provenance --access public --dry-run "${tag[@]}"
           done 3< "$RUNNER_TEMP/publish-order.tsv"
 
       # Real, provenance-signed publish, ONLY from a vX.Y.Z tag ref: a pushed tag, or a dispatch on a tag with
@@ -442,8 +448,11 @@ jobs:
         # publish instead of publishing the tarball unsigned. A token here would introduce a long-lived secret AND
         # be rejected outright by the packages' "require two-factor authentication and disallow tokens" setting.
         run: |
-          while IFS=$'\t' read -r _ _ FILE <&3; do
-            npm publish "$RUNNER_TEMP/release-tarballs/$FILE" --provenance --access public
+          while IFS=$'\t' read -r _ VER FILE <&3; do
+            # npm refuses to publish a prerelease without an explicit dist-tag, and `latest` must not move to one.
+            tag=()
+            case "$VER" in *-*) tag=(--tag next) ;; esac
+            npm publish "$RUNNER_TEMP/release-tarballs/$FILE" --provenance --access public "${tag[@]}"
           done 3< "$RUNNER_TEMP/publish-order.tsv"
 
       # Runs only when every package above published: what the `github-release` job verifies against the

@@ -7,7 +7,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -166,9 +166,17 @@ describe('changelog-section — the command', () => {
     assert.equal(run([]).status, 2)
   })
 
-  test("the repository's own changelog holds an [Unreleased] section", () => {
-    const r = run(['Unreleased'])
-    assert.equal(r.status, 0, r.stderr)
-    assert.ok(r.stdout.length > 0)
+  test("the repository's own changelog has an [Unreleased] heading", () => {
+    // Heading only: right after a release the section is empty by design (RELEASING.md opens a new one).
+    const text = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8')
+    assert.match(text, /^## \[Unreleased\]$/m)
+  })
+
+  test('an empty [Unreleased] section is an error, not a Release', () => {
+    withChangelog('# t\n\n## [Unreleased]\n\n## [0.1.0] — 2026-12-05\n\n- first\n', (file) => {
+      const r = run(['Unreleased', '--file', file])
+      assert.equal(r.status, 1)
+      assert.match(r.stderr, /the "## \[Unreleased\]" section is empty/)
+    })
   })
 })

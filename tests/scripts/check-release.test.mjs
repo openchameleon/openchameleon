@@ -328,7 +328,8 @@ describe('check-release — the command line', () => {
     const r = run('--tag', 'v9.9.9')
     assert.equal(r.status, 1)
     assert.match(r.stderr, /tag v9\.9\.9 does not match openchameleon version/)
-    assert.match(r.stderr, /changeset note\(s\) are still pending/)
+    // Whether a changeset is pending depends on where the tree is in the release cycle, so that rule is
+    // covered by the checkTag unit tests, not asserted on the real tree.
     assert.match(r.stderr, /no "## \[9\.9\.9\]" section/)
   })
 
