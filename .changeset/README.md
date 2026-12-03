@@ -7,7 +7,7 @@ This folder holds the configuration (`config.json`) and the notes waiting for th
 Status: implemented; living. The release workflow that consumes these notes has not run yet.
 
 ```text
-Figure — how a note travels (expected; the release workflow has never run)
+Figure — how a note travels (expected; no release has gone through the workflow yet)
 
   your pull request ─► .changeset/<name>.md ─► merged to main ─► the release workflow's `prepare` job opens or
                                                           updates one "Version Packages" pull request that collects

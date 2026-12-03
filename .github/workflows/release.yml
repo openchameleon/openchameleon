@@ -1,8 +1,8 @@
 name: Release
 
-# SWITCHED OFF until releases are enabled: every job runs only when the repository variable
-# RELEASE_ENABLED is 'true' (unset by default). GitHub compares strings ignoring case, so 'TRUE' counts too; unset or
-# any other value is off. A maintainer sets it when releases are enabled, after the setup below.
+# Runs on every push to main, with no on/off switch: a publish still needs two acts by a maintainer, merging the
+# "Version Packages" pull request and approving the `release` environment, and both `prepare` and `publish` fail,
+# before anything reaches npm, when that environment is missing or has no required reviewer.
 #
 # Automated npm publishing driven by Changesets, authenticated with npm Trusted Publishing (OIDC) —
 # there is NO long-lived NPM_TOKEN. Three jobs:
@@ -65,8 +65,6 @@ env:
 jobs:
   # ── Decide if a publish is due, maintain the Version PR, verify the gate. ──────────────────────
   prepare:
-    # Off until the repository variable RELEASE_ENABLED is 'true', in any letter case (unset today; set at the cut).
-    if: ${{ vars.RELEASE_ENABLED == 'true' }}
     # GitHub-hosted: the publish needs a GitHub-hosted runner's OIDC identity, and `prepare` holds
     # contents: write on the same footing.
     runs-on: ubuntu-latest
@@ -147,6 +145,18 @@ jobs:
               exit 1
             fi
           done
+          # A commit that still holds changeset notes is not a release commit: the Version Packages pull request
+          # consumes every note, so its merge is the commit whose versions are meant for npm. Without this, the first
+          # push of a package family whose manifests carry a version npm never had would ask for a release approval
+          # with nothing to release, and park it in the publish job's concurrency group.
+          pending=0
+          for note in .changeset/*.md; do
+            [ "$(basename "$note")" = README.md ] || pending=$((pending + 1))
+          done
+          if [ "$should" = true ] && [ "$pending" -gt 0 ]; then
+            echo "  $pending changeset note(s) pending: not a release commit, the Version Packages pull request carries them"
+            should=false
+          fi
           echo "should_publish=$should" >> "$GITHUB_OUTPUT"
 
       # Opens/updates the Version Packages PR while changesets are pending; a no-op once it is merged.
@@ -172,7 +182,7 @@ jobs:
   # ── Publish (gated). Tokenless via OIDC; provenance-signed. ────────────────────────────────────
   publish:
     needs: prepare
-    if: ${{ vars.RELEASE_ENABLED == 'true' && needs.prepare.outputs.should_publish == 'true' }}
+    if: ${{ needs.prepare.outputs.should_publish == 'true' }}
     # GitHub-hosted: provenance needs a GitHub-hosted runner's OIDC identity
     runs-on: ubuntu-latest
     # NEVER cancel a release in flight: killing one mid-publish leaves part of the family on npm, immutably.
@@ -441,7 +451,7 @@ jobs:
     # than the inline behaviour this split replaced. The outputs are still set (setOutput runs before the
     # action exits), and `publishedPackages` lists only what genuinely published, so the ordering guarantee
     # holds either way: a Release object can still only ever describe a version that really reached npm.
-    if: ${{ !cancelled() && vars.RELEASE_ENABLED == 'true' && needs.publish.outputs.published == 'true' }}
+    if: ${{ !cancelled() && needs.publish.outputs.published == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
