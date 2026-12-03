@@ -1,6 +1,6 @@
 {
   "name": "@openchameleon/s3",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Amazon S3 storage adapter for OpenChameleon: reads and writes experiment configuration in a bucket you own, with a condition on every write.",
   "license": "Apache-2.0",
   "author": "Sharvil Kadam",
