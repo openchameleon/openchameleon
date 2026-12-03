@@ -105,6 +105,14 @@ runs for you.
 - [ ] **Each package's Trusted Publisher is bound with "Allow npm publish" ticked:** `npm trust list <name>` must show
       `publish, stage publish`. Nothing in CI can read it.
 - [ ] **No package name is new.** A name that was never published must be [bootstrapped](#bootstrapping-a-name) first.
+- [ ] **Version tags can be created only by the maintainer.** Add a tag ruleset (Settings, Rules, Rulesets, target
+      tags, pattern `v*`) that restricts creation of `v*` tags, and blocks their deletion and update, to the maintainer.
+      The workflow's "tagged commit is on `main`" check runs from the tagged commit's own copy of `release.yml`, so a tag on
+      a branch whose workflow file was edited could skip it. The required reviewer on `release` is the gate that remains
+      then, so read the commit the `verify` summary shows before approving.
+- [ ] **`LEAK_SCAN_EXTRA` is readable by write access.** As a repository secret it is available to a workflow that someone
+      with write access dispatches on any branch, so the private names it holds are as private as the list of people who
+      can push branches. Keep that list short, and do not put a credential in it: it holds names, never secrets.
 
 ## The version bump
 
@@ -159,7 +167,8 @@ the tarballs it uploads, which is why the leak scan reads those very files and w
 
 - **Refuses a real publish that does not start from a version tag**, first, before the checkout.
 - **Refuses a tagged commit that is not on `main`.** A tag on a feature branch, or on a commit a squash merge dropped, would
-  publish a tree no review saw.
+  publish a tree no review saw. The run's summary page then shows the tag, the commit and that it is on `main`, so the
+  reviewer sees them before approving.
 - **Checks the tag against the tree** (`scripts/check-release.mjs --tag`): the tag is `v` plus the version of every
   package, the three are at one version, no changeset note is pending (the version bump consumed them), and the changelog
   has a non-empty section for the version.
@@ -172,8 +181,8 @@ the tarballs it uploads, which is why the leak scan reads those very files and w
   CI's Node 22, 24 and 26 matrix: it builds on `.nvmrc`. The private needles are not passed to it.
 - **Audits what ships** (`scripts/audit-release.mjs --level=high`): an advisory at or above `high` that reaches a published
   package blocks. It is repeated here because it is the one gate whose verdict changes with no commit at all.
-- **Packs the three tarballs** with `pnpm pack` (which builds each package and writes the exact versions of the family into
-  the packed `package.json`), **leak-scans those files** (`scripts/verify-tarballs.mjs --require-extra --from <dir>`, which
+- **Builds, then packs the three tarballs** with `pnpm pack` (which writes the exact versions of the family into the packed
+  `package.json`; the build is its own step, so the tarballs never depend on the gate's leftovers), **leak-scans those files** (`scripts/verify-tarballs.mjs --require-extra --from <dir>`, which
   fails on a missing or extra tarball and on the missing `LEAK_SCAN_EXTRA` secret), writes a `SHA256SUMS` over them and
   uploads them as one artifact with a short retention (7 days: it only has to outlive the approval; if it has expired,
   re-run the workflow, which re-verifies). It lists each tarball's name and sum on the run's summary page, so the reviewer
@@ -182,7 +191,9 @@ the tarballs it uploads, which is why the leak scan reads those very files and w
 `publish` then runs, after the approval. It checks out nothing and installs no dependency, so no code from the repository's
 dependency tree runs in the one job that can mint the publish token:
 
-- **Checks the tarballs against `SHA256SUMS`**, first, and refuses a directory that holds anything the sums do not list.
+- **Checks the tarballs against `SHA256SUMS`**, first: the sums file must match the digest `verify` handed over as a job output (the
+  file travels inside the artifact it protects, so a replaced artifact cannot carry a matching one), every tarball must match
+  its sum, and the directory may hold nothing the sums do not list.
 - **Installs one exact npm** (`npm@11.21.1`; Trusted Publishing needs 11.5.1 or newer). It is exact, not a floor, because
   this job holds the publish identity and the npm that runs in it is code with that identity; see [Bumping npm](#bumping-npm).
 - **Checks the tarball set**: exactly the packages `PUBLISHED_PACKAGES` names, one each, none private, all at one version
@@ -346,6 +357,8 @@ mkdir -p release-tarballs
 for d in packages/*/; do (cd "$d" && pnpm pack --pack-destination ../../release-tarballs); done
 node scripts/verify-tarballs.mjs --require-extra --from release-tarballs
 npm view openchameleon@<version> version
+npm view @openchameleon/s3@<version> version
+npm view @openchameleon/cli@<version> version
 npm publish release-tarballs/openchameleon-<version>.tgz --access public
 npm publish release-tarballs/openchameleon-s3-<version>.tgz --access public
 npm publish release-tarballs/openchameleon-cli-<version>.tgz --access public
@@ -354,7 +367,7 @@ node scripts/changelog-section.mjs v<version> > notes.md
 gh release create v<version> --title v<version> --notes-file notes.md --verify-tag
 ```
 
-Set `LEAK_SCAN_EXTRA` to the needle list for the scan. The `npm view` line must fail with a 404 for every package at that
+Set `LEAK_SCAN_EXTRA` to the needle list for the scan. Each `npm view` line must fail with a 404 at that
 version: it is the probe the workflow makes, and publish in this order, `openchameleon` first. Pushing the tag starts
 `release.yml`, which waits for approval: reject that deployment, since every package is on the registry by then and the run's
 probe would refuse it anyway.
@@ -372,7 +385,7 @@ This path publishes **without provenance** (there is no workflow identity to att
 | `verify` fails at the environment check                                            | The `release` environment is missing, has no reviewer, or does not admit the `v*.*.*` tag: run the commands in [One-time setup](#one-time-setup). Nothing was published.                                                                                                                                                                                    |
 | `verify` fails: `no private needles supplied … --require-extra`                    | The `LEAK_SCAN_EXTRA` repository secret is missing or empty.                                                                                                                                                                                                                                                                                                |
 | `verify` fails: `<package> tarball contains <kind>`                                | A packed file holds a credential, a home path, a private pointer or a private needle. Fix the source, delete the tag, merge the fix and tag again.                                                                                                                                                                                                          |
-| `publish` is refused by GitHub before it starts                                    | The environment's deployment policy does not admit the tag (the owner's one-time setting was not made), or the reviewer is missing. See [One-time setup](#one-time-setup).                                                                                                                                                                                  |
+| `publish` is refused by GitHub before it starts                                    | The environment's deployment policy does not admit the tag (the one-time environment setting in [One-time setup](#one-time-setup) was not made), or the reviewer is missing. See [One-time setup](#one-time-setup).                                                                                                                                         |
 | The run never pauses for approval                                                  | The `release` environment has no required reviewer: the gate is the reviewer, not the environment. `verify` refuses this before `publish` starts; if it ran anyway, the environment was changed after `verify`.                                                                                                                                             |
 | `publish` fails at the download, or at the checksum or tarball-set check           | The artifact expired before the approval (it is kept 7 days), or it does not hold exactly the declared packages and their `SHA256SUMS`. Nothing was published: use "Re-run all jobs", which re-verifies, packs again and replaces the artifact.                                                                                                             |
 | `<pkg> does not exist on the registry` during a release                            | A package was added without bootstrapping its name. See [Bootstrapping a name](#bootstrapping-a-name). The guard fired before anything was published.                                                                                                                                                                                                       |

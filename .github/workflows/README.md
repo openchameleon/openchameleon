@@ -121,8 +121,8 @@ Figure — one release (expected; the order and the permissions are those of rel
    2  check-release.mjs --environment ── is `release` protected and does it admit the v*.*.* tag?
    3  pnpm run check              every gate, on the commit being released (no private needles)
    4  audit-release.mjs           advisories that reach a published package block
-   5  pnpm pack ×3 ─► verify-tarballs.mjs --require-extra --from   packed bytes and the private needles
-   6  SHA256SUMS ─► one uploaded artifact
+   5  pnpm run build ─► pnpm pack ×3 ─► verify-tarballs.mjs --require-extra --from   packed bytes and the private needles
+   6  SHA256SUMS (its own digest also leaves as a job output) ─► one uploaded artifact
    │ needs verify
    ▼
  publish            contents: read, id-token: write         environment: release (waits for the reviewer)
@@ -172,7 +172,7 @@ Before the irreversible publish, the run refuses when:
 | the publishable manifests are not exactly `PUBLISHED_PACKAGES`                                                              | `verify`         | a short list makes every per-package loop pass having checked nothing; names also catch a rename                               |
 | the audit finds an advisory at or above `high` that reaches a published package                                             | `verify`         | an advisory disclosed after the merge makes the unchanged tree vulnerable                                                      |
 | a tarball holds a credential, an absolute path, a private pointer or a private needle                                       | `verify`         | a published tarball is immutable outside 72 hours; the scan reads the very files that are uploaded                             |
-| the artifact is not exactly the tarballs in `SHA256SUMS`, or not exactly the declared packages at one version, none private | `publish`        | a file changed or went missing between the jobs                                                                                |
+| the artifact is not exactly the tarballs in `SHA256SUMS`, or not exactly the declared packages at one version, none private | `publish`        | a file changed or went missing between the jobs; the sums file must also match the digest `verify` output                      |
 | a publishable name is not on npm                                                                                            | `publish`        | no trusted publisher can be bound to it; bootstrap it first (see [RELEASING.md](../../RELEASING.md#bootstrapping-a-name))      |
 | a version is already on npm                                                                                                 | `publish`        | npm would reject it after the packages before it had gone out: a partial release                                               |
 | the registry does not show the declared set, each version, each with provenance                                             | `github-release` | a Release must never describe a version a consumer cannot install                                                              |
