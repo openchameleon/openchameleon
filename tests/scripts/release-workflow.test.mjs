@@ -1,21 +1,17 @@
 /**
  * Guards the SHAPE and STEP ORDER of the release workflow.
  *
+ * The workflow is three jobs on purpose: `verify` runs every dependency's code and holds no publish identity,
+ * `publish` holds `id-token: write` and the `release` environment and runs nothing from the repository, and
+ * `github-release` holds the one `contents: write`. Most of what is asserted below is one half of that split.
+ *
  * The ordering is encoded as a test over the pipeline definition, because a comment saying "this must run
- * first" does not survive the next edit. This file is that test. The
- * workflow carries a long comment headed ORDER IS LOAD-BEARING; the comment explains WHY, and these
- * assertions are what actually hold the line.
+ * first" does not survive the next edit. Everything that can still be FIXED runs before the publish, and
+ * everything that creates external state (the Release) runs after a real one.
  *
- * The orderings are correctness properties, not style:
- *   • in `prepare`, the registry check must precede `changesets/action` — that action's version mode
- *     REWRITES every packages/*\/package.json in the working tree, so a check after it reads bumped
- *     versions and reports a release as due on an ordinary feature merge;
- *   • in `publish`, everything still fixable must precede the irreversible publish, and anything that
- *     creates external state must follow it.
- *
- * Assertions are about job MEMBERSHIP and EFFECTIVE permissions rather than the presence of strings,
- * because the failure this most needs to catch is a step silently re-parented into the wrong job by an
- * anchor-based edit — which leaves every name and every permission looking right.
+ * Assertions are about job MEMBERSHIP and EFFECTIVE permissions rather than the presence of strings, because
+ * the failure this most needs to catch is a step silently re-parented into the wrong job by an anchor-based
+ * edit, which leaves every name and every permission looking right.
  */
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,7 +21,8 @@ import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const wf = parse(readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8'))
+const RAW = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
+const wf = parse(RAW)
 
 const job = (name) => {
   const j = wf.jobs[name]
@@ -34,128 +31,140 @@ const job = (name) => {
 }
 /** Permissions as GitHub resolves them: the job block wins, else the workflow block. */
 const effectivePermissions = (name) => job(name).permissions ?? wf.permissions ?? {}
-const stepLabels = (name) => job(name).steps.map((s) => s.name ?? s.uses ?? s.run ?? '')
-/** Index of the first step in `name` whose label matches — -1 if the job does not contain it. */
-const indexOf = (name, re) => stepLabels(name).findIndex((l) => re.test(l))
-/**
- * Index of a step by its `id:`, which is the only stable handle a step has.
- *
- * Matching on label text is how the ordering assertion below was first written, and it was VACUOUS: the
- * pattern `/check/` matched `actions/checkout` at step 0, so `0 < versionStep` held no matter where the
- * real step sat. It passed on a correct tree for the wrong reason and passed on the mutated tree too.
- */
-const indexOfId = (name, id) => {
-  const i = job(name).steps.findIndex((s) => s.id === id)
-  assert.ok(i >= 0, `${name} has no step with id: ${id}`)
+/** The index of the step with this exact name in a job, failing loudly when it is missing. */
+const at = (jobName, stepName) => {
+  const i = job(jobName).steps.findIndex((s) => s.name === stepName)
+  assert.ok(i >= 0, `${jobName} has no step named "${stepName}"`)
   return i
 }
+/** The index of the first step of a job whose `run` matches. */
+const atRun = (jobName, re) => {
+  const i = job(jobName).steps.findIndex((s) => re.test(s.run ?? ''))
+  assert.ok(i >= 0, `${jobName} has no step that runs ${re}`)
+  return i
+}
+const TAG_REF = "startsWith(github.ref, 'refs/tags/v')"
+const REAL = `${TAG_REF} && (github.event_name == 'push' || !inputs.dryRun)`
+
+describe('release workflow — triggers', () => {
+  test('a pushed version tag publishes, and a manual run defaults to a dry run', () => {
+    assert.deepEqual(wf.on.push, { tags: ['v*.*.*'] }, 'only a pushed version tag starts a run')
+    assert.equal(wf.on.push.branches, undefined, 'a push to a branch must not start a release')
+    const input = wf.on.workflow_dispatch.inputs.dryRun
+    assert.equal(input.type, 'boolean')
+    assert.equal(input.default, true, 'a manual run must be a dry run unless the operator says not')
+    assert.deepEqual(Object.keys(wf.on).sort(), ['push', 'workflow_dispatch'])
+  })
+
+  test('no job or step is switched on or off by a repository variable', () => {
+    // A variable in an `if` would be a dormant switch that a maintainer can forget is set.
+    assert.doesNotMatch(RAW, /\bvars\./, 'release.yml must not read a repository variable')
+  })
+
+  test('a real publish needs a version tag: a manual run on a branch fails first', () => {
+    const first = job('verify').steps[0]
+    assert.match(first.name, /Refuse a real publish that does not start from a version tag/)
+    assert.equal(
+      String(first.if).trim(),
+      `github.event_name == 'workflow_dispatch' && !inputs.dryRun && !${TAG_REF}`,
+    )
+    assert.match(first.run, /exit 1/)
+  })
+})
 
 describe('release workflow — shape', () => {
   test('has exactly the three jobs, in the dependency order that matters', () => {
-    assert.deepEqual(Object.keys(wf.jobs).sort(), ['github-release', 'prepare', 'publish'])
-    assert.equal(job('publish').needs, 'prepare')
+    assert.deepEqual(Object.keys(wf.jobs).sort(), ['github-release', 'publish', 'verify'])
+    assert.equal(job('publish').needs, 'verify')
     assert.equal(job('github-release').needs, 'publish')
-  })
-
-  test('no job is switched on or off by a repository variable', () => {
-    // The workflow has no on/off switch: a publish waits for the Version Packages merge and the `release`
-    // environment's approval instead. A variable in a job's if would be a dormant switch that a maintainer can
-    // forget is set. Known limit: the condition is read as text, so only the `vars.` spelling is caught.
-    for (const name of Object.keys(wf.jobs)) {
-      assert.doesNotMatch(
-        String(job(name).if ?? ''),
-        /\bvars\./,
-        `${name}: a job's if must not read a repository variable`,
-      )
-    }
-    assert.equal(job('prepare').if, undefined, 'prepare runs on every push to main')
-    // The whole expression, not a substring, so an added `|| ...` or `always()` cannot slip through.
-    assert.equal(
-      String(job('publish').if).trim(),
-      "${{ needs.prepare.outputs.should_publish == 'true' }}",
-    )
-    assert.equal(
-      String(job('github-release').if).trim(),
-      "${{ !cancelled() && needs.publish.outputs.published == 'true' }}",
-    )
-  })
-
-  test('a commit with pending changeset notes is never due for a publish', () => {
-    // Without the switch, the first push of a family whose manifests carry a version npm never had would ask
-    // for a release approval with nothing to release. Known limit: read as text, this checks the probe step
-    // carries the rule after its registry loop, not how bash runs it.
-    const probe = job('prepare').steps.find((st) => st.id === 'check')
-    assert.ok(probe, 'prepare has the registry probe step (id: check)')
-    const run = String(probe.run)
-    const guard = run.indexOf('for note in .changeset/*.md')
-    assert.ok(
-      guard > run.lastIndexOf('done', guard - 1) && guard > run.indexOf('npm view'),
-      'the guard follows the registry loop',
-    )
-    assert.match(
-      run,
-      /if \[ "\$should" = true \] && \[ "\$pending" -gt 0 \]; then[\s\S]*?should=false/,
-    )
-    assert.ok(
-      guard < run.indexOf('should_publish=$should'),
-      'the guard runs before the output is written',
-    )
+    assert.equal(job('verify').needs, undefined)
   })
 
   test('only the publish job is gated on the release environment', () => {
     assert.equal(job('publish').environment, 'release')
-    assert.equal(job('prepare').environment, undefined)
+    assert.equal(job('verify').environment, undefined, 'verify must hold no environment')
     assert.equal(job('github-release').environment, undefined)
   })
 
-  test('keeps contents:write OFF the job that publishes — EFFECTIVE, not just job-level', () => {
-    // A `contents: write` added at the WORKFLOW level would be inherited by the publish job, and a
-    // job-level-only assertion would pass while the hardening claim became false.
-    assert.notEqual(effectivePermissions('publish').contents, 'write')
-    assert.equal(effectivePermissions('publish')['id-token'], 'write')
-    assert.equal(effectivePermissions('github-release').contents, 'write')
-    // And the job holding the write scope must not be able to publish.
-    assert.equal(effectivePermissions('github-release')['id-token'], undefined)
+  test('permissions: read at the top, id-token on publish alone, contents:write on github-release alone', () => {
+    // Read EFFECTIVE permissions: a `contents: write` or `id-token: write` at the WORKFLOW level is inherited
+    // by every job without a block of its own, and a job-level assertion would pass while the claim was false.
+    assert.deepEqual(wf.permissions, { contents: 'read' })
+    assert.deepEqual(job('verify').permissions, { contents: 'read' })
+    assert.deepEqual(job('publish').permissions, { 'id-token': 'write', contents: 'read' })
+    assert.deepEqual(job('github-release').permissions, { contents: 'write' })
+    for (const name of Object.keys(wf.jobs)) {
+      const p = effectivePermissions(name)
+      if (name === 'publish') assert.equal(p['id-token'], 'write')
+      else assert.equal(p['id-token'], undefined, `${name} must not hold id-token`)
+      if (name === 'github-release') assert.equal(p.contents, 'write')
+      else assert.notEqual(p.contents, 'write', `${name} must not hold contents: write`)
+    }
   })
 
-  // Does this step actually PUBLISH? Two false positives had to be designed out, and both are the same
-  // mistake in different clothes: matching the word rather than the command.
-  //   • `prepare`'s guard script is full of `should_publish` and "a publish is due";
-  //   • the pre-flight echoes "changeset publish will skip it" as an explanatory log line.
-  // So: the changesets action's `publish:` input, or a run LINE that begins with a publish command —
-  // prose lives inside `echo`, which never starts a line with `npm`/`pnpm`/`changeset`.
-  const PUBLISH_LINE = new RegExp(
-    [
-      String.raw`^(npx\s+|pnpm\s+(exec\s+|dlx\s+)?)?changeset\s+publish\b`, // any route to changeset publish
-      String.raw`^(npm|pnpm)\s+((-r|-w|--recursive)\s+)*(--filter\s+\S+\s+)?publish\b`,
-      String.raw`^(npm|pnpm)\s+((-w|--workspace-root)\s+)?(run\s+)?release(?=\s|$)`, // the release script
-    ].join('|'),
-  )
-  const publishesInStep = (s) =>
-    Boolean(s.with?.['publish-script']) ||
-    (s.run ?? '').split('\n').some((l) => PUBLISH_LINE.test(l.trim()))
+  test('github-release runs only after a real publish from a tag push', () => {
+    // The whole expression, not a substring, so an added `|| ...` or `always()` cannot slip through. `needs:
+    // publish` (without `always()` or `!cancelled()`) means it is skipped when the publish failed or part-way.
+    assert.equal(job('github-release').needs, 'publish')
+    assert.equal(
+      String(job('github-release').if).trim(),
+      `github.event_name == 'push' && ${TAG_REF}`,
+    )
+    // The dry run can never reach it: a dry run is a dispatch.
+    assert.doesNotMatch(String(job('github-release').if), /always\(\)|cancelled\(\)|dryRun/)
+  })
+
+  test('every job runs on a GitHub-hosted runner and is bounded by a timeout', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      assert.equal(j['runs-on'], 'ubuntu-latest', `${name} must run on a GitHub-hosted runner`)
+      assert.ok(typeof j['timeout-minutes'] === 'number', `${name} has no timeout-minutes`)
+    }
+    assert.equal(job('publish')['timeout-minutes'], 360, 'publish waits on the reviewer')
+  })
+
+  test('a release is never cancelled in flight, and each ref has its own slot', () => {
+    assert.equal(wf.concurrency['cancel-in-progress'], false)
+    assert.match(String(wf.concurrency.group), /github\.ref/)
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      assert.equal(j.concurrency, undefined, `${name} must use the workflow's concurrency group`)
+    }
+  })
+
+  test('PUBLISHED_PACKAGES is declared at the workflow level', () => {
+    assert.ok(
+      typeof wf.env?.PUBLISHED_PACKAGES === 'string' && wf.env.PUBLISHED_PACKAGES.trim() !== '',
+    )
+  })
+
+  test('the Version Packages flow is gone', () => {
+    assert.doesNotMatch(RAW, /changesets\/action|changeset publish|Version Packages|pull-requests:/)
+    assert.equal(wf.on.push.branches, undefined)
+  })
+})
+
+describe('release workflow — who publishes', () => {
+  // Does this step actually PUBLISH? A run LINE that begins with a publish command: prose lives inside `echo`,
+  // which never starts a line with `npm`/`pnpm`.
+  const PUBLISH_LINE =
+    /(^|[\s;&|(])(npm|pnpm|yarn)\s+((-r|-w|--recursive)\s+)*(--filter\s+\S+\s+)?publish\b|\bchangeset\s+publish\b/
+  const publishesInStep = (s) => (s.run ?? '').split('\n').some((l) => PUBLISH_LINE.test(l.trim()))
 
   test('the publish detector catches every route to a publish, and no prose', () => {
     for (const line of [
-      'changeset publish',
-      'pnpm changeset publish',
-      'pnpm exec changeset publish',
-      'npx changeset publish',
+      'npm publish "$f" --provenance --access public',
+      '  npm publish x.tgz --dry-run',
       'pnpm publish --filter your-cli',
       'pnpm -r publish',
-      'npm publish --access public',
-      'pnpm release',
-      'pnpm run release',
-      'pnpm -w run release',
-      'npm run release',
+      'pnpm changeset publish',
+      'changeset publish',
     ]) {
       assert.match(line, PUBLISH_LINE, `missed: ${line}`)
     }
     for (const line of [
-      'echo "changeset publish will skip it"',
-      'echo "should_publish=true" >> "$GITHUB_OUTPUT"',
-      'pnpm run release-notes',
-      'node scripts/release-notes.mjs "$name" "$version"',
+      'echo "the publish job runs next"',
+      'echo "published=$published" >> "$GITHUB_OUTPUT"',
+      'node scripts/changelog-section.mjs "$GITHUB_REF_NAME"',
+      'gh release create "$GITHUB_REF_NAME"',
     ]) {
       assert.doesNotMatch(line, PUBLISH_LINE, `false positive: ${line}`)
     }
@@ -168,44 +177,107 @@ describe('release workflow — shape', () => {
     assert.deepEqual(elsewhere, [])
   })
 
-  test('the publish job really is the one that publishes', () => {
-    // The mirror of the test above: if a refactor moved the publish OUT, that check would still pass by
-    // being vacuously empty. A guard that can only be satisfied by absence is not a guard.
-    assert.equal(job('publish').steps.filter(publishesInStep).length, 1)
+  test('the publish job really is the one that publishes, a dry run and a real one', () => {
+    // The mirror of the test above: a refactor that moved the publish OUT would leave that check vacuously
+    // green. A guard that can only be satisfied by absence is not a guard.
+    const names = job('publish')
+      .steps.filter(publishesInStep)
+      .map((s) => s.name)
+    assert.deepEqual(names, ['Publish (dry-run)', 'Publish (real)'])
+    assert.equal(
+      String(job('publish').steps[at('publish', 'Publish (dry-run)')].if).trim(),
+      "github.event_name == 'workflow_dispatch' && inputs.dryRun",
+    )
+    assert.equal(String(job('publish').steps[at('publish', 'Publish (real)')].if).trim(), REAL)
   })
 
-  test('a release is never cancelled in flight', () => {
-    assert.equal(job('publish').concurrency['cancel-in-progress'], false)
-    // prepare also decides whether its commit is due a release, so a newer push must not cancel it — and it
-    // must NOT share publish's group, or a release parked on the approval gate would hold every prepare.
-    assert.equal(job('prepare').concurrency['cancel-in-progress'], false)
-    assert.notEqual(job('prepare').concurrency.group, job('publish').concurrency.group)
-  })
-
-  test('every job is bounded by a timeout', () => {
-    for (const [name, j] of Object.entries(wf.jobs)) {
-      assert.ok(typeof j['timeout-minutes'] === 'number', `${name} has no timeout-minutes`)
+  test('the publish job runs no code from the repository', () => {
+    // It holds the OIDC token. No checkout, no install, no repository script: only the runner's tools, pinned
+    // actions, one exact npm and inline shell.
+    for (const s of job('publish').steps) {
+      assert.doesNotMatch(
+        s.uses ?? '',
+        /^actions\/checkout/,
+        'publish must not check out the repository',
+      )
+      assert.doesNotMatch(s.uses ?? '', /^pnpm\/action-setup/)
+      assert.doesNotMatch(s.run ?? '', /\bpnpm\b|\bscripts\/|\.\/scripts|\bnpx\b/)
+      assert.doesNotMatch(s.run ?? '', /\bnpm (ci|install|i)\b(?!\s+-g\s+npm@)/)
     }
+  })
+
+  test('publishing is tokenless and provenance is a flag on the command, not a hope', () => {
+    // Read the parsed workflow, not the text: the header comment says there is no NPM_TOKEN.
+    assert.doesNotMatch(
+      JSON.stringify(wf),
+      /NPM_TOKEN|NODE_AUTH_TOKEN|_authToken|NPM_CONFIG_PROVENANCE/,
+    )
+    for (const name of ['Publish (dry-run)', 'Publish (real)']) {
+      const run = job('publish').steps[at('publish', name)].run
+      assert.match(
+        run,
+        /npm publish .*--provenance --access public/,
+        `${name} must pass --provenance`,
+      )
+    }
+    assert.match(job('publish').steps[at('publish', 'Publish (dry-run)')].run, /--dry-run/)
+    assert.doesNotMatch(job('publish').steps[at('publish', 'Publish (real)')].run, /--dry-run/)
+  })
+
+  test('npm is installed at ONE exact version, 11.5.1 or newer, in the publish job', () => {
+    const step = job('publish').steps[at('publish', 'Install the exact npm for Trusted Publishing')]
+    const m = /^npm install -g npm@(\d+)\.(\d+)\.(\d+)$/.exec(step.run.trim())
+    assert.ok(m, `not an exact version (a range or a tag moves under us): ${step.run}`)
+    const [major, minor, patch] = m.slice(1).map(Number)
+    assert.ok(
+      major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1))),
+      'Trusted Publishing needs npm 11.5.1 or newer',
+    )
+  })
+
+  test("the publish job's Node is the one .nvmrc names", () => {
+    const setup = job('publish').steps.find((s) => (s.uses ?? '').startsWith('actions/setup-node'))
+    const nvmrc = readFileSync(join(ROOT, '.nvmrc'), 'utf8').trim()
+    assert.equal(String(setup.with['node-version']), nvmrc)
   })
 })
 
 describe('release workflow — ORDER IS LOAD-BEARING', () => {
-  test('prepare: the registry check runs BEFORE changesets/action rewrites the tree', () => {
-    const check = indexOfId('prepare', 'check')
-    const versionStep = stepLabels('prepare').findIndex((l) => /changesets\/action/.test(l))
-    assert.ok(versionStep >= 0, 'prepare does not run changesets/action')
-    assert.ok(
-      check < versionStep,
-      `the registry check (step ${check}) must precede changesets/action (step ${versionStep}); ` +
-        'after it, the check reads versions that `changeset version` has already bumped',
+  test('verify: every fixable check runs before the tarballs are packed, scanned and uploaded', () => {
+    const order = [
+      at('verify', 'Refuse a tagged commit that is not on main'),
+      at('verify', 'Check the tag against the tree'),
+      at('verify', 'Verify the release environment is really configured'),
+      atRun('verify', /^pnpm run check$/),
+      at('verify', 'Audit what actually ships'),
+      at('verify', 'Pack every package to a tarball'),
+      at('verify', 'Leak-scan the packed tarballs'),
+      at('verify', 'Record the tarball checksums'),
+      job('verify').steps.findIndex((s) => (s.uses ?? '').startsWith('actions/upload-artifact')),
+    ]
+    assert.ok(!order.includes(-1), 'a step of the verify chain is missing')
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+      `verify's steps are out of order: ${order.join(', ')}`,
     )
+    const install = atRun('verify', /pnpm install --frozen-lockfile/)
+    assert.ok(install < order[0], 'the install precedes the checks that run repository scripts')
   })
 
-  test('publish: everything fixable precedes the irreversible publish', () => {
-    const publishStep = stepLabels('publish').findIndex((l) => /changesets\/action/.test(l))
-    assert.ok(publishStep >= 0, 'publish does not run changesets/action')
-    // This repository's one list of gates is `scripts.check`; the publish job runs all of it as one step,
-    // so the gates that matter most must be in that list for the step to cover them.
+  test('verify: the tag check reads the tag, and runs only on a tag', () => {
+    const tag = job('verify').steps[at('verify', 'Check the tag against the tree')]
+    assert.equal(String(tag.if).trim(), TAG_REF)
+    assert.match(tag.run, /node scripts\/check-release\.mjs --tag "\$\{GITHUB_REF_NAME\}"/)
+    const onMain = job('verify').steps[at('verify', 'Refuse a tagged commit that is not on main')]
+    assert.equal(String(onMain.if).trim(), TAG_REF)
+    assert.match(onMain.run, /git merge-base --is-ancestor HEAD FETCH_HEAD/)
+    assert.match(onMain.run, /exit 1/)
+  })
+
+  test('verify: the whole gate runs on the tagged commit, without the private needles', () => {
+    const gate = job('verify').steps[atRun('verify', /^pnpm run check$/)]
+    assert.equal(gate.env, undefined, 'the gate runs every dependency and test: it gets no secrets')
     const gates = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
       .scripts.check.split('&&')
       .map((part) => part.trim().replace(/^pnpm run /, ''))
@@ -220,157 +292,119 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
     ]) {
       assert.ok(gates.includes(script), `scripts.check does not run \`${script}\``)
     }
-    const check = job('publish').steps.findIndex((s) => (s.run ?? '').trim() === 'pnpm run check')
-    assert.ok(check >= 0, 'publish does not run `pnpm run check`')
-    assert.ok(check < publishStep, `\`pnpm run check\` (step ${check}) must run before the publish`)
-    for (const [what, re] of [
-      ['the release-setup re-verification', /Re-verify the release setup/],
-    ]) {
-      const i = indexOf('publish', re)
-      assert.ok(i >= 0, `publish is missing ${what}`)
-      assert.ok(
-        i < publishStep,
-        `${what} (step ${i}) must run before the publish (step ${publishStep})`,
-      )
-    }
-    for (const id of ['preflight', 'audit', 'tarballs']) {
-      assert.ok(
-        indexOfId('publish', id) < publishStep,
-        `the "${id}" step must run before the publish`,
-      )
-    }
   })
 
-  test('publish: registry verification runs AFTER the publish, never before', () => {
-    const publishStep = stepLabels('publish').findIndex((l) => /changesets\/action/.test(l))
-    const verify = indexOf('publish', /Verify the release landed/)
-    assert.ok(verify > publishStep, 'the registry verification must follow the publish it verifies')
+  test('verify: the environment is checked before publish can start, and fails closed', () => {
+    // `publish` runs no repository script, so this is the only place the check can run; a missing environment
+    // is auto-created unprotected, so the check has to stop the run BEFORE the `publish` job starts.
+    const step =
+      job('verify').steps[at('verify', 'Verify the release environment is really configured')]
+    assert.equal(step.run.trim(), 'node scripts/check-release.mjs --environment')
+    assert.equal(step.if, undefined, 'the environment check runs on every run, dry runs included')
   })
 
-  test('the checkout that feeds a tag-reading gate is not shallow', () => {
-    for (const name of ['publish', 'github-release']) {
-      const checkout = job(name).steps.find((s) => (s.uses ?? '').startsWith('actions/checkout'))
-      assert.equal(checkout?.with?.['fetch-depth'], 0, `${name}'s checkout must not be shallow`)
-    }
-  })
-})
-
-describe('release workflow — changesets/action v2 contract', () => {
-  const changesetsSteps = () =>
-    Object.values(wf.jobs).flatMap((j) =>
-      j.steps.filter((s) => (s.uses ?? '').startsWith('changesets/action@')),
-    )
-  const publishStep = () => job('publish').steps.find((s) => s.id === 'changesets')
-
-  test('the action major matches the @changesets/cli major — the half-migration guard', () => {
-    // action v1 parses `New tag:` lines out of stdout; CLI 3 never prints them and reports through a
-    // CHANGESETS_OUTPUT file instead. Pairing action v1 with CLI 3 therefore publishes for real and then
-    // reports `published: false` with an empty package list — packages on npm, no tags, no Releases.
-    // Dependabot groups npm and actions updates SEPARATELY, so either half can arrive alone, and CI never
-    // runs release.yml. This test is the only thing that would notice.
-    const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
-    const actionMajors = [...raw.matchAll(/changesets\/action@[0-9a-f]{40} # v(\d+)/g)].map((m) =>
-      Number(m[1]),
-    )
-    assert.ok(
-      actionMajors.length >= 2,
-      'expected both changesets/action steps to carry a # vN comment',
-    )
-    assert.equal(
-      new Set(actionMajors).size,
-      1,
-      'the two changesets/action steps are on different majors',
-    )
-    // The INSTALLED CLI is the authority: it is what `changeset publish` runs, wherever its range is declared.
-    const installed = JSON.parse(
-      readFileSync(join(ROOT, 'node_modules/@changesets/cli/package.json'), 'utf8'),
-    ).version
-    assert.equal(
-      Number(installed.split('.')[0]),
-      actionMajors[0] + 1,
-      `changesets/action v${actionMajors[0]} pairs with @changesets/cli ${actionMajors[0] + 1}.x, not ${installed}`,
-    )
-    // And a catalog range, when there is one, must agree — so the next install cannot drift.
-    const ws = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8')
-    const range = /^\s+'@changesets\/cli':\s*[\^~]?(\d+)\./m.exec(ws)
-    if (range) assert.equal(Number(range[1]), actionMajors[0] + 1, 'the catalog range disagrees')
-  })
-
-  test('uses only inputs the pinned action declares — v2 throws on v1 names', () => {
-    // The `inputs:` of changesets/action v2.1.2's action.yml. An allowlist, not a list of the renamed v1
-    // inputs: v2 throws on any input it does not know, `title` and `commitMode` included.
-    const V2 = new Set([
-      'github-token',
-      'publish-script',
-      'version-script',
-      'commit-message',
-      'pr-title',
-      'pr-draft',
-      'pr-base-branch',
-      'create-github-releases',
-      'push-git-tags',
-      'push-with-git-cli',
-      'cwd',
-    ])
-    for (const s of changesetsSteps()) {
-      for (const input of Object.keys(s.with ?? {})) {
-        assert.ok(
-          V2.has(input),
-          `changesets/action step uses "${input}", which v2.1.2 does not declare`,
-        )
-      }
-    }
-  })
-
-  test('the publish step turns off BOTH releases and tag pushing', () => {
-    // Since v2, `create-github-releases: false` no longer stops tag pushing. Without `push-git-tags: false`
-    // the action tries to push tags with a read-only token, gets a 403 per package, warns, and carries
-    // on — so the guarantee would rest on a missing scope rather than on configuration.
-    assert.equal(publishStep().with['create-github-releases'], false)
-    assert.equal(publishStep().with['push-git-tags'], false)
-  })
-
-  test('reads the RENAMED output — a stale name evaluates to an empty string', () => {
-    const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
-    assert.doesNotMatch(raw, /steps\.changesets\.outputs\.publishedPackages/)
+  test('verify: the leak scan reads the packed tarballs and requires the private needles', () => {
+    const scan = job('verify').steps[at('verify', 'Leak-scan the packed tarballs')]
     assert.match(
-      job('publish').outputs.publishedPackages,
-      /steps\.changesets\.outputs\.published-packages/,
+      scan.run,
+      /verify-tarballs\.mjs --require-extra --from "\$RUNNER_TEMP\/release-tarballs"/,
     )
+    assert.equal(scan.env.LEAK_SCAN_EXTRA, '${{ secrets.LEAK_SCAN_EXTRA }}')
+    assert.equal(scan.if, undefined, 'the scan runs on a dry run too')
   })
 
-  test('passes no GITHUB_TOKEN env to the action — v2 throws if it disagrees with the input', () => {
-    for (const s of changesetsSteps()) assert.equal(s.env?.GITHUB_TOKEN, undefined)
+  test('verify: the tarballs and their sums are uploaded, and publish downloads exactly them', () => {
+    const up = job('verify').steps.find((s) => (s.uses ?? '').startsWith('actions/upload-artifact'))
+    const down = job('publish').steps.find((s) =>
+      (s.uses ?? '').startsWith('actions/download-artifact'),
+    )
+    assert.ok(up && down, 'the artifact is uploaded by verify and downloaded by publish')
+    assert.equal(up.with.name, down.with.name)
+    assert.equal(up.with['if-no-files-found'], 'error')
+    assert.equal(job('publish').steps[0], down, 'the download is the first thing publish does')
+  })
+
+  test('publish: sums, then the tarball set, then the registry probes, then the publish', () => {
+    const order = [
+      at('publish', 'Check the tarball checksums'),
+      at('publish', 'Install the exact npm for Trusted Publishing'),
+      at('publish', 'Check the tarball set and work out the publish order'),
+      at(
+        'publish',
+        'Refuse to publish an unbootstrapped name or a version already on the registry',
+      ),
+      at('publish', 'Publish (dry-run)'),
+      at('publish', 'Publish (real)'),
+      at('publish', 'Report what was published'),
+    ]
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+      `publish's steps are out of order`,
+    )
+    const probe = job('publish').steps[order[3]]
+    assert.equal(String(probe.if).trim(), REAL, 'the probes run before a real publish')
+    assert.match(probe.run, /npm view "\$NAME" version/)
+    assert.match(probe.run, /npm view "\$NAME@\$VER" version/)
+    const report = job('publish').steps[order[6]]
+    assert.equal(String(report.if).trim(), REAL, 'the output exists only after a real publish')
+    assert.equal(job('publish').outputs.published, '${{ steps.report.outputs.published }}')
+    assert.equal(report.id, 'report')
+  })
+
+  test('github-release: the registry is read before the Release is created, and the notes before too', () => {
+    const order = [
+      at('github-release', 'Verify the release landed on the registry'),
+      at('github-release', 'Extract the release notes'),
+      at('github-release', 'Create the release'),
+    ]
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+    )
+    const verify = job('github-release').steps[order[0]]
+    assert.match(verify.run, /verify-published\.mjs "\$PUBLISHED" "\$PUBLISHED_PACKAGES"/)
+    assert.equal(verify.env.PUBLISHED, '${{ needs.publish.outputs.published }}')
+    assert.match(
+      job('github-release').steps[order[1]].run,
+      /changelog-section\.mjs "\$\{GITHUB_REF_NAME\}"/,
+    )
+    const create = job('github-release').steps[order[2]]
+    assert.match(create.run, /gh release create "\$GITHUB_REF_NAME"/)
+    assert.match(create.run, /--verify-tag/)
+    assert.match(create.run, /--notes-file/)
+  })
+
+  test('github-release installs nothing and holds no publish command', () => {
+    for (const s of job('github-release').steps) {
+      assert.doesNotMatch(s.run ?? '', /\b(pnpm|npm|yarn)\b/)
+    }
+  })
+
+  test('the checkout that feeds the on-main check is not shallow', () => {
+    const checkout = job('verify').steps.find((s) => (s.uses ?? '').startsWith('actions/checkout'))
+    assert.equal(checkout?.with?.['fetch-depth'], 0)
+  })
+
+  test('the registry probes of publish are built from the tarballs, not from the repository', () => {
+    const run =
+      job('publish').steps[at('publish', 'Check the tarball set and work out the publish order')]
+        .run
+    assert.match(run, /PUBLISHED_PACKAGES/)
+    assert.match(run, /package\/package\.json/)
+    assert.match(run, /peerDependencies/, 'a peer dependency counts for the publish order')
+    assert.match(
+      run,
+      /does not match the tarballs' version/,
+      'the tag is compared with the tarballs',
+    )
   })
 })
 
-describe('release workflow — release-toolchain rules', () => {
-  test('the publish job installs no npm of its own: pnpm 12 publishes without it', () => {
-    // An `npm install -g` here would pull a registry package, younger than the 7-day cooldown, into the one
-    // job holding the OIDC token, for a tool the publish never calls.
-    for (const s of job('publish').steps) assert.doesNotMatch(s.run ?? '', /\bnpm (install|i) -g\b/)
-  })
-
-  test('provenance is required: the shim goes on PATH before the publish step', () => {
-    const steps = job('publish').steps
-    const shim = steps.findIndex((s) => s.name === 'Require provenance on every publish')
-    assert.ok(shim >= 0, 'the provenance step is missing')
-    assert.ok(
-      shim < indexOfId('publish', 'changesets'),
-      'the provenance step must run before publishing',
-    )
-    assert.match(steps[shim].run, /scripts\/provenance.*GITHUB_PATH/)
-  })
-
-  test('nothing relies on NPM_CONFIG_PROVENANCE: pnpm 12 ignores it', () => {
-    const raw = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
-    assert.doesNotMatch(raw, /^\s*NPM_CONFIG_PROVENANCE:/m)
-  })
-
+describe('release workflow — supply chain', () => {
   test('every action in EVERY workflow is pinned to a full commit SHA', () => {
-    // Every workflow, not just this one. The first version of this test parsed only release.yml, and
-    // ci.yml sat on mutable `@v4` tags the whole time without it noticing — a tag can be moved to point at
-    // new code, and the job that runs on every pull request is exactly where that matters.
+    // Every workflow, not just this one: a tag can be moved to point at new code, and the job that runs on
+    // every pull request is exactly where that matters.
     const dir = join(ROOT, '.github/workflows')
     const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))
     assert.ok(files.length > 1, 'sanity: more than one workflow exists')
@@ -388,9 +422,9 @@ describe('release workflow — release-toolchain rules', () => {
     assert.deepEqual(unpinned, [])
   })
 
-  test('PUBLISHED_PACKAGES is declared at the workflow level', () => {
-    assert.ok(
-      typeof wf.env?.PUBLISHED_PACKAGES === 'string' && wf.env.PUBLISHED_PACKAGES.trim() !== '',
-    )
+  test('every pinned action in release.yml names its version in a trailing comment', () => {
+    const lines = RAW.split('\n').filter((l) => /^\s*- uses: /.test(l))
+    assert.ok(lines.length >= 6)
+    for (const l of lines) assert.match(l, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l)
   })
 })

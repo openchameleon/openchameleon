@@ -55,9 +55,12 @@ Smaller fixes and documentation changes are made as they are found and are in th
 
 ## How releases work
 
-- **Changesets.** A pull request that changes what a package ships adds a small note under `.changeset/`
-  ([how](.changeset/README.md)). The release workflow gathers the notes into one "Version Packages" pull request that bumps the
-  version and writes the changelog; merging it, then a maintainer's approval, publishes.
+- **A changeset and a changelog entry.** A pull request that changes what a package ships adds a small note under `.changeset/`
+  that carries the bump type ([how](.changeset/README.md)), and its entry under `[Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+- **A release is a tag.** A maintainer bumps the versions with `pnpm version:packages` on a release branch, cuts the changelog
+  section, merges that pull request, and pushes a `v<version>` tag on the merge commit. The release workflow checks the tag
+  against the tree, runs every gate, and, once the maintainer approves the `release` environment, publishes the packed
+  tarballs and creates the GitHub Release from the changelog section ([`RELEASING.md`](RELEASING.md)).
 - **One version for all packages.** `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are a fixed group, so a bump to
   any bumps all three to the same version.
 - **Below 1.0, a breaking change takes a minor bump.** The public surfaces can still change before 1.0; the changelog says what

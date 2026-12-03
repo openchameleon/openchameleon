@@ -19,9 +19,13 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import {
+  TAG_PATTERN,
   changesetPackages,
   checkChangesets,
+  checkLockstep,
+  checkTag,
   comparePackages,
   evaluateEnvironment,
   findEscapedManifests,
@@ -116,25 +120,36 @@ describe('comparePackages — both directions', () => {
 
 describe('evaluateEnvironment — fails closed', () => {
   const slug = 'o/r'
+  const tagPolicy = [{ name: TAG_PATTERN, type: 'tag' }]
   const ok = {
     status: 200,
     slug,
+    policies: tagPolicy,
     body: {
       protection_rules: [
         { type: 'required_reviewers', reviewers: [{ reviewer: { login: 'someone' } }] },
         { type: 'branch_policy' },
       ],
-      deployment_branch_policy: { protected_branches: true, custom_branch_policies: false },
+      deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
     },
   }
 
-  test('accepts an environment with a reviewer and a branch policy', () => {
+  test('accepts an environment with a reviewer and a custom policy that allows the version tag', () => {
+    assert.equal(TAG_PATTERN, 'v*.*.*')
     assert.deepEqual(evaluateEnvironment(ok), [])
+  })
+
+  test('accepts the policy list the real environment of a tag-released repository has', () => {
+    // The shape of GET .../environments/release/deployment-branch-policies, captured from a repository that
+    // releases from tags (the ids and node ids elided): one entry, a tag pattern.
+    const policies = [{ id: 1, node_id: 'x', name: 'v*.*.*', type: 'tag' }]
+    assert.deepEqual(evaluateEnvironment({ ...ok, policies }), [])
   })
 
   test('refuses a MISSING environment, naming the auto-create behaviour', () => {
     const [p] = evaluateEnvironment({ status: 404, slug, repoExists: true })
     assert.match(p, /auto-creates a referenced environment with NO protection rules/)
+    assert.match(p, /v\*\.\*\.\*/)
   })
 
   test('distinguishes a missing REPO from a missing environment', () => {
@@ -145,36 +160,76 @@ describe('evaluateEnvironment — fails closed', () => {
   test('refuses an environment that exists but pauses for nobody', () => {
     const [p] = evaluateEnvironment({
       ...ok,
-      body: { protection_rules: [{ type: 'branch_policy' }] },
+      body: { ...ok.body, protection_rules: [{ type: 'branch_policy' }] },
     })
     assert.match(p, /NO required reviewers/)
   })
 
   test('refuses a required_reviewers rule with an EMPTY reviewer list', () => {
     const body = {
+      ...ok.body,
       protection_rules: [{ type: 'required_reviewers', reviewers: [] }, { type: 'branch_policy' }],
     }
     assert.match(evaluateEnvironment({ ...ok, body })[0], /NO required reviewers/)
   })
 
-  test('refuses a missing deployment branch policy, which the workflows README claims exists', () => {
+  test('refuses "protected branches only": it would refuse the tag run', () => {
     const body = {
-      protection_rules: [{ type: 'required_reviewers', reviewers: [{ reviewer: { login: 'x' } }] }],
+      ...ok.body,
+      deployment_branch_policy: { protected_branches: true, custom_branch_policies: false },
     }
     assert.match(
-      evaluateEnvironment({ ...ok, body })[0],
-      /does not restrict deployments to protected/,
+      evaluateEnvironment({ ...ok, body, policies: undefined })[0],
+      /does not use a custom deployment policy/,
     )
   })
 
-  test('refuses a branch policy that allows more than protected branches', () => {
+  test('refuses NO deployment policy at all: any branch or tag could be approved', () => {
     const body = {
-      ...ok.body,
-      deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+      protection_rules: [{ type: 'required_reviewers', reviewers: [{ reviewer: { login: 'x' } }] }],
     }
+    assert.match(evaluateEnvironment({ ...ok, body })[0], /does not use a custom deployment policy/)
+    const body2 = { ...ok.body, deployment_branch_policy: null }
+    assert.match(evaluateEnvironment({ ...ok, body: body2 })[0], /does not use a custom/)
+  })
+
+  test('refuses a custom policy that does not hold the version tag, naming what GitHub would do', () => {
+    for (const policies of [
+      [],
+      [{ name: 'main', type: 'branch' }],
+      // The same text as a BRANCH pattern is a different thing: it admits a branch, not a tag push.
+      [{ name: TAG_PATTERN, type: 'branch' }],
+      [{ name: 'v*', type: 'tag' }],
+    ]) {
+      const [p] = evaluateEnvironment({ ...ok, policies })
+      assert.match(
+        p,
+        /no `tag` entry named `v\*\.\*\.\*`.*refused by GitHub/,
+        JSON.stringify(policies),
+      )
+    }
+  })
+
+  test('refuses a pattern that matches every ref, even beside the right one', () => {
+    for (const name of ['*', '**']) {
+      for (const type of ['branch', 'tag']) {
+        const problems = evaluateEnvironment({ ...ok, policies: [...tagPolicy, { name, type }] })
+        assert.equal(problems.length, 1, `${type} ${name}`)
+        assert.match(problems[0], /matches every ref/)
+      }
+    }
+  })
+
+  test('allows a narrower extra entry, such as main, beside the version tag', () => {
+    // A maintainer may admit `main` so a dry run can reach `publish`. That is not "any ref".
+    const policies = [...tagPolicy, { name: 'main', type: 'branch' }]
+    assert.deepEqual(evaluateEnvironment({ ...ok, policies }), [])
+  })
+
+  test('refuses a custom policy whose list could not be read, rather than assuming', () => {
     assert.match(
-      evaluateEnvironment({ ...ok, body })[0],
-      /does not restrict deployments to protected/,
+      evaluateEnvironment({ ...ok, policies: undefined })[0],
+      /could not read the deployment policies/,
     )
   })
 
@@ -183,6 +238,110 @@ describe('evaluateEnvironment — fails closed', () => {
       assert.match(evaluateEnvironment({ status, slug })[0], /refusing to\s+assume the gate exists/)
     }
     assert.match(evaluateEnvironment({ status: 200, slug, body: {} })[0], /NO required reviewers/)
+  })
+})
+
+describe('checkLockstep — one version across the family', () => {
+  const m = (name, version, priv = false) => ({ name, version, private: priv })
+
+  test('accepts three packages at one version, and ignores a private one at another', () => {
+    assert.deepEqual(checkLockstep([m('a', '0.1.0'), m('b', '0.1.0'), m('c', '0.1.0')]), [])
+    assert.deepEqual(checkLockstep([m('a', '0.1.0'), m('kit', '0.0.0', true)]), [])
+  })
+
+  test('refuses a manifest that lags a bump, naming every package and version', () => {
+    const [p, ...rest] = checkLockstep([m('a', '0.1.0'), m('b', '0.1.0'), m('c', '0.0.1')])
+    assert.match(p, /a@0\.1\.0, b@0\.1\.0, c@0\.0\.1/)
+    assert.deepEqual(rest, [])
+  })
+
+  test("this repo's own packages are in lockstep", () => {
+    assert.deepEqual(checkLockstep(readManifests(ROOT)), [])
+  })
+})
+
+describe('checkTag — a version tag against the tree it would release', () => {
+  const m = (name, version, priv = false) => ({ name, version, private: priv })
+  const tree = [m('a', '0.1.0'), m('b', '0.1.0')]
+  const log = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] — 2026-12-05\n\n- first\n'
+  const note = { file: 'x.md', text: '---\n---\n' }
+
+  test('accepts a tag that matches every package, with no note pending and a changelog section', () => {
+    assert.deepEqual(checkTag('v0.1.0', tree, [], log), [])
+  })
+
+  test('refuses a tag that is not `v` plus a version', () => {
+    for (const tag of ['0.1.0', 'v1.2', 'release-0.1.0', 'v0.1.0 ', 'v']) {
+      assert.match(checkTag(tag, tree, [], log)[0], /is not `v` followed by a version/, tag)
+    }
+  })
+
+  test('refuses a tag that disagrees with ANY package, one problem per package', () => {
+    const problems = checkTag(
+      'v0.1.0',
+      [m('a', '0.1.0'), m('b', '0.0.1'), m('c', '0.2.0')],
+      [],
+      log,
+    )
+    assert.deepEqual(problems, [
+      'tag v0.1.0 does not match b version 0.0.1',
+      'tag v0.1.0 does not match c version 0.2.0',
+    ])
+  })
+
+  test('refuses a commit that still carries a changeset note', () => {
+    const [p] = checkTag('v0.1.0', tree, [note], log)
+    assert.match(p, /1 changeset note\(s\) are still pending \(x\.md\)/)
+  })
+
+  test('refuses a version with no changelog section, an empty one, or no changelog at all', () => {
+    assert.match(checkTag('v0.2.0', [m('a', '0.2.0')], [], log)[0], /no "## \[0\.2\.0\]" section/)
+    assert.match(checkTag('v0.1.0', tree, [], '## [0.1.0]\n\n## [0.0.1]\n\n- x\n')[0], /is empty/)
+    assert.match(checkTag('v0.1.0', tree, [], '')[0], /CHANGELOG\.md cannot supply/)
+  })
+
+  test('reports every problem at once, so one run shows all of them', () => {
+    assert.equal(checkTag('v0.1.0', [m('a', '0.0.1')], [note], '').length, 3)
+  })
+
+  test('refuses a tree with no publishable manifest rather than matching nothing', () => {
+    assert.match(
+      checkTag('v0.1.0', [m('kit', '0.1.0', true)], [], log)[0],
+      /no publishable manifest/,
+    )
+  })
+
+  test('accepts a prerelease tag whose manifests carry the same prerelease', () => {
+    const pre = [m('a', '1.0.0-rc.1')]
+    assert.deepEqual(checkTag('v1.0.0-rc.1', pre, [], '## [1.0.0-rc.1]\n\n- x\n'), [])
+  })
+})
+
+describe('check-release — the command line', () => {
+  const run = (...args) =>
+    spawnSync('node', [join(ROOT, 'scripts/check-release.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_REPOSITORY: 'o/r' },
+    })
+
+  test('refuses a tag the tree does not match, with every problem, and exits 1', () => {
+    const r = run('--tag', 'v9.9.9')
+    assert.equal(r.status, 1)
+    assert.match(r.stderr, /tag v9\.9\.9 does not match openchameleon version/)
+    assert.match(r.stderr, /changeset note\(s\) are still pending/)
+    assert.match(r.stderr, /no "## \[9\.9\.9\]" section/)
+  })
+
+  test('exits 2 on a --tag with no value, and on an unknown argument', () => {
+    assert.equal(run('--tag').status, 2)
+    assert.equal(run('--nope').status, 2)
+    assert.match(run('--nope').stderr, /usage: node scripts\/check-release\.mjs/)
+  })
+
+  test('the offline run passes on this tree', () => {
+    const r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /every publishable package is at one version/)
   })
 })
 
