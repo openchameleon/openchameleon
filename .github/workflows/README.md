@@ -2,7 +2,7 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; no release has gone through it yet. Living. **Scope:**
+**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; Living. **Scope:**
 `.github/workflows/`, the runners it uses, the gates it runs and the release workflow.
 
 ## Table of contents
@@ -100,7 +100,7 @@ that mapping first.
 
 Publishes the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`, one version between them) to
 npm, from a pushed `v*.*.*` tag. A manual run is a dry run unless it is told otherwise and is on a tag. **Status:** written,
-linted with actionlint and covered by the tests in `tests/scripts/`; no release has gone through it yet. The procedure a
+linted with actionlint and covered by the tests in `tests/scripts/`; the `publish` job can be exercised only by a version tag. The procedure a
 maintainer follows, the one-time setup and the troubleshooting table are in [`RELEASING.md`](../../RELEASING.md); the
 script-level detail and the error table are in [`scripts/README.md`](../../scripts/README.md#release-scripts).
 
@@ -116,7 +116,7 @@ Figure — one release (expected; the order and the permissions are those of rel
 
  a `v*.*.*` tag pushed to the repository  (or a manual run: dryRun defaults to true)
    ▼
- verify             contents: read                          no id-token, no write scope, no environment
+ verify             contents: read, actions: read           no id-token, no write scope, no environment
    1  tag is v + every package's version; commit is on main; no changeset pending; CHANGELOG has the section
    2  check-release.mjs --environment ── is `release` protected and does it admit the v*.*.* tag?
    3  pnpm run check              every gate, on the commit being released (no private needles)
@@ -143,11 +143,11 @@ Figure — one release (expected; the order and the permissions are those of rel
 `permissions: contents: read` at the top gives every job read access to the repository and nothing else. Every job runs
 on `ubuntu-latest` (a comment says why where the reason is not obvious). No job has an npm token and no `.npmrc` is written.
 
-| Job              | Runs when                                                  | Permissions                         | Why those, and no more                                                                                                                     |
-| ---------------- | ---------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `verify`         | every run                                                  | `contents: read`                    | it runs every dependency's install scripts and test code, so it holds nothing that could publish or write, and no environment              |
-| `publish`        | after `verify`                                             | `contents: read`, `id-token: write` | the OIDC identity for trusted publishing and provenance. It runs no repository or dependency code: no checkout, no install                 |
-| `github-release` | after `publish`, on a tag push (a dry run is a manual run) | `contents: write`                   | the Release. It cannot publish: it has no `id-token`. It runs only when `publish` succeeded, so a partly failed publish creates no Release |
+| Job              | Runs when                                                  | Permissions                         | Why those, and no more                                                                                                                                                                                                                                                                           |
+| ---------------- | ---------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `verify`         | every run                                                  | `contents: read`, `actions: read`   | it runs every dependency's install scripts and test code, so it holds nothing that could publish or write, and no environment. `actions: read` is read-only: it lets the environment check read the `release` environment's rules with the workflow token even if the repository is made private |
+| `publish`        | after `verify`                                             | `contents: read`, `id-token: write` | the OIDC identity for trusted publishing and provenance. It runs no repository or dependency code: no checkout, no install                                                                                                                                                                       |
+| `github-release` | after `publish`, on a tag push (a dry run is a manual run) | `contents: write`                   | the Release. It cannot publish: it has no `id-token`. It runs only when `publish` succeeded, so a partly failed publish creates no Release                                                                                                                                                       |
 
 No job reads a repository variable: there is no switch to forget. `tests/scripts/release-workflow.test.mjs` asserts the
 triggers, the job graph, each job's permissions, that only `publish` holds the environment, and that no `if:` or step reads
@@ -206,9 +206,9 @@ environment, the npm trusted publishers and the repository secret are in
 - **A copy without the setup stops at `verify`.** The workflow has no on/off switch, so a fork, or a new repository made
   from this one, fails `verify` on a tag push until the environment exists. Nothing can publish meanwhile. Ordinary pull
   requests and pushes are unaffected: the workflow runs only on a tag or by hand.
-- **No release has gone through it yet.** Everything here is derived from the workflow, its tests, actionlint and the
-  design it follows, not from a real release. The `publish` job, in particular, can be exercised only by a real tag: the
-  environment admits no branch, so the first release's own run is the first that reaches it.
+- **What a run does is derived, not observed.** It is derived from the workflow, its tests, actionlint and the design it
+  follows. The `publish` job, in particular, can be exercised only by a real tag: the environment admits no branch, so a
+  change to it is first proven by the next release's own run.
 - **The environment check is not run on pull requests.** The environment is part of the setup above, so CI would fail on every
   pull request until it exists. CI runs the offline half (`check:release`); the environment check runs in `verify`.
   `node scripts/check-release.mjs --environment` runs it by hand. The tag check is `node scripts/check-release.mjs --tag
@@ -234,5 +234,7 @@ v<version>`.
 - **CI's `test:release` step receives `LEAK_SCAN_EXTRA`**, so code on a same-repository pull-request branch runs with the
   private needles in its environment (fork pull requests do not get the secret). Accepted: the needles are names, not
   credentials, and are printed only as "private needle #N". The release job's own gate run does not receive them.
+- **A prerelease version** (`1.0.0-rc.1`) is published under the `next` dist-tag, because npm refuses a prerelease without an
+  explicit tag, and its GitHub Release is marked a pre-release; `latest` never moves to it.
 - **A first release can be long.** `changelog-section.mjs` fails a section over its size cap before the publish; write the
   notes shorter if it happens.

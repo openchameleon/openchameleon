@@ -4,8 +4,9 @@ How a new version of the three packages, `openchameleon`, `@openchameleon/s3` an
 maintainer pushes a version tag, and an automated, tokenless, human-gated workflow publishes it. You never run `npm
 publish` by hand, except to create a new package name or as break-glass.
 
-**Status:** the workflow, its scripts and its tests are written and linted; no release has gone through it yet, so every
-claim about a run's behaviour below is derived from the workflow and its tests, not seen. **Scope:** the release
+**Status:** implemented; living. What a run does is derived from the workflow, its tests and actionlint. The `publish` job
+can be exercised only by a version tag, because the `release` environment admits no branch, so a change to it is first
+proven by the next release's own run. **Scope:** the release
 procedure, the pipeline's guards and the one-time setup. The workflow is
 [`.github/workflows/release.yml`](.github/workflows/release.yml); the script-level detail is in
 [`scripts/README.md`](scripts/README.md#release-scripts) and the workflow-level detail in
@@ -67,7 +68,7 @@ Figure — a release (expected; the order and the permissions are those of relea
  git tag v0.1.0 <sha> ─► git push origin v0.1.0
                                      │
                                      ▼
-                                    verify          contents: read; no id-token, no write, no environment
+                                    verify          contents: read, actions: read; no id-token, no write, no environment
                                      │   tag vs tree, commit on main, environment check, whole gate, audit,
                                      │   pack ×3, leak scan of the tarballs, SHA256SUMS, upload
  approve `release` ◄─────────────────┤
@@ -140,8 +141,7 @@ pnpm changeset
 ```
 
 Below 1.0, a breaking change is a **minor** bump. Choose the bump for the family: the three packages move together, so any
-package you pick bumps all three. The first release's three notes in `.changeset/` carry the `minor` bump that takes the
-packages from `0.0.1` (the placeholders on npm) to `0.1.0`.
+package you pick bumps all three; the bump type of the notes waiting in `.changeset/` decides the new version.
 
 `pnpm check:release` fails a pull request in which the three manifests are not at one version, and the release refuses a
 tag that any manifest disagrees with.
@@ -213,7 +213,8 @@ dependency tree runs in the one job that can mint the publish token:
   resolves, and every one carries a provenance attestation.
 - **Creates one GitHub Release** for the `v<version>` tag, with the changelog section as its notes
   (`scripts/changelog-section.mjs`, which fails on a missing, empty or oversize section). A hyphenated version is marked a
-  pre-release. There is one tag and one Release for the family, not one per package.
+  pre-release on GitHub and is published under the `next` dist-tag, so `latest` never moves to it (npm refuses to
+  publish a prerelease without `--tag`). There is one tag and one Release for the family, not one per package.
 
 **The ordering is the design, not an accident.** Everything before the publish is recoverable; the publish is not, because
 an npm tarball is immutable outside a 72-hour unpublish window. So every check that can still be _fixed_ runs before the one
@@ -302,8 +303,8 @@ Configured once, outside the repository; documented here so the pipeline can be 
   `node scripts/check-release.mjs --environment` reports it, which fails `verify` before `publish` is reached. If you leave
   "Prevent self-review" off, the maintainer who pushes the tag can approve it; turn it on when someone else reviews.
   Read the result back with `gh api repos/openchameleon/openchameleon/environments/release/deployment-branch-policies`, which
-  must list one entry, `"name": "v*.*.*"`, `"type": "tag"`. A manual run from `main` is refused until `main` is added to the
-  policy, so start a manual run from a tag.
+  must list one entry, `"name": "v*.*.*"`, `"type": "tag"`. A manual run on a branch is refused by the environment: do not
+  add a branch to the policy, and dry-run from a tag instead.
 
 - `main` **branch-protected**: pull requests required, the CI checks required, force-pushes and deletions blocked.
 - A **repository secret `LEAK_SCAN_EXTRA`** (required for a release): extra patterns the release must never ship (private
@@ -314,8 +315,8 @@ Configured once, outside the repository; documented here so the pipeline can be 
 ## Bootstrapping a name
 
 **Every package name has to be created by hand once, because a Trusted Publisher cannot be bound to a package that does not
-exist yet.** Today `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` each hold a `0.0.1` placeholder on npm, so
-the three names exist; this section applies to **every package ever added to the family**.
+exist yet.** The names `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` already exist on npm, as placeholders
+below the first release's version; this section applies to **every package ever added to the family**.
 
 > **Do this before tagging, not after.** The release pipeline authenticates by OIDC against a per-package Trusted Publisher,
 > which a brand-new name does not have. The publish job walks the packages in dependency order and stops at the first

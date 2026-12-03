@@ -5,10 +5,10 @@ ships adds a small note here that carries the **bump type**; `pnpm version:packa
 three manifests together and deletes the notes. This folder holds the configuration (`config.json`) and the notes waiting
 for the next release.
 
-Status: implemented; living. No release has gone through the workflow yet.
+Status: implemented; living.
 
 ```text
-Figure — how a note travels (expected; no release has gone through the workflow yet)
+Figure — how a note travels (expected)
 
   your pull request ─► .changeset/<name>.md   (the bump type)
                      + an entry under [Unreleased] in CHANGELOG.md   (the words users read)
@@ -63,9 +63,6 @@ form, and the GitHub Release for a version quotes that version's section (`scrip
 the changelog cannot drift. Write the user-facing entry under `## [Unreleased]` in the same change, in the words a user of
 the library would use. Changesets generates no changelog and no per-package `CHANGELOG.md`: leaving `"changelog": false`
 in place is what keeps one source of truth.
-
-The three notes that are waiting for the first release carry the `minor` bump, which takes the packages from the `0.0.1`
-placeholders on npm to `0.1.0`; their prose is the first-release section under `[Unreleased]`.
 
 ## Configuration
 
