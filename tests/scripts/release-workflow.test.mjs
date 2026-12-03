@@ -57,25 +57,20 @@ describe('release workflow — shape', () => {
     assert.equal(job('github-release').needs, 'publish')
   })
 
-  test("every job runs only when the repository variable RELEASE_ENABLED is the string 'true'", () => {
-    // The workflow is switched off until the public cut: an unset variable, or any value but 'true', skips it
-    // (in any letter case: GitHub's == ignores case). Every job carries the condition itself, so no job can run
-    // on a skipped or cancelled predecessor. Known limits: the condition is read as text, so only this spelling
-    // is accepted (variable first, single spaces), any || in a job's if is refused, and the variable's value
-    // cannot be seen from here.
+  test('no job is switched on or off by a repository variable', () => {
+    // The workflow has no on/off switch: a publish waits for the Version Packages merge and the `release`
+    // environment's approval instead. A variable in a job's if would be a dormant switch that a maintainer can
+    // forget is set. Known limit: the condition is read as text, so only the `vars.` spelling is caught.
     for (const name of Object.keys(wf.jobs)) {
-      const cond = String(job(name).if ?? '')
-      assert.match(
-        cond,
-        /(^|[\s{&(])vars\.RELEASE_ENABLED == 'true'($|[\s}&)])/,
-        `${name} must carry vars.RELEASE_ENABLED == 'true' in its job-level if`,
-      )
       assert.doesNotMatch(
-        cond,
-        /\|\||RELEASE_ENABLED\s*!=|!\s*\(\s*vars\.RELEASE_ENABLED/,
-        `${name}: the RELEASE_ENABLED condition must not be weakened`,
+        String(job(name).if ?? ''),
+        /\bvars\./,
+        `${name}: a job's if must not read a repository variable`,
       )
     }
+    assert.equal(job('prepare').if, undefined, 'prepare runs on every push to main')
+    assert.match(String(job('publish').if), /needs\.prepare\.outputs\.should_publish == 'true'/)
+    assert.match(String(job('github-release').if), /needs\.publish\.outputs\.published == 'true'/)
   })
 
   test('only the publish job is gated on the release environment', () => {

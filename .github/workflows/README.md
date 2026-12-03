@@ -2,7 +2,7 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint, never run. Living. **Scope:**
+**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; no release has gone through it yet. Living. **Scope:**
 `.github/workflows/`, the runners it uses, the gates it runs and the release workflow.
 
 ## Table of contents
@@ -99,9 +99,9 @@ that mapping first.
 ## release.yml
 
 Publishes the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`, one version
-between them) to npm. **Switched off until the repository variable `RELEASE_ENABLED` is `true`**; a maintainer sets it
-when releases are enabled. **Status:** written, linted with actionlint and covered by the tests in
-`tests/scripts/`; **it has never run.** The script-level detail, how the workflow's checks overlap with the ones in
+between them) to npm. It runs on every push to `main`, with no on/off switch: a publish waits for a maintainer twice,
+to merge the Version Packages pull request and to approve the `release` environment. **Status:** written, linted with
+actionlint and covered by the tests in `tests/scripts/`; no release has gone through it yet. The script-level detail, how the workflow's checks overlap with the ones in
 `scripts/checks/`, and the error table are in [`scripts/README.md`](../../scripts/README.md#release-scripts).
 
 The packages depend on each other: `@openchameleon/s3` has `openchameleon` as a peer dependency and
@@ -116,8 +116,6 @@ not the publish order; `scripts/check-release.mjs` compares the list as a set.
 Figure — one release (expected; the order and the permissions are those of release.yml)
 
  push to main (any push: a merged feature, a merged Version Packages PR)
-   │  every job below runs only when the repository variable RELEASE_ENABLED is 'true', in any letter case
-   │  (GitHub compares strings ignoring case); unset or any other value: all three are skipped
    ▼
  prepare            contents: write, pull-requests: write, actions: read    no environment, never cancelled
    1  registry probe on the PRISTINE tree: is any package@version missing from npm?  ──► should_publish
@@ -148,25 +146,23 @@ Figure — one release (expected; the order and the permissions are those of rel
 (a comment says why where the reason is not obvious). No job has an npm token and
 no `.npmrc` is written.
 
-| Job              | Runs when                                               | Permissions                                                | Why those, and no more                                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`        | every push to `main`, while `RELEASE_ENABLED` is `true` | `contents: write`, `pull-requests: write`, `actions: read` | pushes the `changeset-release/main` branch and opens or updates the pull request; publishes nothing. `actions: read` lets the environment check read the `release` environment's rules while the repository is private                                                           |
-| `publish`        | `prepare` found a version not on npm                    | `contents: read`, `id-token: write`, `actions: read`       | the OIDC identity for trusted publishing and provenance, and the checkout. **No write scope**: `changesets/action` puts the workflow token in the publish script's environment, so a write scope would reach every build tool and dependency script that runs during the publish |
-| `github-release` | `publish` reported something published                  | `contents: write`                                          | tags and Releases. It cannot publish: it has no `id-token`. It runs even after a partly failed publish (`!cancelled()`), because the packages that did land need their tag and Release                                                                                           |
+| Job              | Runs when                              | Permissions                                                | Why those, and no more                                                                                                                                                                                                                                                           |
+| ---------------- | -------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepare`        | every push to `main`                   | `contents: write`, `pull-requests: write`, `actions: read` | pushes the `changeset-release/main` branch and opens or updates the pull request; publishes nothing. `actions: read` lets the environment check read the `release` environment's rules while the repository is private                                                           |
+| `publish`        | `prepare` found a version not on npm   | `contents: read`, `id-token: write`, `actions: read`       | the OIDC identity for trusted publishing and provenance, and the checkout. **No write scope**: `changesets/action` puts the workflow token in the publish script's environment, so a write scope would reach every build tool and dependency script that runs during the publish |
+| `github-release` | `publish` reported something published | `contents: write`                                          | tags and Releases. It cannot publish: it has no `id-token`. It runs even after a partly failed publish (`!cancelled()`), because the packages that did land need their tag and Release                                                                                           |
 
-Every job carries `vars.RELEASE_ENABLED == 'true'` in its own `if:`, not only `prepare`: `github-release` uses
-`!cancelled()`, which would otherwise let it run after a skipped predecessor. The comparison is with the string
-`'true'`, and GitHub compares strings ignoring case, so `TRUE` or `True` turns it on too; an unset variable or any
-other value means off. `tests/scripts/release-workflow.test.mjs` asserts the condition on every job; it cannot see
-the variable's value.
+No job reads a repository variable: there is no switch to forget. `publish` runs only when `prepare` found a version
+not on npm, and `github-release` only when `publish` reported something published (with `!cancelled()`, so a partly
+failed publish still gets its tags). `tests/scripts/release-workflow.test.mjs` asserts both conditions, and that no
+job's `if:` reads a variable.
 
 The jobs use different `concurrency` groups, none cancelling: a release is never killed in flight, and a
 release waiting for approval must not hold back `prepare` (GitHub keeps one pending run per group).
 
 ### The guards
 
-The whole workflow is off until the repository variable `RELEASE_ENABLED` is `'true'` (the last item of
-[what a maintainer configures](#what-a-maintainer-configures)). Before the irreversible publish, `publish` refuses when:
+Before the irreversible publish, `publish` refuses when:
 
 | Condition                                                                             | Why                                                                                                                             |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,9 +192,9 @@ package. Every registry and API probe fails closed: a timeout or a 5xx stops the
 
 ### What a maintainer configures
 
-None of this is in the repository. Until it is done the workflow cannot publish, and it does not run at all: every job is
-skipped until the repository variable `RELEASE_ENABLED` is `true` (the last item), so `main` stays green meanwhile. Ordinary
-pull requests are unaffected, because the workflow runs only on pushes to `main`.
+None of this is in the repository. Until it is done the workflow cannot publish, and `prepare` fails on every push to
+`main` (it cannot open the Version Packages pull request without item 4, and it refuses a missing or unprotected `release`
+environment). Ordinary pull requests are unaffected, because the workflow runs only on pushes to `main`.
 
 1. **Use GitHub-hosted runners.** The workflows already run on them and read no runner variable, so there is nothing to
    unset. npm provenance needs a public repository and a GitHub-hosted runner.
@@ -225,16 +221,13 @@ pull requests are unaffected, because the workflow runs only on pushes to `main`
    checkout. The release's tarball scan always runs with `--require-extra` and stops when no pattern is supplied, so
    without the secret every release fails at that step; CI and the tracked-file scan check only the public rules when
    it is absent.
-8. **Set the repository variable `RELEASE_ENABLED` to `true`, after every step above.** Until then the release workflow is
-   skipped on every push. Any value but `true` keeps it off; the letter case does not matter, because GitHub compares
-   strings ignoring case.
 
 ### Known limits
 
-- **The workflow does not run until `RELEASE_ENABLED` is set.** Without the variable every job is skipped,
-  so the "red `prepare` on every push until the environment exists" state cannot occur; it would appear
-  only after the variable is set before items 2 and 4 of the setup are done.
-- **It has never run.** Everything here is derived from the template, its tests and actionlint, not from a
+- **A copy without the setup is red.** The workflow has no on/off switch, so a fork, or a new repository made from this
+  one, sees `prepare` fail on every push to `main` until items 2 and 4 of the setup are done. Nothing can publish
+  meanwhile.
+- **No release has gone through it yet.** Everything here is derived from the template, its tests and actionlint, not from a
   real release. How the pipeline behaves on the first Version Packages pull request is unproven.
 - **The environment check is not run on pull requests.** The template runs `--environment` in CI on every
   pull request; the environment is part of the setup above, so CI would fail on every pull request until it
