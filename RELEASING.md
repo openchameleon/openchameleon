@@ -40,7 +40,8 @@ the tag goes on the commit that pull request makes on `main`.
    ships, and its entry under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
 2. **On a `chore/release-<version>` branch, bump every version with one command:** `pnpm version:packages`. It runs
    `changeset version`, which moves the three `packages/*/package.json` together and deletes the changesets it consumed,
-   then refreshes the lockfile.
+   then refreshes the lockfile. Run `pnpm install` before running `pnpm check` on that branch: the new versions change the workspace, and
+   pnpm refuses to run a script until the install matches.
 3. **Cut the changelog section.** Rename `## [Unreleased]` to `## [<version>] — <YYYY-MM-DD>`, the version the manifests
    now carry, and open a new, empty `## [Unreleased]` above it. The release notes are that section:
    `scripts/changelog-section.mjs` quotes it, and the workflow refuses a tag whose version has no section or an empty one,
