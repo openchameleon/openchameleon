@@ -7,8 +7,8 @@
  * complete original source of every file, comments included, so a secret scanner or a rule against internal
  * references that only ever reads `src/` is blind to the copy that actually ships.
  *
- * This packs each publishable package with `pnpm pack` — the packer `changeset publish` uses in a pnpm
- * workspace, so `workspace:` and `catalog:` ranges are rewritten exactly as they will be on the registry — and
+ * This packs each publishable package with `pnpm pack`, which rewrites `workspace:` and `catalog:` ranges
+ * exactly as they will be on the registry, and
  * scans every byte inside the tarball. It is a PRE-FLIGHT: it runs before the irreversible step, because an npm
  * tarball is immutable outside a 72-hour window and a leak in one cannot be withdrawn.
  *
@@ -25,7 +25,11 @@
  * repository URL, names of the private documents). The private needles are always read from THIS repository's
  * checkout, never from `<dir>`: a cut folder never carries them. `scripts/cut/` runs it this way.
  *
- * Usage: node scripts/verify-tarballs.mjs [--require-extra] [--root <dir>] [--cut]
+ * `--from <dir>` scans the tarballs already in `<dir>` instead of packing: the release workflow packs once and
+ * scans those very files, which it then uploads and publishes, so what was scanned is what ships. The folder must
+ * hold exactly one tarball for each publishable package: a missing or an extra one fails.
+ *
+ * Usage: node scripts/verify-tarballs.mjs [--require-extra] [--root <dir>] [--cut] [--from <dir>]
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -162,6 +166,52 @@ export function scan(text, extra = []) {
   return [...NEEDLES, ...extra].filter(({ re }) => re.test(text)).map(({ name }) => name)
 }
 
+/** The `name` in a tarball's own `package.json`. */
+function tarballName(file) {
+  const manifest = execFileSync('tar', ['-xzOf', file, 'package/package.json'], {
+    encoding: 'utf8',
+  })
+  return JSON.parse(manifest).name
+}
+
+/**
+ * Compare the tarballs found in a folder with the packages that must be there. Returns problems: a package
+ * with no tarball, a tarball for a package nobody expected, and two tarballs for one name.
+ */
+export function compareTarballSet(found, expectedNames) {
+  const problems = []
+  const names = found.map((f) => f.name)
+  for (const n of expectedNames) {
+    if (!names.includes(n)) problems.push(`no tarball for ${n}`)
+  }
+  for (const f of found) {
+    if (!expectedNames.includes(f.name))
+      problems.push(`${f.file} is for ${f.name}, which is not a publishable package`)
+  }
+  for (const n of new Set(names.filter((x, i) => names.indexOf(x) !== i))) {
+    problems.push(`more than one tarball for ${n}`)
+  }
+  return problems
+}
+
+function scanTarball(file, pkgName, extra) {
+  // `-O` streams every member's CONTENT to stdout, which is what must be scanned — the file list is
+  // not enough, since the leak lives inside dist/ and inside the sourcemaps' sourcesContent.
+  const contents = execFileSync('tar', ['-xzOf', file], {
+    maxBuffer: 256 * 1024 * 1024,
+    encoding: 'utf8',
+  })
+  const hits = scan(contents, extra)
+  if (hits.length > 0) {
+    console.error(
+      `verify-tarballs: ${pkgName} tarball contains ${hits.join(', ')} — refusing to publish`,
+    )
+    return false
+  }
+  console.log(`  ok   ${pkgName} (${(contents.length / 1024).toFixed(0)} KB scanned)`)
+  return true
+}
+
 function main(argv) {
   const rootAt = argv.indexOf('--root')
   const root = rootAt >= 0 ? resolve(argv[rootAt + 1] ?? '') : ROOT
@@ -200,6 +250,31 @@ function main(argv) {
     return 1
   }
 
+  const fromAt = argv.indexOf('--from')
+  if (fromAt >= 0) {
+    const dir = resolve(argv[fromAt + 1] ?? '')
+    if (argv[fromAt + 1] === undefined || !existsSync(dir)) {
+      console.error('verify-tarballs: --from needs a folder that holds the packed tarballs')
+      return 1
+    }
+    const found = readdirSync(dir)
+      .filter((f) => f.endsWith('.tgz'))
+      .sort()
+      .map((file) => ({ file, name: tarballName(join(dir, file)) }))
+    const problems = compareTarballSet(
+      found,
+      packages.map(({ pkg }) => pkg.name),
+    )
+    for (const p of problems) console.error(`verify-tarballs: ${p}`)
+    let failedFrom = problems.length > 0
+    for (const { file, name } of found) {
+      if (!scanTarball(join(dir, file), name, extra)) failedFrom = true
+    }
+    if (failedFrom) return 1
+    console.log(`\nverify-tarballs: ${found.length} tarball(s) clean`)
+    return 0
+  }
+
   const out = mkdtempSync(join(tmpdir(), 'tarball-scan-'))
   let failed = false
   try {
@@ -211,21 +286,7 @@ function main(argv) {
         failed = true
         continue
       }
-      // `-O` streams every member's CONTENT to stdout, which is what must be scanned — the file list is
-      // not enough, since the leak lives inside dist/ and inside the sourcemaps' sourcesContent.
-      const contents = execFileSync('tar', ['-xzOf', join(out, tarball)], {
-        maxBuffer: 256 * 1024 * 1024,
-        encoding: 'utf8',
-      })
-      const hits = scan(contents, extra)
-      if (hits.length > 0) {
-        console.error(
-          `verify-tarballs: ${pkg.name} tarball contains ${hits.join(', ')} — refusing to publish`,
-        )
-        failed = true
-      } else {
-        console.log(`  ok   ${pkg.name} (${(contents.length / 1024).toFixed(0)} KB scanned)`)
-      }
+      if (!scanTarball(join(out, tarball), pkg.name, extra)) failed = true
       rmSync(join(out, tarball))
     }
   } finally {

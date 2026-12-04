@@ -1,23 +1,29 @@
 # Changesets
 
-Changesets writes the version bumps and the changelog for the three packages. Each pull request that
-changes what a package ships adds a small note here; a version pull request later collects the notes.
-This folder holds the configuration (`config.json`) and the notes waiting for the next release.
+Changesets is the version bumper for the three packages and nothing else. Each pull request that changes what a package
+ships adds a small note here that carries the **bump type**; `pnpm version:packages` later consumes every note, bumps the
+three manifests together and deletes the notes. This folder holds the configuration (`config.json`) and the notes waiting
+for the next release.
 
-Status: implemented; living. The release workflow that consumes these notes has not run yet.
+Status: implemented; living.
 
 ```text
-Figure — how a note travels (expected; no release has gone through the workflow yet)
+Figure — how a note travels (expected)
 
-  your pull request ─► .changeset/<name>.md ─► merged to main ─► the release workflow's `prepare` job opens or
-                                                          updates one "Version Packages" pull request that collects
-                                                          every note: bumps the version, writes CHANGELOG.md, deletes
-                                                          the notes. Merging it, then a maintainer's approval, publishes.
+  your pull request ─► .changeset/<name>.md   (the bump type)
+                     + an entry under [Unreleased] in CHANGELOG.md   (the words users read)
+        │
+        ▼ merged to main
+  release branch: pnpm version:packages ─► the three versions move together, the notes are deleted
+                  CHANGELOG [Unreleased] is cut into ## [<version>] ─► pull request ─► merged
+        │
+        ▼ a maintainer tags the merge commit v<version>; the release workflow publishes (RELEASING.md)
 ```
 
 ## Table of contents
 
 - [Adding a changeset](#adding-a-changeset)
+- [The changelog entry](#the-changelog-entry)
 - [Configuration](#configuration)
 
 ## Adding a changeset
@@ -32,8 +38,8 @@ scripts, or a `package.json` edit that only touches `version`, `scripts` or `dev
    change takes `minor`: a `major` would release 1.0.0, which waits for a production app). The three
    packages are one fixed group (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`), so any
    package you pick bumps all three to the same version.
-3. Write one sentence for the changelog, in the words a user of the library would use.
-4. Commit the new `.changeset/<random-name>.md` file with your change.
+3. Write one sentence in the note, for the reviewer. The note's text goes into no document (see below).
+4. Commit the new `.changeset/<random-name>.md` file with your change, and add the changelog entry.
 
 A note looks like this:
 
@@ -50,6 +56,14 @@ runs it locally, on committed work). Its rule and messages are in
 [`scripts/checks/README.md`](../scripts/checks/README.md#changesetspy). `pnpm changeset status` shows what
 the notes would release.
 
+## The changelog entry
+
+**A note's text goes into no document.** The project keeps one curated root [`CHANGELOG.md`](../CHANGELOG.md) in Keep a Changelog
+form, and the GitHub Release for a version quotes that version's section (`scripts/changelog-section.mjs`), so the notes and
+the changelog cannot drift. Write the user-facing entry under `## [Unreleased]` in the same change, in the words a user of
+the library would use. Changesets generates no changelog and no per-package `CHANGELOG.md`: leaving `"changelog": false`
+in place is what keeps one source of truth.
+
 ## Configuration
 
 `config.json` sets, and why:
@@ -60,7 +74,7 @@ the notes would release.
 | `baseBranch`      | `main`                               | what `changeset status` compares against by default     |
 | `access`          | `public`                             | the packages are published publicly                     |
 | `privatePackages` | `{ "version": false, "tag": false }` | the private workspace root is never versioned or tagged |
-| `changelog`       | `@changesets/cli/changelog`          | the built-in generator; it needs no GitHub token        |
+| `changelog`       | `false`                              | one curated root `CHANGELOG.md`; no generated changelog |
 | `commit`          | `false`                              | Changesets never commits for you                        |
 
-Nothing in this folder publishes, tags or opens a pull request; the release workflow does (see [the workflows README](../.github/workflows/README.md#releaseyml)).
+Nothing in this folder publishes, tags or opens a pull request. `changeset publish` is not used: a pushed version tag starts the release workflow, which publishes the packed tarballs (see [`RELEASING.md`](../RELEASING.md)).

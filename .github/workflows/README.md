@@ -2,7 +2,7 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; no release has gone through it yet. Living. **Scope:**
+**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; Living. **Scope:**
 `.github/workflows/`, the runners it uses, the gates it runs and the release workflow.
 
 ## Table of contents
@@ -39,23 +39,23 @@ Figure — one CI run (expected; the order is the order in ci.yml)
 **`pnpm check` runs the same gates in the same order**, so a green `pnpm check` on your machine means a
 green CI run. The list lives in one place, `scripts.check` in `package.json`.
 
-| Gate              | What it does                                                                                                                                                                                                                                                                      |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint`            | ESLint (every rule is an error); in the core it also bans clocks, randomness, timers, `fetch`, `crypto` and `process` (and `globalThis`, which reaches them)                                                                                                                      |
-| `lint:arch`       | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); no circular dependencies, no orphan modules                                                                                             |
-| `format:check`    | Prettier, read-only                                                                                                                                                                                                                                                               |
-| `check:docs`      | the doc checks in `scripts/checks/`: every path, link and anchor resolves; every module and scripts folder has a README; `onExposure` is described the agreed way; every list of the gates matches `scripts.check`                                                                |
-| `check:vectors`   | an independent Python implementation, written from the algorithm text, recomputes every digest, bucket and arm in the conformance vectors file and checks the invalid ids                                                                                                         |
-| `check:changeset` | on a pull request, a change to what a package ships comes with a changeset note (`.changeset/*.md`); a docs-only change needs none; on a push it skips                                                                                                                            |
-| `check:release`   | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, no pending changeset names a private or unknown package. The environment check runs in the release workflow |
-| `typecheck`       | TypeScript, strict                                                                                                                                                                                                                                                                |
-| `test`            | Vitest                                                                                                                                                                                                                                                                            |
-| `test:release`    | `node --test tests/scripts/*.test.mjs`: the release scripts, the provenance shim, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)              |
-| `build`           | tsup, both module formats and their type declarations                                                                                                                                                                                                                             |
-| `smoke`           | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                          |
-| `check:tarballs`  | each package's tarball (`npm pack --dry-run`) holds only `package.json`, `README.md`, `LICENSE`, `NOTICE` and `dist/`, and no src, test, build-info, env or config file                                                                                                           |
-| `check:leaks`     | packs every package with `pnpm pack` and reads every packed file: no private key block, AWS access key id, npm, GitHub or Slack token, token written into an `.npmrc` line, or `.env` file (`scripts/checks/leaks.py`)                                                            |
-| `check:examples`  | every `ts` example in the public READMEs type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                                             |
+| Gate              | What it does                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint`            | ESLint (every rule is an error); in the core it also bans clocks, randomness, timers, `fetch`, `crypto` and `process` (and `globalThis`, which reaches them)                                                                                                                                                                     |
+| `lint:arch`       | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); no circular dependencies, no orphan modules                                                                                                                                            |
+| `format:check`    | Prettier, read-only                                                                                                                                                                                                                                                                                                              |
+| `check:docs`      | the doc checks in `scripts/checks/`: every path, link and anchor resolves; every module and scripts folder has a README; `onExposure` is described the agreed way; every list of the gates matches `scripts.check`                                                                                                               |
+| `check:vectors`   | an independent Python implementation, written from the algorithm text, recomputes every digest, bucket and arm in the conformance vectors file and checks the invalid ids                                                                                                                                                        |
+| `check:changeset` | on a pull request, a change to what a package ships comes with a changeset note (`.changeset/*.md`); a docs-only change needs none; on a push it skips                                                                                                                                                                           |
+| `check:release`   | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, the three packages are at one version, no pending changeset names a private or unknown package. The environment and tag checks run in the release workflow |
+| `typecheck`       | TypeScript, strict                                                                                                                                                                                                                                                                                                               |
+| `test`            | Vitest                                                                                                                                                                                                                                                                                                                           |
+| `test:release`    | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                                  |
+| `build`           | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
+| `smoke`           | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
+| `check:tarballs`  | each package's tarball (`npm pack --dry-run`) holds only `package.json`, `README.md`, `LICENSE`, `NOTICE` and `dist/`, and no src, test, build-info, env or config file                                                                                                                                                          |
+| `check:leaks`     | packs every package with `pnpm pack` and reads every packed file: no private key block, AWS access key id, npm, GitHub or Slack token, token written into an `.npmrc` line, or `.env` file (`scripts/checks/leaks.py`)                                                                                                           |
+| `check:examples`  | every `ts` example in the public READMEs type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                                                                                            |
 
 The checkout fetches full history so `check:changeset` can compare a pull request with its base branch.
 
@@ -98,171 +98,143 @@ that mapping first.
 
 ## release.yml
 
-Publishes the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`, one version
-between them) to npm. It runs on every push to `main`, with no on/off switch: a publish waits for a maintainer twice,
-to merge the Version Packages pull request and to approve the `release` environment. **Status:** written, linted with
-actionlint and covered by the tests in `tests/scripts/`; no release has gone through it yet. The script-level
-detail, how the workflow's checks overlap with the ones in `scripts/checks/`, and the error table are in
-[`scripts/README.md`](../../scripts/README.md#release-scripts).
+Publishes the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`, one version between them) to
+npm, from a pushed `v*.*.*` tag. A manual run is a dry run unless it is told otherwise and is on a tag. **Status:** written,
+linted with actionlint and covered by the tests in `tests/scripts/`; the `publish` job can be exercised only by a version tag. The procedure a
+maintainer follows, the one-time setup and the troubleshooting table are in [`RELEASING.md`](../../RELEASING.md); the
+script-level detail and the error table are in [`scripts/README.md`](../../scripts/README.md#release-scripts).
 
-The packages depend on each other: `@openchameleon/s3` has `openchameleon` as a peer dependency and
-`@openchameleon/cli` depends on both. `changeset publish` publishes in dependency levels, so
-`openchameleon` goes first, then `@openchameleon/s3`, then `@openchameleon/cli`, and a failure at one
-level leaves the levels before it published. The order of `PUBLISHED_PACKAGES` in `release.yml` is
-not the publish order; `scripts/check-release.mjs` compares the list as a set.
+The packages depend on each other: `@openchameleon/s3` has `openchameleon` as a peer dependency and `@openchameleon/cli`
+depends on both. `publish` works the order out from the packed manifests, so `openchameleon` goes first, then
+`@openchameleon/s3`, then `@openchameleon/cli`; the order of `PUBLISHED_PACKAGES` in `release.yml` is not the publish order,
+and `scripts/check-release.mjs` compares the list as a set.
 
 ### The pipeline
 
 ```text
 Figure — one release (expected; the order and the permissions are those of release.yml)
 
- push to main (any push: a merged feature, a merged Version Packages PR)
+ a `v*.*.*` tag pushed to the repository  (or a manual run: dryRun defaults to true)
    ▼
- prepare            contents: write, pull-requests: write, actions: read    no environment, never cancelled
-   1  registry probe on the PRISTINE tree: is any package@version missing from npm?  ──► should_publish
-      (never while a changeset note is pending: such a commit is not a release commit)
-   2  changesets/action ── changesets pending? opens or updates the "Version Packages" PR (bump + CHANGELOG)
-   3  check-release.mjs --environment ── is the `release` environment really protected?
-   │ should_publish = true  (a Version Packages PR was merged: its versions are not on npm yet)
+ verify             contents: read, actions: read           no id-token, no write scope, no environment
+   1  tag is v + every package's version; commit is on main; no changeset pending; CHANGELOG has the section
+   2  check-release.mjs --environment ── is `release` protected and does it admit the v*.*.* tag?
+   3  pnpm run check              every gate, on the commit being released (no private needles)
+   4  audit-release.mjs           advisories that reach a published package block
+   5  pnpm run build ─► pnpm pack ×3 ─► verify-tarballs.mjs --require-extra --from   packed bytes and the private needles
+   6  SHA256SUMS (its own digest also leaves as a job output) ─► one uploaded artifact
+   │ needs verify
    ▼
- publish            contents: read, id-token: write, actions: read          environment: release
-   │                                                                         (waits for the environment's required reviewer)
-   ├─ checkout (full history) ─► pnpm ─► Node (.nvmrc) ─► pnpm install --frozen-lockfile
-   ├─ pnpm run check              every gate, on the commit being published
-   ├─ check-release.mjs --environment      again, from inside the gated job
-   ├─ pre-flight                  no changeset left, names on npm, no private package, notes exist, work to do
-   ├─ audit-release.mjs           advisories that reach a published package block
-   ├─ verify-tarballs.mjs         packed bytes: credentials, home paths, private pointers, private needles
-   ├─ provenance/ put first on PATH
-   ├─ changesets/action           pnpm run release = build + changeset publish  (tokenless, --provenance)
-   └─ verify-published.mjs        the registry shows what pre-flight predicted, each with provenance
-   │ published == true (also after a partial failure)
+ publish            contents: read, id-token: write         environment: release (waits for the reviewer)
+   │                                                        no checkout, no install, no repository script
+   ├─ download the artifact ─► check the sums ─► install npm 11.21.1 (exact)
+   ├─ tarball set: exactly PUBLISHED_PACKAGES, one version, none private ─► publish order
+   ├─ registry probes: refuse an unbootstrapped name or a version already on npm
+   └─ npm publish <tarball> --provenance --access public     (a dry run on a manual run)
+   │ a real publish from a tag push
    ▼
- github-release     contents: write                                         no environment
-   └─ per published package: git tag <name>@<version>, GitHub Release with the CHANGELOG section
+ github-release     contents: write                         no environment
+   ├─ verify-published.mjs     the registry shows the declared set, each version, each with provenance
+   └─ changelog-section.mjs ─► gh release create v<version>   notes from the root CHANGELOG.md
 ```
 
 ### Jobs, permissions and why
 
-`permissions: {}` at the top gives every job nothing unless it asks. Every job runs on `ubuntu-latest`
-(a comment says why where the reason is not obvious). No job has an npm token and
-no `.npmrc` is written.
+`permissions: contents: read` at the top gives every job read access to the repository and nothing else. Every job runs
+on `ubuntu-latest` (a comment says why where the reason is not obvious). No job has an npm token and no `.npmrc` is written.
 
-| Job              | Runs when                                                            | Permissions                                                | Why those, and no more                                                                                                                                                                                                                                                           |
-| ---------------- | -------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`        | every push to `main`                                                 | `contents: write`, `pull-requests: write`, `actions: read` | pushes the `changeset-release/main` branch and opens or updates the pull request; publishes nothing. `actions: read` lets the environment check read the `release` environment's rules while the repository is private                                                           |
-| `publish`        | `prepare` found a version not on npm, with no changeset note pending | `contents: read`, `id-token: write`, `actions: read`       | the OIDC identity for trusted publishing and provenance, and the checkout. **No write scope**: `changesets/action` puts the workflow token in the publish script's environment, so a write scope would reach every build tool and dependency script that runs during the publish |
-| `github-release` | `publish` reported something published                               | `contents: write`                                          | tags and Releases. It cannot publish: it has no `id-token`. It runs even after a partly failed publish (`!cancelled()`), because the packages that did land need their tag and Release                                                                                           |
+| Job              | Runs when                                                  | Permissions                         | Why those, and no more                                                                                                                                                                                                                                                                           |
+| ---------------- | ---------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `verify`         | every run                                                  | `contents: read`, `actions: read`   | it runs every dependency's install scripts and test code, so it holds nothing that could publish or write, and no environment. `actions: read` is read-only: it lets the environment check read the `release` environment's rules with the workflow token even if the repository is made private |
+| `publish`        | after `verify`                                             | `contents: read`, `id-token: write` | the OIDC identity for trusted publishing and provenance. It runs no repository or dependency code: no checkout, no install                                                                                                                                                                       |
+| `github-release` | after `publish`, on a tag push (a dry run is a manual run) | `contents: write`                   | the Release. It cannot publish: it has no `id-token`. It runs only when `publish` succeeded, so a partly failed publish creates no Release                                                                                                                                                       |
 
-No job reads a repository variable: there is no switch to forget. `publish` runs only when `prepare` found a version
-not on npm at a commit with no changeset note pending, and `github-release` only when `publish` reported something published (with `!cancelled()`, so a partly
-failed publish still gets its tags). `tests/scripts/release-workflow.test.mjs` asserts both conditions, and that no
-job's `if:` reads a variable.
+No job reads a repository variable: there is no switch to forget. `tests/scripts/release-workflow.test.mjs` asserts the
+triggers, the job graph, each job's permissions, that only `publish` holds the environment, and that no `if:` or step reads
+a variable.
 
-The jobs use different `concurrency` groups, none cancelling: a release is never killed in flight, and a
-release waiting for approval must not hold back `prepare` (GitHub keeps one pending run per group).
+One `concurrency` group per ref, never cancelling: a release is never killed in flight, and a second tag or a dry run
+dispatched while a release waits for approval cannot evict it (GitHub keeps one pending run per group).
 
 ### The guards
 
-Before the irreversible publish, `publish` refuses when:
+Before the irreversible publish, the run refuses when:
 
-| Condition                                                                             | Why                                                                                                                             |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| any gate in `pnpm check` fails on this commit                                         | the Version Packages pull request is opened with the workflow token, so GitHub holds its CI: nothing else ran on it             |
-| the publishable manifests are not exactly `PUBLISHED_PACKAGES`                        | a short list makes every per-package loop pass having checked nothing; names also catch a rename                                |
-| a publishable name is not on npm                                                      | no trusted publisher can be bound to it; bootstrap it first (see [what a maintainer configures](#what-a-maintainer-configures)) |
-| every expected version is already on npm                                              | `changeset publish` skips those and exits 0: a release that published nothing                                                   |
-| a listed package is private                                                           | `changeset publish` drops private packages without a log line                                                                   |
-| a package has no CHANGELOG section for its version                                    | notes can be fixed now; a published tarball cannot                                                                              |
-| the commit still carries a changeset                                                  | the action would take its version path instead of publishing                                                                    |
-| the `release` environment is missing, has no reviewer, or allows unprotected branches | a missing environment is created unprotected on first use, and the job would publish unapproved                                 |
-| the audit finds an advisory at or above `high` that reaches a published package       | an advisory disclosed after the merge makes the unchanged tree vulnerable                                                       |
-| a tarball holds a credential, an absolute path, a private pointer or a private needle | a published tarball is immutable outside 72 hours                                                                               |
+| Condition                                                                                                                   | Where            | Why                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| a real run is not on a version tag                                                                                          | `verify`         | a manual run on a branch with `dryRun=false` must publish nothing, and fails before the checkout                               |
+| the tagged commit is not on `main`                                                                                          | `verify`         | a tag on a feature branch would publish a tree no review saw                                                                   |
+| the tag is not `v` plus every package's version, or the three are not at one version                                        | `verify`         | a mistagged release; the family ships in lockstep                                                                              |
+| a changeset note is still pending                                                                                           | `verify`         | the version bump consumes them, so a note left behind means the commit is not the one the bump made                            |
+| the CHANGELOG has no non-empty section for the version, or one over the size cap                                            | `verify`         | notes can be fixed now; a published tarball cannot                                                                             |
+| the `release` environment is missing, has no reviewer, or does not admit the tag only                                       | `verify`         | a missing environment is created unprotected on first use, and `publish` would run unapproved; checked before `publish` starts |
+| any gate in `pnpm check` fails on this commit                                                                               | `verify`         | a green `main` is necessary but not sufficient                                                                                 |
+| the publishable manifests are not exactly `PUBLISHED_PACKAGES`                                                              | `verify`         | a short list makes every per-package loop pass having checked nothing; names also catch a rename                               |
+| the audit finds an advisory at or above `high` that reaches a published package                                             | `verify`         | an advisory disclosed after the merge makes the unchanged tree vulnerable                                                      |
+| a tarball holds a credential, an absolute path, a private pointer or a private needle                                       | `verify`         | a published tarball is immutable outside 72 hours; the scan reads the very files that are uploaded                             |
+| the artifact is not exactly the tarballs in `SHA256SUMS`, or not exactly the declared packages at one version, none private | `publish`        | a file changed or went missing between the jobs; the sums file must also match the digest `verify` output                      |
+| a publishable name is not on npm                                                                                            | `publish`        | no trusted publisher can be bound to it; bootstrap it first (see [RELEASING.md](../../RELEASING.md#bootstrapping-a-name))      |
+| a version is already on npm                                                                                                 | `publish`        | npm would reject it after the packages before it had gone out: a partial release                                               |
+| the registry does not show the declared set, each version, each with provenance                                             | `github-release` | a Release must never describe a version a consumer cannot install                                                              |
 
-On every pull request, `check:release` also refuses a pending changeset that names a private or unknown
-package. Every registry and API probe fails closed: a timeout or a 5xx stops the run.
+On every pull request, `check:release` also refuses a manifest that lags the family's version and a pending changeset that
+names a private or unknown package. Every registry and API probe fails closed: a timeout or a 5xx stops the run.
 
 ### Cutting a release
 
-1. Merge pull requests with their changeset notes (`pnpm changeset`; see [`.changeset/README.md`](../../.changeset/README.md)).
-2. `prepare` opens or updates the **Version Packages** pull request on its own. GitHub holds its CI until
-   you approve the runs (a pull request opened with the workflow token); approve them, and read them.
-3. Check `main` is green (the Node 22, 24 and 26 matrix runs there; `publish` builds on `.nvmrc` only).
-4. Merge the Version Packages pull request. `prepare` runs on that push, finds versions not on npm, and starts `publish`.
-5. Approve `publish` in the `release` environment. It publishes, verifies on the registry, and
-   `github-release` cuts the tags and Releases.
+See [`RELEASING.md`](../../RELEASING.md): bump on a `chore/release-<version>` branch with `pnpm version:packages`, cut the
+changelog section, merge, tag the merge commit by SHA, wait for `verify`, approve `release`.
 
 ### What a maintainer configures
 
-None of this is in the repository. Until it is done the workflow cannot publish, and `prepare` fails on every push to
-`main` (it cannot open the Version Packages pull request without item 4, and it refuses a missing or unprotected `release`
-environment). Ordinary pull requests are unaffected, because the workflow runs only on pushes to `main`.
+None of this is in the repository, and until it is done the workflow cannot publish. The exact commands for the `release`
+environment, the npm trusted publishers and the repository secret are in
+[`RELEASING.md`](../../RELEASING.md#one-time-setup). In short:
 
-1. **Use GitHub-hosted runners.** The workflows already run on them and read no runner variable, so there is nothing to
-   unset. npm provenance needs a public repository and a GitHub-hosted runner.
-2. **Create the `release` environment** (Settings, Environments) with a **required reviewer**, deployments limited to
-   **protected branches** (in practice `main` only), and "Prevent self-review" set to match who reviews and who merges the
-   Version Packages pull request: with one person doing both, leave it off.
-3. **Branch-protect `main`**: a pull request required, the CI checks required, force-pushes and deletions blocked,
-   administrators included. The environment's "protected branches" rule means nothing without it.
-4. **Let GitHub Actions create pull requests** (Settings, Actions, General, Workflow permissions, "Allow GitHub Actions to
-   create and approve pull requests"). Without it `prepare` cannot open the Version Packages pull request.
-5. **Publish each new package name once by hand**, from an authenticated account that owns the `openchameleon` npm
-   organization. A trusted publisher cannot be bound to a name that has never been published, and the pre-flight refuses an
-   unbootstrapped name. Use pnpm, not npm, because npm would ship `workspace:^` unrewritten:
-   `pnpm publish --access public --tag rc` from each package folder. A package's first version takes `latest` whatever
-   `--tag` says, and it carries no provenance; ship the first real version through the pipeline soon after.
-6. **Bind a trusted publisher for each of the three names**, with "Allow npm publish" ticked (it is off by default, and
-   without it the tokenless publish is refused):
-   `npm trust github <package> --file release.yml --repo openchameleon/openchameleon --env release --allow-publish`.
-   Set each package to require two-factor authentication and disallow tokens. Only an authenticated maintainer can read a
-   binding back, so check it by eye, per name: `npm trust list <package>` must show `publish, stage publish` before that
-   name's first pipeline release.
-7. **Add the repository secret `LEAK_SCAN_EXTRA`** (required for a release): extra patterns the release must never
-   ship (private names), one regular expression per line, the same content as a gitignored `.leak-needles` in the main
-   checkout. The release's tarball scan always runs with `--require-extra` and stops when no pattern is supplied, so
-   without the secret every release fails at that step; CI and the tracked-file scan check only the public rules when
-   it is absent.
+1. **Use GitHub-hosted runners.** The workflows already run on them and read no runner variable. npm provenance needs a public
+   repository and a GitHub-hosted runner.
+2. **Create the `release` environment** with a **required reviewer** and a custom deployment policy that admits the `v*.*.*`
+   tag pattern. The "protected branches" option would refuse the tag run.
+3. **Branch-protect `main`**: a pull request required, the CI checks required, force-pushes and deletions blocked.
+4. **Keep each package name published,** and bind a trusted publisher to it with "Allow npm publish" ticked. A name that was
+   never published must be bootstrapped by hand first.
+5. **Add the repository secret `LEAK_SCAN_EXTRA`** (required for a release): extra patterns the release must never ship, one
+   regular expression per line, the same content as a gitignored `.leak-needles` in the main checkout.
 
 ### Known limits
 
-- **A copy without the setup is red.** The workflow has no on/off switch, so a fork, or a new repository made from this
-  one, sees `prepare` fail on every push to `main` until items 2 and 4 of the setup are done. Nothing can publish
-  meanwhile.
-- **No release has gone through it yet.** Everything here is derived from the template, its tests and actionlint, not from a
-  real release. How the pipeline behaves on the first Version Packages pull request is unproven.
-- **The environment check is not run on pull requests.** The template runs `--environment` in CI on every
-  pull request; the environment is part of the setup above, so CI would fail on every pull request until it
-  exists. CI runs the offline half (`check:release`); the environment
-  check runs in `prepare` and in `publish`. `node scripts/check-release.mjs --environment` runs it by hand.
-- **`actions: read` is inferred.** The environments endpoint is readable without a token on a public
-  repository; for a private one GitHub's documentation asks for `actions: read` on an app token. Both jobs
-  that call it grant that scope. It was not run.
-- **The approval is on a run, not on the tarball.** The reviewer approves a run; staged publishing
-  (`changeset pack`, then `changeset publish --from-pack-dir`) is not used yet. Owed work in the template too.
-- **The trusted-publisher binding cannot be checked from CI** (item 6 of [what a maintainer configures](#what-a-maintainer-configures)).
-- **The Version Packages pull request's CI is held** until a maintainer approves the runs; the `publish` job's
-  `pnpm run check` is the backstop. Whether `pnpm install --frozen-lockfile` and the changeset check pass on
-  that branch is derived from the scripts, not seen.
-- **`pnpm run check` runs on `.nvmrc` (Node 22) only**; the Node 22, 24 and 26 matrix runs on the push to `main`.
-- **Pre-release versions** (`0.2.0-beta.1`): the Release step marks a hyphenated version a pre-release on
-  GitHub; which npm dist-tag Changesets publishes it under here is not checked. The earlier workflow refused
-  them outright.
-- **Dependabot updates the action and the CLI separately** (two groups). `changesets/action` v2 pairs with
-  `@changesets/cli` 3; a test reads the installed CLI and fails if the pair breaks.
-- **A first release that lands on 0.0.1 would skip the core.** `openchameleon@0.0.1` already exists on npm,
-  so if the first Version Packages pull request bumps the fixed group only to 0.0.1, the pre-flight finds the
-  core already published and the release publishes the other two, not the core. Bump to a version npm does
-  not hold.
-- **CI's `test:release` step receives `LEAK_SCAN_EXTRA`**, so code on a same-repository pull-request branch
-  runs with the private needles in its environment (fork pull requests do not get the secret). Accepted: the
-  needles are names, not credentials, and are printed only as "private needle #N". The release job's own gate
-  run does not receive them.
-- **The release jobs use `pnpm/action-setup`**, as the template does, while `ci.yml` installs pnpm itself.
-  Kept on purpose: `ci.yml` installs pnpm itself to have one step less to pin and trust, and the release jobs keep
-  the template's step.
-- **`minimumReleaseAge` is 10080 (7 days), as the template says**, with `minimumReleaseAgeStrict`, so an install
-  that would need a younger version fails. A dependency update must wait until the new versions are a week old,
-  or `pnpm install --frozen-lockfile` fails naming them. `verifyDepsBeforeRun: error` is set, as the template says.
-- **A first release can be long.** `release-notes.mjs` fails a section over GitHub's 125,000-character body cap
-  before the publish; write that one by hand if it happens.
+- **A copy without the setup stops at `verify`.** The workflow has no on/off switch, so a fork, or a new repository made
+  from this one, fails `verify` on a tag push until the environment exists. Nothing can publish meanwhile. Ordinary pull
+  requests and pushes are unaffected: the workflow runs only on a tag or by hand.
+- **What a run does is derived, not observed.** It is derived from the workflow, its tests, actionlint and the design it
+  follows. The `publish` job, in particular, can be exercised only by a real tag: the environment admits no branch, so a
+  change to it is first proven by the next release's own run.
+- **The environment check is not run on pull requests.** The environment is part of the setup above, so CI would fail on every
+  pull request until it exists. CI runs the offline half (`check:release`); the environment check runs in `verify`.
+  `node scripts/check-release.mjs --environment` runs it by hand. The tag check is `node scripts/check-release.mjs --tag
+v<version>`.
+- **The approval is on a run, not on the tarball.** The reviewer approves a run; the sums on the run's summary page and the
+  checks in `publish` tie the approved build to what is published.
+- **The trusted-publisher binding cannot be checked from CI.** Only an authenticated maintainer can read it: `npm trust list
+<package>` must show `publish, stage publish` before a name's first pipeline release.
+- **`pnpm run check` runs on `.nvmrc` (Node 22) only**; the Node 22, 24 and 26 matrix runs on the push to `main`, so check
+  `main` is green before you tag.
+- **A partly failed publish cannot be re-run.** Packages that landed are immutable and the registry probe refuses the
+  version on a re-run; recovery is a patch release of the whole family ([`RELEASING.md`](../../RELEASING.md#troubleshooting)).
+- **No Release for a manual publish.** `github-release` runs only after a tag push; after a real manual publish, create the
+  Release by hand.
+- **The release jobs use `pnpm/action-setup`** in `verify`, while `ci.yml` installs pnpm itself. Kept on purpose: `ci.yml`
+  installs pnpm itself to have one step less to pin and trust, and the release job keeps the standard step. The `publish`
+  job installs no pnpm at all.
+- **`minimumReleaseAge` is 10080 (7 days)**, with `minimumReleaseAgeStrict`, so an install that would need a younger version
+  fails. A dependency update must wait until the new versions are a week old, or `pnpm install --frozen-lockfile` fails
+  naming them. `verifyDepsBeforeRun: error` is set.
+- **The exact npm in `publish` is a reviewed edit,** not a Dependabot bump (RELEASING.md, "Bumping npm"). The artifact
+  actions are pinned to the commits of their upstream tags.
+- **CI's `test:release` step receives `LEAK_SCAN_EXTRA`**, so code on a same-repository pull-request branch runs with the
+  private needles in its environment (fork pull requests do not get the secret). Accepted: the needles are names, not
+  credentials, and are printed only as "private needle #N". The release job's own gate run does not receive them.
+- **A prerelease version** (`1.0.0-rc.1`) is published under the `next` dist-tag, because npm refuses a prerelease without an
+  explicit tag, and its GitHub Release is marked a pre-release; `latest` never moves to it.
+- **A first release can be long.** `changelog-section.mjs` fails a section over its size cap before the publish; write the
+  notes shorter if it happens.

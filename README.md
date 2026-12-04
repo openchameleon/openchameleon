@@ -52,6 +52,8 @@ library for engineers: experiments are defined, assigned and changed from server
 | [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors |
 | [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                               |
 | [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                  |
+| [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                  |
+| [`CHANGELOG.md`](CHANGELOG.md)                                                   | What changed in each version                                                                          |
 | [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library reference: every call, option, error code and log code                                    |
 | [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                                                |
 | [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                                      |

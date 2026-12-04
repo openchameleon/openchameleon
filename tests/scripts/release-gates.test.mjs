@@ -4,8 +4,10 @@
  */
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   partition,
@@ -14,7 +16,12 @@ import {
   unexplained,
   workspaceProjects,
 } from '../../scripts/audit-release.mjs'
-import { scan, NEEDLES, parseExtraNeedles } from '../../scripts/verify-tarballs.mjs'
+import {
+  compareTarballSet,
+  scan,
+  NEEDLES,
+  parseExtraNeedles,
+} from '../../scripts/verify-tarballs.mjs'
 import {
   AWS_KEY,
   FOLDER,
@@ -240,5 +247,106 @@ describe('verify-tarballs — private needles come from outside the repository',
 
   test('no sources means no needles — the caller decides whether that may pass', () => {
     assert.deepEqual(parseExtraNeedles('', ''), [])
+  })
+})
+
+describe('verify-tarballs --from — scan the tarballs that will be published', () => {
+  const SCRIPT = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../scripts/verify-tarballs.mjs',
+  )
+
+  test('compareTarballSet reports a missing, an unexpected and a duplicate tarball', () => {
+    const f = (name, file = `${name}.tgz`) => ({ name, file })
+    assert.deepEqual(compareTarballSet([f('a'), f('b')], ['a', 'b']), [])
+    assert.deepEqual(compareTarballSet([f('a')], ['a', 'b']), ['no tarball for b'])
+    assert.match(
+      compareTarballSet([f('a'), f('x')], ['a'])[0],
+      /x\.tgz is for x, which is not a publishable/,
+    )
+    assert.deepEqual(compareTarballSet([f('a'), f('a', 'a2.tgz')], ['a']), [
+      'more than one tarball for a',
+    ])
+  })
+
+  /** A made-up workspace with two packages and a folder of tarballs, built with the system `tar`. */
+  function withWorkspace(tarballs, fn) {
+    const dir = mkdtempSync(join(tmpdir(), 'tarballs-from-'))
+    try {
+      for (const n of ['a', 'b']) {
+        mkdirSync(join(dir, 'packages', n), { recursive: true })
+        writeFileSync(
+          join(dir, 'packages', n, 'package.json'),
+          JSON.stringify({ name: n, version: '1.0.0' }),
+        )
+      }
+      const out = join(dir, 'out')
+      mkdirSync(out)
+      for (const [file, { name, extra }] of Object.entries(tarballs)) {
+        const src = join(dir, `src-${file}`)
+        mkdirSync(join(src, 'package'), { recursive: true })
+        writeFileSync(
+          join(src, 'package', 'package.json'),
+          JSON.stringify({ name, version: '1.0.0' }),
+        )
+        if (extra !== undefined) writeFileSync(join(src, 'package', 'index.js'), extra)
+        const r = spawnSync('tar', ['-czf', join(out, file), '-C', src, 'package'])
+        assert.equal(r.status, 0)
+      }
+      return fn(dir, out)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const scanFrom = (dir, out) =>
+    spawnSync('node', [SCRIPT, '--root', dir, '--from', out], {
+      encoding: 'utf8',
+      env: { ...process.env, LEAK_NEEDLES_FILE: '/dev/null', LEAK_SCAN_EXTRA: '' },
+    })
+
+  test('passes a folder that holds exactly one clean tarball per package', () => {
+    withWorkspace(
+      { 'a-1.0.0.tgz': { name: 'a', extra: 'ok' }, 'b-1.0.0.tgz': { name: 'b' } },
+      (d, o) => {
+        const r = scanFrom(d, o)
+        assert.equal(r.status, 0, r.stderr)
+        assert.match(r.stdout, /2 tarball\(s\) clean/)
+      },
+    )
+  })
+
+  test('fails on a planted needle inside one tarball, naming the package and the kind', () => {
+    withWorkspace(
+      { 'a-1.0.0.tgz': { name: 'a', extra: `at ${HOME_PATH}` }, 'b-1.0.0.tgz': { name: 'b' } },
+      (d, o) => {
+        const r = scanFrom(d, o)
+        assert.equal(r.status, 1)
+        assert.match(r.stderr, /a tarball contains absolute home path/)
+      },
+    )
+  })
+
+  test('fails on a missing tarball and on an extra one', () => {
+    withWorkspace({ 'a-1.0.0.tgz': { name: 'a' } }, (d, o) => {
+      const r = scanFrom(d, o)
+      assert.equal(r.status, 1)
+      assert.match(r.stderr, /no tarball for b/)
+    })
+    withWorkspace(
+      { 'a-1.0.0.tgz': { name: 'a' }, 'b-1.0.0.tgz': { name: 'b' }, 'x-1.0.0.tgz': { name: 'x' } },
+      (d, o) => {
+        const r = scanFrom(d, o)
+        assert.equal(r.status, 1)
+        assert.match(r.stderr, /x-1\.0\.0\.tgz is for x/)
+      },
+    )
+  })
+
+  test('fails on a folder that does not exist', () => {
+    withWorkspace({}, (d) => {
+      const r = scanFrom(d, join(d, 'nope'))
+      assert.equal(r.status, 1)
+      assert.match(r.stderr, /--from needs a folder/)
+    })
   })
 })

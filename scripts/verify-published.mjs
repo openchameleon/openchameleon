@@ -1,19 +1,18 @@
 /**
  * Verify, from the registry itself, that a release actually landed.
  *
- * A green run is not proof. `changeset publish` exits 0 when it publishes NOTHING (it logs
- * "No unpublished projects to publish" and returns success), and exits 0 when it publishes a SUBSET and
- * skips the rest — so "the job was green" and "the family shipped" are different claims. Worse, if a
- * changeset happens to be pending when the publish job runs, `changesets/action` takes its VERSION branch
- * instead of its publish branch and never calls publish at all — which the pre-flight now refuses outright,
- * because the error it would otherwise produce is about a missing push permission and says nothing about
- * the real cause.
- *
- * So this asserts three things against the registry, not against the log:
- *   1. the set of packages the action reports publishing is exactly the set pre-flight said would publish;
+ * A green run is not proof. A publish step can exit 0 having published less than it claims, and a `publish`
+ * job that only reports success says nothing about what a consumer can now install. So this asserts three
+ * things against the registry, not against the log:
+ *   1. the set of packages the publish job reports is exactly the set the workflow declares
+ *      (`PUBLISHED_PACKAGES`);
  *   2. every one of them is really resolvable at that exact version;
- *   3. every one of them carries a provenance attestation — the whole point of the tokenless pipeline, and
- *      silently absent if the job ever loses `id-token: write` or runs on a self-hosted runner.
+ *   3. every one of them carries a provenance attestation, the whole point of the tokenless pipeline, and
+ *      silently absent if the publish job ever loses `id-token: write` or runs on a self-hosted runner.
+ *
+ * It runs in the `github-release` job, after the publish and before the Release is created, so a Release is
+ * never created for a version the registry cannot serve. That job holds no publish identity, and this script
+ * only reads the public registry.
  *
  * It reads registry.npmjs.org directly rather than `npm view`, which reads a replica that lags for minutes
  * after a publish and would report a successful release as missing. The registry is still a CDN, so a
@@ -22,19 +21,18 @@
  * It checks the version's metadata, not its tarball: right after `latest` moves, the `.tgz` URL can still 404
  * for minutes. An install test that runs after this must poll the tarball URL first.
  *
- * Usage: node scripts/verify-published.mjs '<publishedPackages JSON>' '<expected space-separated names>'
+ * Usage: node scripts/verify-published.mjs '<published packages JSON>' '<expected space-separated names>'
  */
 import { pathToFileURL } from 'node:url'
 
 /**
- * Compare what the run says it published against what pre-flight predicted. Returns a problem string, or
+ * Compare what the run says it published against the names the workflow declares. Returns a problem string, or
  * null when they agree.
  *
  * An EMPTY expected list is itself a failure. This script's whole thesis is "a green run is not proof", and
- * `[] vs []` compares equal — so asked to prove nothing, it would prove nothing and exit 0. Today the only
- * thing preventing that is the pre-flight's non-empty guarantee, arriving through an unvalidated step
- * output: rename that step, add `continue-on-error`, and the last line of defense goes quiet with no
- * signal. A guard must fail closed when its input vanishes.
+ * `[] vs []` compares equal — so asked to prove nothing, it would prove nothing and exit 0. The declared list
+ * arrives through an environment variable: unset it and the last line of defense goes quiet with no signal.
+ * A guard must fail closed when its input vanishes.
  */
 export function compareSets(published, expectedNames) {
   const want = (expectedNames || '').split(/\s+/).filter(Boolean).sort()
@@ -42,12 +40,12 @@ export function compareSets(published, expectedNames) {
   if (want.length === 0) {
     return (
       'verify-published: the expected-package list is empty, so there is nothing to verify. That is not a ' +
-      'pass — it means the pre-flight output did not reach this step. Refusing to report success.'
+      'pass — it means the declared package list did not reach this step. Refusing to report success.'
     )
   }
   if (want.join(' ') !== got.join(' ')) {
     return (
-      `verify-published: pre-flight expected to publish [${want.join(', ')}] but the run reports ` +
+      `verify-published: the workflow declares [${want.join(', ')}] but the run reports ` +
       `publishing [${got.join(', ') || '(none)'}].\n` +
       '  An empty list with a green run is the silent-failure shape this check exists for: the publish ' +
       'step can exit 0 having shipped nothing.'

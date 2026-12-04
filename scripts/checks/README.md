@@ -141,7 +141,7 @@ and/or a table of contents` line per README, then a summary. Example of a failin
 
 ```text
 missing README: scripts/README.md
-README opening: scripts/provenance/README.md lacks a table of contents (see AGENTS.md, Documentation)
+README opening: src/core/README.md lacks a table of contents (see AGENTS.md, Documentation)
 readmes: 1 of 14 folders have no README; 1 of 22 READMEs do not open with a status line and a table of contents. FAILED   (exit 1)
 
 readmes: 14 folders each have a README; 22 READMEs open with a status line and a table of contents. OK   (exit 0)
@@ -303,7 +303,7 @@ gate steps. When a new gate is added, edit the lists the failing lines name.
 
 ## changesets.py
 
-Changesets writes the version bumps and the changelog from small note files in `.changeset/`. The check
+Changesets writes the version bumps from small note files in `.changeset/` (the changelog is the curated root `CHANGELOG.md`). The check
 makes sure a pull request that changes what a package ships carries one, and that a pull request that
 does not (docs, tests, config, CI) is not asked for one.
 
