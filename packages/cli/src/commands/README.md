@@ -25,7 +25,7 @@ src/
 └── commands/         this folder
     ├── command.ts    Command, Context, Result
     ├── index.ts      COMMANDS: every command, in the order help lists them
-    ├── change.ts     what every write shares: Plan, the diff text, confirmed(), snapshotOf, applyChange, locate, writeResult
+    ├── change.ts     what every write shares: Plan, the diff text, confirmed(), snapshotOf, applyChange, locate (show uses it too), writeResult
     ├── list.ts  show.ts  validate.ts      the read commands
     ├── create.ts  update.ts  swap.ts  lifecycle.ts  init.ts   the commands that write
     └── import.ts     the one command that reads another layout (a dry run unless --apply)

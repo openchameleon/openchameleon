@@ -196,7 +196,8 @@ paywall-2025  [archived]
 ```
 
 `--state <live|draft|stopped|archived>` keeps only the experiments in that state, and
-`--search <text>` keeps those whose name or label contains the text, ignoring case. Give both and an
+`--search <text>` keeps those whose name or label contains the text, ignoring case (a plain lowercase match: no Unicode case folding, so `ß` and
+`SS` differ, and a character printed as `?` is matched as stored). Give both and an
 experiment must match both. Nothing matching is not an error: it prints `paywall: 0 experiments` and
 exits 0. Any other state exits 64 and names the four. With an experiment name, `show` prints that
 experiment only (archived ones included); a name the instance does not hold exits 3 and lists the

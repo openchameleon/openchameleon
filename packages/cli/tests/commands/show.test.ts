@@ -428,6 +428,29 @@ describe('show <instance> <experiment>', () => {
     )
   })
 
+  it('lists exactly 20 names with no count after them', async () => {
+    const handle = await h.manage('twenty')
+    for (let i = 0; i < 20; i += 1) {
+      const name = `e${String(i).padStart(2, '0')}`
+      await handle.createExperiment({ name }, arm('control'), [arm('b')], [50, 50])
+    }
+    const out = await h.run('show', 'twenty', 'nope')
+    expect(out.code).toBe(3)
+    const listed = Array.from({ length: 20 }, (_, i) => `'e${String(i).padStart(2, '0')}'`)
+    expect(out.stderr).toBe(
+      `error: the instance 'twenty' has no experiment named 'nope' (it has ${listed.join(', ')}) (NOT_FOUND)\n`,
+    )
+  })
+
+  it('refuses a name together with --search (exit 64)', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', 'old-one', '--search', 'old')
+    expect(out.code).toBe(64)
+    expect(out.stderr).toBe(
+      'error: an experiment name cannot be combined with --state or --search (USAGE)\n',
+    )
+  })
+
   it('refuses a name together with a filter (exit 64)', async () => {
     await seedPaywall()
     const out = await h.run('show', 'paywall', 'old-one', '--state', 'stopped')

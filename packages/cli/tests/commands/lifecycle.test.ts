@@ -156,8 +156,12 @@ describe('what every lifecycle command says when it cannot find its target', () 
     },
   )
 
-  it('a missing instance exits 3 too', async () => {
-    expect((await h.run('activate', 'nothing-here', 'x', '--yes')).code).toBe(3)
+  it('a missing instance exits 3 too, and lists no names', async () => {
+    const out = await h.run('activate', 'nothing-here', 'x', '--yes')
+    expect(out.code).toBe(3)
+    expect(out.stderr).toBe(
+      "error: the instance 'nothing-here' has no experiment named 'x' (NOT_FOUND)\n",
+    )
   })
 
   it('wrong argument counts exit 64', async () => {

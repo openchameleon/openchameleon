@@ -2,4 +2,4 @@
 '@openchameleon/cli': minor
 ---
 
-Add state and name filters to `show`, and `show <instance> <experiment>` for one experiment.
+Add a state filter and a name-or-label search to `show`, and `show <instance> <experiment>` for one experiment.
