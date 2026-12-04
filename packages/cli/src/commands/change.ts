@@ -202,15 +202,24 @@ export async function snapshotOf(context: Context, instance: string): Promise<Sn
   }
 }
 
+/** How many experiment names a not-found message lists before it says how many more there are. */
+export const NAMES_LISTED = 20
+
+/** The names a not-found message lists: the first {@link NAMES_LISTED}, then how many more. */
+function namesText(experiments: readonly Listed[]): string {
+  if (experiments.length === 0) return ' (it has no experiments)'
+  const names = experiments.slice(0, NAMES_LISTED).map((experiment) => `'${safe(experiment.name)}'`)
+  const more = experiments.length - NAMES_LISTED
+  return ` (it has ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''})`
+}
+
 /** One experiment of the instance, wherever it is (live, stopped, draft or archived). */
 export function locate(experiments: readonly Listed[], instance: string, name: string): Listed {
   const found = experiments.find((experiment) => experiment.name === name)
   if (found === undefined) {
-    const names = experiments.map((experiment) => `'${safe(experiment.name)}'`)
     throw new NotFoundError(
       'NOT_FOUND',
-      `the instance '${instance}' has no experiment named '${name}'` +
-        (names.length === 0 ? ' (it has no experiments)' : ` (it has ${names.join(', ')})`),
+      `the instance '${instance}' has no experiment named '${name}'${namesText(experiments)}`,
     )
   }
   return found

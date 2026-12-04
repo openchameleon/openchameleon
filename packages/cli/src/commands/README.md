@@ -76,7 +76,8 @@ src/
   `getAllArchivedExperiments()`, reordered live first, archived last, then cut by `--state` and by
   `--search` (a case-insensitive substring of the name or the label; both must hold) or reduced to one
   experiment with `locate` from `change.ts`, the lookup the write commands use, whose not-found error
-  (exit 3) lists the instance's experiment names. `--json` with a name or a filter parses the same
+  (exit 3) lists the instance's experiment names, the first 20 and then how many more, for every
+  command that looks an experiment up. `--json` with a name or a filter parses the same
   bytes and cuts the document's `experiments` list to the names that matched; without either it is
   the document untouched.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle

@@ -200,7 +200,7 @@ paywall-2025  [archived]
 experiment must match both. Nothing matching is not an error: it prints `paywall: 0 experiments` and
 exits 0. Any other state exits 64 and names the four. With an experiment name, `show` prints that
 experiment only (archived ones included); a name the instance does not hold exits 3 and lists the
-instance's experiment names. A name cannot be combined with `--state` or `--search` (exit 64).
+instance's experiment names (the first 20, then how many more). A name cannot be combined with `--state` or `--search` (exit 64).
 
 Each experiment shows its name, state (`draft`, `live`, `stopped` or `archived`), label, revision,
 unit, splits per arm, times and full history. The live experiment comes first; archived ones come

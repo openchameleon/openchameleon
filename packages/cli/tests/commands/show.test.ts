@@ -414,6 +414,20 @@ describe('show <instance> <experiment>', () => {
     )
   })
 
+  it('lists at most 20 names in the not-found message, then how many more', async () => {
+    const handle = await h.manage('big')
+    for (let i = 0; i < 23; i += 1) {
+      const name = `e${String(i).padStart(2, '0')}`
+      await handle.createExperiment({ name }, arm('control'), [arm('b')], [50, 50])
+    }
+    const out = await h.run('show', 'big', 'nope')
+    expect(out.code).toBe(3)
+    const listed = Array.from({ length: 20 }, (_, i) => `'e${String(i).padStart(2, '0')}'`)
+    expect(out.stderr).toBe(
+      `error: the instance 'big' has no experiment named 'nope' (it has ${listed.join(', ')} and 3 more) (NOT_FOUND)\n`,
+    )
+  })
+
   it('refuses a name together with a filter (exit 64)', async () => {
     await seedPaywall()
     const out = await h.run('show', 'paywall', 'old-one', '--state', 'stopped')
