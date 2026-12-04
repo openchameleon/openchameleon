@@ -151,7 +151,7 @@ describe('what every lifecycle command says when it cannot find its target', () 
       const out = await h.run(verb, 'paywall', 'nope', '--yes')
       expect(out.code).toBe(3)
       expect(out.stderr).toBe(
-        "error: the instance 'paywall' has no experiment named 'nope' (NOT_FOUND)\n",
+        "error: the instance 'paywall' has no experiment named 'nope' (it has 'old-one', 'draft-one', 'live-one', 'gone-one') (NOT_FOUND)\n",
       )
     },
   )

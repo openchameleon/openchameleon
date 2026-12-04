@@ -14,6 +14,10 @@ export interface Flags {
   readonly prefix?: string
   readonly operator?: string
   readonly label?: string
+  /** `show` only: keep the experiments in this state. */
+  readonly state?: string
+  /** `show` only: keep the experiments whose name or label contains this text. */
+  readonly search?: string
   /** `import` only. */
   readonly apply: boolean
   readonly fromBucket?: string
@@ -44,6 +48,8 @@ const OPTIONS = {
   prefix: { type: 'string' },
   operator: { type: 'string' },
   label: { type: 'string' },
+  state: { type: 'string' },
+  search: { type: 'string' },
   apply: { type: 'boolean' },
   'from-bucket': { type: 'string' },
   'from-prefix': { type: 'string' },
@@ -61,6 +67,8 @@ const NEEDS_VALUE = [
   'bucket',
   'endpoint',
   'operator',
+  'state',
+  'search',
   'from-bucket',
   'from-region',
   'from-endpoint',
@@ -103,6 +111,8 @@ export function parseArguments(argv: readonly string[]): Parsed {
     ...(values.prefix === undefined ? {} : { prefix: values.prefix }),
     ...(values.operator === undefined ? {} : { operator: values.operator }),
     ...(values.label === undefined ? {} : { label: values.label }),
+    ...(values.state === undefined ? {} : { state: values.state }),
+    ...(values.search === undefined ? {} : { search: values.search }),
     apply: values.apply === true,
     ...(values['from-bucket'] === undefined ? {} : { fromBucket: values['from-bucket'] }),
     ...(values['from-prefix'] === undefined ? {} : { fromPrefix: values['from-prefix'] }),

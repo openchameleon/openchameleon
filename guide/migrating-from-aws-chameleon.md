@@ -1345,7 +1345,7 @@ Runbooks and scripts that read the old bucket with the AWS CLI need the new layo
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `aws s3 ls s3://old/` to list instances                 | `openchameleon list` (instances, live experiment and label)                                                                           |
 | read `activeExperiment` from `<instance>/index.json`    | `openchameleon list`, or `openchameleon show <instance>` (live experiment first)                                                      |
-| read the experiments of an instance                     | `openchameleon show <instance>`; `--json` prints the stored document                                                                  |
+| read the experiments of an instance                     | `openchameleon show <instance>`; `--json` prints the stored document; `--state`, `--search` or a name narrow it                       |
 | read `archive.json`                                     | `openchameleon show <instance>`: archived experiments come last, marked `[archived]`                                                  |
 | edit `index.json` by hand to change the live experiment | `openchameleon activate`, `deactivate` or `swap`; never edit the document by hand                                                     |
 | check a file before creating an experiment              | `openchameleon validate <file>`: no store, no config file, writes nothing                                                             |

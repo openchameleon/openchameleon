@@ -61,6 +61,11 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     if (flags.label !== undefined && command.name !== 'update') {
       throw new UsageError('--label is only for update')
     }
+    for (const option of ['state', 'search'] as const) {
+      if (flags[option] !== undefined && command.name !== 'show') {
+        throw new UsageError(`--${option} is only for show`)
+      }
+    }
     if (command.name !== 'import') {
       const only = IMPORT_ONLY.find(([flag]) => flags[flag] !== undefined && flags[flag] !== false)
       if (only !== undefined) throw new UsageError(`--${only[1]} is only for import`)

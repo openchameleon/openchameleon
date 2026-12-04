@@ -46,7 +46,7 @@ src/
    ├─ parseArguments ───────────── bad flag ──► UsageError (64)
    ├─ --help / --version ───────── print (JSON with --json), exit 0
    ├─ findCommand(word) ────────── unknown (delete-instance too) ──► UsageError (64)
-   ├─ checkArguments ───────────── wrong count, --label on a command other than update, or a flag of import on any other command ──► UsageError (64)
+   ├─ checkArguments ───────────── wrong count, --label on a command other than update, --state or --search on a command other than show, or a flag of import on any other command ──► UsageError (64)
    ├─ command.run(context) ─────► { json, text, exitCode? }
    │     context.storage() ─ once ─► resolveTarget ─► warnings to stderr ─► io.storage(target) or createStorage(target)
    └─ print text (or json) on stdout, return exitCode ?? 0
@@ -68,12 +68,17 @@ src/
   `! CODE` in the second column, and a block headed `could not be read:` beneath the table gives each
   message, cut at 160 characters. A listing answer that is not a listing (a 200 page from a wrong
   endpoint) is the S3 adapter's `failed`: exit 4, no table.
-- **`show <instance>`**: refuses a bad name (`INVALID_NAME`), reads the document once through `pin()`
+- **`show <instance> [experiment]`**: refuses a bad `--state` (`UsageError`, before any read) and a name given with a filter, then refuses a bad name (`INVALID_NAME`), reads the document once through `pin()`
   and opens the handle on that copy (which maps every store and document problem to a
   `StartupError`). The stored bytes come from the same copy, so the text view, the archived list and
   `--json` never show two versions: not found is `NotFoundError` (exit 3), and for `--json` the bytes
   are parsed and printed with two-space indentation. The text view uses `getAllExperiments()` and
-  `getAllArchivedExperiments()`, reordered live first, archived last.
+  `getAllArchivedExperiments()`, reordered live first, archived last, then cut by `--state` and by
+  `--search` (a case-insensitive substring of the name or the label; both must hold) or reduced to one
+  experiment with `locate` from `change.ts`, the lookup the write commands use, whose not-found error
+  (exit 3) lists the instance's experiment names. `--json` with a name or a filter parses the same
+  bytes and cuts the document's `experiments` list to the names that matched; without either it is
+  the document untouched.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
   over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms, splits and unit is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
@@ -157,7 +162,7 @@ wrong shape, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--j
 `DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
 produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
 or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a
-wrong argument count, `--label` or a flag of `import` on a command other than the one that takes it, `update` with neither a file nor
+wrong argument count, `--label`, `--state`, `--search` or a flag of `import` on a command other than the one that takes it, `update` with neither a file nor
 `--label` or with both, an unreadable file or config). In `--json` an error is
 `{ "error": { code, message, exitCode, change? } }`; `change` is present only for a refused
 confirmation.

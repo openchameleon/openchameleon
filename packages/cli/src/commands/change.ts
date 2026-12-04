@@ -206,9 +206,11 @@ export async function snapshotOf(context: Context, instance: string): Promise<Sn
 export function locate(experiments: readonly Listed[], instance: string, name: string): Listed {
   const found = experiments.find((experiment) => experiment.name === name)
   if (found === undefined) {
+    const names = experiments.map((experiment) => `'${safe(experiment.name)}'`)
     throw new NotFoundError(
       'NOT_FOUND',
-      `the instance '${instance}' has no experiment named '${name}'`,
+      `the instance '${instance}' has no experiment named '${name}'` +
+        (names.length === 0 ? ' (it has no experiments)' : ` (it has ${names.join(', ')})`),
     )
   }
   return found

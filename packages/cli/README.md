@@ -86,7 +86,7 @@ lives:
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                      |
 | `openchameleon list`                                  | the instances in the store, each with its live experiment and that experiment's label                                |
-| `openchameleon show <instance>`                       | every experiment of one instance, live first and archived last; `--json` prints the stored document                  |
+| `openchameleon show <instance> [experiment]`          | the experiments of one instance, live first and archived last, or one by name; `--state` and `--search` filter       |
 | `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                 |
 | `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                   |
 | `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label alone (`--label <text>`, no file) |
@@ -100,7 +100,8 @@ lives:
 
 Global options: `--config <path>`, `--env <name>`, `--bucket <name>`, `--endpoint <url>`,
 `--prefix <path>`, `--operator <name>`, `--yes`, `--json`, `-h`/`--help` and `-v`/`--version`; and
-`--label <text>`, which only `update` takes, and the flags only `import` takes
+`--label <text>`, which only `update` takes, `--state <state>` and `--search <text>`, which only `show` takes
+([below](#show)), and the flags only `import` takes
 ([below](#importing-an-aws-chameleon-bucket)). `--operator` is the name recorded in an experiment's
 history by every command that changes one, and `--yes` skips the confirmation of a change that needs
 one; the read commands accept both and ignore them.
@@ -181,10 +182,32 @@ paywall-2025  [archived]
     2026-03-01T10:00:00.000Z  archive  revision 1
 ```
 
+```sh
+$ openchameleon show paywall --state live --search paywall --env production
+paywall: 1 experiment
+
+paywall-2026  [live]  Paywall test, 2026
+  ...
+$ openchameleon show paywall paywall-2025 --env production
+paywall: 1 experiment
+
+paywall-2025  [archived]
+  ...
+```
+
+`--state <live|draft|stopped|archived>` keeps only the experiments in that state, and
+`--search <text>` keeps those whose name or label contains the text, ignoring case. Give both and an
+experiment must match both. Nothing matching is not an error: it prints `paywall: 0 experiments` and
+exits 0. Any other state exits 64 and names the four. With an experiment name, `show` prints that
+experiment only (archived ones included); a name the instance does not hold exits 3 and lists the
+instance's experiment names. A name cannot be combined with `--state` or `--search` (exit 64).
+
 Each experiment shows its name, state (`draft`, `live`, `stopped` or `archived`), label, revision,
 unit, splits per arm, times and full history. The live experiment comes first; archived ones come
 last and carry the `[archived]` mark. `openchameleon show paywall --json` prints the stored
-document itself, formatted over several lines (documents are stored compact). `show` reads the
+document itself, formatted over several lines (documents are stored compact). With an experiment
+name, `--state` or `--search`, `--json` prints the same document with only its `experiments` list
+narrowed to the matches (empty when none match), so a script parses one shape. `show` reads the
 document once, so everything it prints comes from one version.
 
 An instance with no document exits with code 3. An instance name must be 1 to 64 characters of
@@ -618,14 +641,14 @@ value and never carries a raw one.
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                                                                                                                                                                  |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | success                                                                                                                                                                                                                                                                                                                                  |
-| 1    | refused: the input broke a rule (`ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                  |
-| 2    | a conflict: someone else wrote first (`ConflictError`); only a command that writes can give it. Nothing was applied: run it again                                                                                                                                                                                                        |
-| 3    | not found (`NotFoundError`): an instance with no document, or an experiment that is not in the instance                                                                                                                                                                                                                                  |
-| 4    | the store could not be used (`StartupError`, `StorageError`): unreachable (a timeout included), access refused, an answer that is not an S3 listing, a document that is invalid or too large when the command opens the instance (at startup or in `list`, as `INVALID_DOCUMENT`), or an `init` probe the store failed                   |
-| 64   | wrong usage: an unknown command or option, a missing or extra argument, a config file that is missing, malformed or holds credentials, `--label` on a command that is not `update` (or a flag of `import` on any other command), `update` with neither a file nor `--label` or with both, an `import` with the wrong set of source flags |
+| Code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | success                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 1    | refused: the input broke a rule (`ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                                                                                                                                                                                   |
+| 2    | a conflict: someone else wrote first (`ConflictError`); only a command that writes can give it. Nothing was applied: run it again                                                                                                                                                                                                                                                                                                                                                                         |
+| 3    | not found (`NotFoundError`): an instance with no document, or an experiment that is not in the instance                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 4    | the store could not be used (`StartupError`, `StorageError`): unreachable (a timeout included), access refused, an answer that is not an S3 listing, a document that is invalid or too large when the command opens the instance (at startup or in `list`, as `INVALID_DOCUMENT`), or an `init` probe the store failed                                                                                                                                                                                    |
+| 64   | wrong usage: an unknown command or option, a missing or extra argument, a `--state` that is not `live`, `draft`, `stopped` or `archived`, `--state` or `--search` on a command that is not `show` (or together with an experiment name), a config file that is missing, malformed or holds credentials, `--label` on a command that is not `update` (or a flag of `import` on any other command), `update` with neither a file nor `--label` or with both, an `import` with the wrong set of source flags |
 
 A defect in the tool itself (`UNEXPECTED`) exits 1. When several instances of a `list` fail, the exit
 code is the highest of theirs. [`import`](#importing-an-aws-chameleon-bucket) has its own list of what each code means for it.
