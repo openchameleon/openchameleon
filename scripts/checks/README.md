@@ -68,10 +68,6 @@ Asserts, over every Markdown file in the repository:
 Plus a scope assertion: if it reads fewer files than it should, it fails, because a checker that
 silently reads nothing is worse than none.
 
-A file in the overlay folder the public cut copies over the tree (it exists only in the private repository) is
-checked as the file it becomes: its relative links resolve from the path it lands at, not from the overlay folder.
-The overlay's own top `README.md` is an ordinary page.
-
 Example: a link to `03-assignment.md` with the anchor `#salt-lifecycle` passes, because that
 file has a heading "Salt lifecycle"; the anchor `#salt-life-cycle` fails with `broken anchor`.
 
@@ -218,7 +214,7 @@ reads it. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
 every README under `notes/` from the opening rule; the same path with no scope file is judged like any README.
 The scope file must be tracked: `git add` it, or an untracked copy is reported as an error.
 
-The doc checks and the release test read tracked files, so they need a git repository: a bare extracted copy fails closed with `not inside a git repository`. The cut's replayed output is a git repository; a folder made by `make-public-tree` needs `git init && git add -A` first.
+The doc checks and the release test read tracked files, so they need a git repository: a bare extracted copy fails closed with `not inside a git repository`. A folder copied out of a clone without its `.git` folder needs `git init && git add -A` first.
 
 ## gates.py
 

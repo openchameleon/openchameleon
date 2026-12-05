@@ -36,25 +36,6 @@ BASE_DIRS = ("scripts",)
 # repository's docs.
 SKIP = {".git", ".worktrees", ".scratch", "node_modules", "dist", "coverage"}
 
-# The cut copies every file under this folder over the file at the same path in the public tree (the top
-# README.md is this folder's own page, and README.public.md becomes the root README.md), so a link in one
-# of them is written for, and resolved from, the place the file lands.
-OVERLAY = "scripts/cut/public"
-
-
-def link_base(rel: Path) -> Path:
-    """The folder a document's relative links resolve from: its own, unless it is an overlay file, whose
-    links resolve from the place the cut puts it."""
-    parts = rel.as_posix().split("/")
-    prefix = OVERLAY.split("/")
-    if parts[: len(prefix)] != prefix or rel.as_posix() == f"{OVERLAY}/README.md":
-        return ROOT / rel.parent
-    landing = parts[len(prefix):]
-    if landing == ["README.public.md"]:
-        landing = ["README.md"]
-    return (ROOT.joinpath(*landing)).parent
-
-
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 EXTERNAL = re.compile(r"^(https?:|mailto:|#|<)")
 HEADING = re.compile(r"^(#{1,6}) +(.+?) *#* *$")
@@ -129,7 +110,7 @@ def main() -> int:
     for path in docs():
         seen += 1
         rel = path.relative_to(ROOT)
-        base = link_base(rel)
+        base = ROOT / rel.parent
         for n, line in enumerate(path.read_text().splitlines(), 1):
             for raw in LINK.findall(line):
                 raw = raw.split()[0].strip()

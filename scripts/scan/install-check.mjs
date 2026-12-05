@@ -2,7 +2,7 @@
  * Clean-room install check: pack every publishable package under `<dir>/packages`, install the tarballs in a
  * fresh temporary folder outside the repository, and import and require every entry from there.
  *
- *   node scripts/cut/install-check.mjs <dir>
+ *   node scripts/scan/install-check.mjs <dir>
  *
  * It is what a consumer's `npm install` does, so it catches what the workspace links of `scripts/smoke.mjs`
  * hide: a file missing from the tarball, an exports map pointing at nothing, a dependency that does not
@@ -47,7 +47,7 @@ export function installCheck(root) {
   const failures = []
   const packages = publishablePackages(root)
   if (packages.length === 0) return ['no publishable package found: nothing to install']
-  const work = mkdtempSync(join(tmpdir(), 'cut-install-'))
+  const work = mkdtempSync(join(tmpdir(), 'install-check-'))
   try {
     if (realpathSync(work).startsWith(realpathSync(root) + sep))
       return ['the temporary folder is inside the folder under test']

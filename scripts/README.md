@@ -2,11 +2,11 @@
 
 Status: implemented; living.
 
-The scripts someone runs from the repository root. Three things live here: `smoke.mjs`, the release
+The scripts someone runs from the repository root. Four things live here: `smoke.mjs`, the release
 scripts (`check-release.mjs`, `audit-release.mjs`, `verify-tarballs.mjs`, `verify-published.mjs` and
-`changelog-section.mjs`), both described below, and the doc and package checks in
-[checks/](checks/README.md), which have their own README. Two of them
-(`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` does, and run after it.
+`changelog-section.mjs`), both described below, the doc and package checks in
+[checks/](checks/README.md), and the by-hand scans in [scan/](scan/README.md), which each have their own README. Two of the
+checks (`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` does, and run after it.
 
 ## Table of contents
 
@@ -79,9 +79,9 @@ Figure — where each script runs (expected; the order is the order in release.y
 | `verify-tarballs.mjs`   | `verify` job, `--require-extra --from <dir>`                  | reads every byte of the packed tarballs: private keys, AWS, npm and GitHub tokens, absolute home paths, links into the private tree, bare internal citations, and the private needles. `--from` scans the tarballs in a folder and fails on a missing or an extra one; without it, the script packs each package itself                                                                                                                                      |
 | `verify-published.mjs`  | `github-release` job, after the publish                       | reads `registry.npmjs.org`: the set published equals the declared set, each version resolves, each carries a provenance attestation                                                                                                                                                                                                                                                                                                                          |
 | `changelog-section.mjs` | `verify` (before the publish) and `github-release`            | prints the `## [<version>]` section of the root `CHANGELOG.md`; a missing or empty section, or one over the size cap, fails                                                                                                                                                                                                                                                                                                                                  |
-| `cut/`                  | `pnpm check:cut <dir>`, by hand before the public cut         | the leak scan of the cut's folder and history, the pull request text scan and the clean-room install; see [`cut/README.md`](cut/README.md). Not in `pnpm check` or CI on this private repository                                                                                                                                                                                                                                                             |
+| `scan/`                 | by hand: `node scripts/scan/<tool>.mjs`                       | a leak scan of a folder or a repository's history, a scan of pull request text and a clean-room install of the packed tarballs; see [`scan/README.md`](scan/README.md). Not in `pnpm check` or CI                                                                                                                                                                                                                                                            |
 
-`verify-tarballs.mjs` also takes `--root <dir>` (pack another folder's packages) and `--cut` (add the email, old repository URL and private document name rules). The inventory of everything that already guarded the cut, and what `cut/` added, is in [`cut/README.md`](cut/README.md).
+`verify-tarballs.mjs` also takes `--root <dir>` to pack another folder's packages.
 
 ### How they relate to the checks in `checks/`
 
@@ -147,18 +147,11 @@ here had none: `node --test` files run by `pnpm test:release` (a gate in `pnpm c
 They cover every script's decision logic with real `pnpm audit` output as fixtures in
 `tests/scripts/fixtures/`, the changelog-section extractor, the tag, lockstep and environment checks, the tarball scan on made-up tarballs, the shape and step order of
 `release.yml`, a detector for release claims that are false about this pipeline across the release docs, and
-a scan of tracked files for private pointers. That scan reads each file as the public cut will publish it, and
-asks the cut tool (`make-public-tree.mjs`) rather than re-implementing it: a path the cut's overlay folder (see `scripts/cut/README.md`) replaces is scanned as the overlay's version (the overlay's `README.public.md` as the root
-`README.md`, and a file the overlay only adds at its own path), `package.json` has the commands that name a removed
-path dropped, and a symbolic link is scanned by its link text, never by the file it points to. The scan can skip the pointer needles in the paths of `PRE_CUT` (in `tests/scripts/pointer-scan.mjs`); the list is
-empty, because the agent-rules file, its last entry, is scanned as the overlay's public `AGENTS.md`. An entry must still
-match a pointer, so a left-over one is reported as a stale exemption. A path the cut removes (the paths in
-its manifest, the manifest, and the overlay folder itself) is scanned for credentials alone, because its subject is
-the private tree. Credentials are scanned in every path, and in the paths the cut keeps the home-path and
-private-name needles run too. `tests/scripts/public-pointers-published.test.mjs` proves the reading on a made-up
-repository: an overlay file with a pointer fails though the file it replaces is clean, a tracked pointer the overlay
-replaces with a clean version passes, and a link whose target holds a pointer passes while a link whose text is a
-pointer fails.
+a scan of tracked files for private pointers. That scan reads every tracked file line by line, a symbolic link by its
+link text and never by the file it points to, and skips the lockfile and any file holding a NUL byte. Credentials, home
+paths, pointers into a private tree and private names are all hits in every file. `tests/scripts/pointer-scan.test.mjs`
+proves the reading on a made-up repository. `tests/scripts/fixtures/known-pointers.json` may list a line to be fixed, matched
+exactly; it is empty, and an entry that no longer matches a line fails the test.
 The text the rules flag is
 built at run time in `tests/scripts/planted.mjs`, so no test file holds it whole.
 

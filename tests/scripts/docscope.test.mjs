@@ -33,7 +33,6 @@ function setup(files) {
   rmSync(join(repo, 'y'), { recursive: true, force: true })
   rmSync(join(repo, 'plans'), { recursive: true, force: true })
   rmSync(join(repo, 'guide'), { recursive: true, force: true })
-  rmSync(join(repo, 'scripts/cut'), { recursive: true, force: true })
   for (const [rel, text] of Object.entries(files)) put(rel, text)
   git('add', '-A')
 }
@@ -115,24 +114,6 @@ test('links.py takes its literal-path folders from the scope, and fails on an in
   const bad = run('links.py')
   assert.equal(bad.status, 1)
   assert.match(bad.stdout, /scope error\s+doc-checks-scope.json: unknown key/)
-})
-
-test('links.py resolves an overlay file from the path the cut puts it at', () => {
-  const base = {
-    'scripts/checks/README.md': '# c\n',
-    'scripts/cut/public/README.md': '# o\n',
-    'guide/usage.md': '# u\n',
-    'a.md': '#a\n',
-    'b.md': '#b\n',
-  }
-  setup({ ...base, 'scripts/cut/public/AGENTS.md': '[u](guide/usage.md)\n' })
-  assert.equal(run('links.py').status, 0, 'a link written for the tree root resolves')
-  setup({ ...base, 'scripts/cut/public/AGENTS.md': '[u](guide/ghost.md)\n' })
-  const broken = run('links.py')
-  assert.equal(broken.status, 1)
-  assert.match(broken.stdout, /broken link\s+scripts\/cut\/public\/AGENTS.md:1 -> guide\/ghost.md/)
-  setup({ ...base, 'scripts/cut/public/README.md': '[u](guide/usage.md)\n' })
-  assert.equal(run('links.py').status, 1, 'the overlay README is an ordinary page: its own folder')
 })
 
 test('with git absent from the PATH a check reports a scope error, not a traceback', () => {

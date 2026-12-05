@@ -20,16 +20,14 @@
  * it matched. `--require-extra` refuses to pass when neither source supplies a needle; the release job sets it,
  * so a missing secret stops the release instead of quietly scanning less.
  *
- * Cut mode. `--root <dir>` packs the packages under `<dir>/packages` (a folder made for the public cut) instead of
- * this repository's, and `--cut` adds the extra rules `CUT_NEEDLES` holds (email addresses, the old owner's
- * repository URL, names of the private documents). The private needles are always read from THIS repository's
- * checkout, never from `<dir>`: a cut folder never carries them. `scripts/cut/` runs it this way.
+ * `--root <dir>` packs the packages under `<dir>/packages` instead of this repository's. The private needles are
+ * always read from THIS repository's checkout, never from `<dir>`.
  *
  * `--from <dir>` scans the tarballs already in `<dir>` instead of packing: the release workflow packs once and
  * scans those very files, which it then uploads and publishes, so what was scanned is what ships. The folder must
  * hold exactly one tarball for each publishable package: a missing or an extra one fails.
  *
- * Usage: node scripts/verify-tarballs.mjs [--require-extra] [--root <dir>] [--cut] [--from <dir>]
+ * Usage: node scripts/verify-tarballs.mjs [--require-extra] [--root <dir>] [--from <dir>]
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -73,25 +71,6 @@ export const NEEDLES = [
     re: /\b(?:gap|finding|ADR|PRD)[ -]?#?\s*[A-Z]?\d+\b|\b[\w-]+-strategy\s+T\d+\b/i,
   },
   { name: 'reference to a private rules document', re: new RegExp(`\\b${RULES_DOC}\\b`, 'i') },
-]
-
-/**
- * Extra rules for a folder made for the public cut, applied with `--cut` (and by `scripts/cut/`). They are not in
- * `NEEDLES` because this private repository legitimately holds them until the cut rewrites them.
- */
-export const CUT_NEEDLES = [
-  // Any address except a GitHub noreply, an SSH git remote, and the reserved names (the `.test`, `.invalid`,
-  // `.example` and `.localhost` top-level domains and `example.com`, `.net` and `.org`, with any subdomain).
-  {
-    name: 'email address',
-    re: /\b(?!git@(?:github|gitlab|bitbucket)\.)[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*(?:users\.noreply\.github\.com|example\.(?:com|org|net)|example|localhost|test|invalid)(?![\w-]|\.[A-Za-z0-9]))[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/,
-  },
-  // The repository's old, private home. The public one lives under its own organisation.
-  { name: 'old owner repository URL', re: /github\.com[/:]sharvilk\/openchameleon/i },
-  // The private tree by name, with or without the trailing slash `NEEDLES` requires.
-  { name: 'private documentation folder', re: /docs[\\/]internal\b/i },
-  // The private documents that carry no number; the numbered ones are matched by `NEEDLES`.
-  { name: 'private document name', re: /\b(?:PRD|DECISIONS|PROGRESS-NARRATIVE)\.md\b/ },
 ]
 
 /**
@@ -241,7 +220,6 @@ function main(argv) {
     console.log(`verify-tarballs: ${extra.length} private needle(s) loaded`)
   }
 
-  if (argv.includes('--cut')) extra = [...CUT_NEEDLES, ...extra]
   const packages = publishablePackages(root)
   if (packages.length === 0) {
     console.error(
