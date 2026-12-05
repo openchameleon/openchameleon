@@ -10,6 +10,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-04
+
 ### Added
 
 First release of OpenChameleon, for Node.js 22 or later: an open-source, server-side A/B/n experimentation library, an Amazon S3
