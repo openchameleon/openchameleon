@@ -16,8 +16,9 @@ import { URL } from 'node:url'
  */
 export const SCAN_NEEDLES = [
   // Any address except a GitHub noreply (the per-user form, and exactly `noreply@github.com`, the committer
-  // GitHub records on a squash merge, not a longer host that starts with it), an SSH git remote, and the reserved names (the `.test`, `.invalid`, `.example`
-  // and `.localhost` top-level domains and `example.com`, `.net` and `.org`, with any subdomain).
+  // GitHub records on a squash merge, not a longer host that starts with it), an SSH git remote, and the
+  // reserved names (the `.test`, `.invalid`, `.example` and `.localhost` top-level domains and `example.com`,
+  // `.net` and `.org`, with any subdomain).
   {
     name: 'email address',
     re: /\b(?!git@(?:github|gitlab|bitbucket)\.|noreply@github\.com(?![\w-]|\.[A-Za-z0-9]))[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*(?:users\.noreply\.github\.com|example\.(?:com|org|net)|example|localhost|test|invalid)(?![\w-]|\.[A-Za-z0-9]))[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/,
