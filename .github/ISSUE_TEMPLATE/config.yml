@@ -1,0 +1,13 @@
+# Force the structured forms above (no blank issues), route questions to Discussions, and route the one thing that
+# does not belong in a public issue tracker. GitHub requires absolute URLs here, so they carry the repo's home.
+#
+# The Discussions entry needs Discussions turned on in the repo settings: if it is ever turned off, remove the entry
+# in the same change, because a link to a disabled tab sends anyone with a question to a 404.
+blank_issues_enabled: false
+contact_links:
+  - name: A question, or an idea to talk through
+    url: https://github.com/openchameleon/openchameleon/discussions
+    about: Ask in Discussions, so the answer helps the next person too.
+  - name: Security report (private)
+    url: https://github.com/openchameleon/openchameleon/security/advisories/new
+    about: Report a vulnerability privately, as SECURITY.md describes. Never open a public issue for it.

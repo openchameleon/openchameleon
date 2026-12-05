@@ -2,8 +2,9 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` implemented; `release.yml` written and linted with actionlint; Living. **Scope:**
-`.github/workflows/`, the runners it uses, the gates it runs and the release workflow.
+**Status:** `ci.yml` implemented; `codeql.yml` written and linted with actionlint; `release.yml` written and linted with
+actionlint; Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the code-scanning workflow and the
+release workflow.
 
 ## Table of contents
 
@@ -12,6 +13,7 @@ What runs on every pull request and every push to `main`, where it runs, and how
 - [Where it runs](#where-it-runs)
 - [Test parallelism](#test-parallelism)
 - [Changing it](#changing-it)
+- [codeql.yml](#codeqlyml)
 - [release.yml](#releaseyml)
   - [The pipeline](#the-pipeline)
   - [Jobs, permissions and why](#jobs-permissions-and-why)
@@ -86,8 +88,8 @@ that mapping first.
   `pnpm check` and CI never drift apart.
 - **A new job** runs on `ubuntu-latest` and has a `timeout-minutes`; never a self-hosted runner.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
-- **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in both
-  workflows. To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
+- **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
+  workflow. To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
   following an annotated tag to its commit with `git/tags/<sha>`), pick a release at least two weeks
   old, change SHA and comment together.
 - **Lint a workflow change** with [actionlint](https://github.com/rhysd/actionlint) before pushing:
@@ -95,6 +97,37 @@ that mapping first.
   CI gate: it cannot be installed from npm, and a CI step that downloads a binary would add an
   unpinned-by-us download to the job that guards the supply chain, for files that change a few times
   a year. Revisit if a workflow change ever ships a lint error.
+
+## codeql.yml
+
+Static analysis of the repository's TypeScript and JavaScript with CodeQL, reported as code-scanning alerts on the
+repository's **Security** tab. It is separate from `ci.yml` because it needs no Node.js, no pnpm and no install, and because its
+one write permission belongs to its own job.
+
+```text
+Figure — one CodeQL run (expected)
+
+ push to main ─┐
+ pull request ─┼─► analyze (javascript-typescript) ─► init (build-mode: none) ─► analyze ─► alerts on the Security tab
+ Monday 04:23 ─┘     contents: read · security-events: write · actions: read
+```
+
+- **When it runs:** on every push to `main`, on every pull request, and weekly (Monday, 04:23 UTC), so a query update that
+  follows a new advisory is run against an unchanged `main` too.
+- **Permissions:** the workflow grants `contents: read` only. The one job, `analyze`, names its own three, because a job's
+  permissions replace the workflow's: `contents: read` to read the code, `security-events: write` to upload the findings, and
+  `actions: read` to read the workflow runs the results are reported against. No other job exists to hold the write permission.
+- **What it analyses:** `javascript-typescript`, from source, with `build-mode: none` (there is no build to run), under the
+  default query suite and over the whole checkout, tests included. If the first results show tests or fixtures reporting false
+  positives, narrow it with a `paths-ignore` entry in the `config` input of the `init` step, and say why in the comment beside it.
+- **Concurrency:** one run per workflow, event and ref; a newer run cancels an older one on a pull request branch and never on
+  `main`.
+- **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
+  SHA with its version in a comment. Both `codeql-action` steps must move together.
+- **Tested:** `tests/scripts/codeql-dependabot.test.mjs` asserts the triggers, that only the `analyze` job holds
+  `security-events: write`, the pins, and that `.github/dependabot.yml` never groups a major update with minor and patch ones.
+- **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
+  reports only on the changed lines.
 
 ## release.yml
 
