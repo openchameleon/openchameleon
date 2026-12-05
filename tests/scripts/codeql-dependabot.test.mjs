@@ -53,9 +53,17 @@ describe('codeql workflow', () => {
   })
 
   test('every action is pinned to a full commit SHA with its version in a comment', () => {
-    const lines = RAW.split('\n').filter((l) => /^\s*- uses: /.test(l))
-    assert.equal(lines.length, 3)
-    for (const l of lines) assert.match(l, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l)
+    const lines = RAW.split('\n')
+    const uses = Object.values(wf.jobs).flatMap((j) =>
+      (j.steps ?? []).map((s) => s.uses).filter(Boolean),
+    )
+    assert.equal(uses.length, 3, 'checkout, init and analyze')
+    for (const u of uses) {
+      assert.match(u, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${u} is not pinned to a full commit SHA`)
+      const line = lines.find((l) => l.includes(u))
+      assert.ok(line, `no raw line for ${u}`)
+      assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$/, `${u} lacks a version comment`)
+    }
   })
 
   test('init and analyze are pinned to the same commit', () => {
@@ -75,10 +83,27 @@ describe('codeql workflow', () => {
 describe('dependabot', () => {
   const db = parse(readFileSync(join(ROOT, '.github/dependabot.yml'), 'utf8'))
 
-  test('lists npm and github-actions, monthly', () => {
+  test('lists npm and github-actions, monthly, with the limits and cooldown', () => {
     const ecosystems = db.updates.map((u) => u['package-ecosystem']).sort()
     assert.deepEqual(ecosystems, ['github-actions', 'npm'])
-    for (const u of db.updates) assert.equal(u.schedule.interval, 'monthly')
+    for (const u of db.updates) {
+      assert.equal(u.schedule.interval, 'monthly')
+      assert.equal(u['open-pull-requests-limit'], 5)
+      assert.equal(u.cooldown['default-days'], 7)
+    }
+  })
+
+  test('the two ignore rules stay', () => {
+    const npm = db.updates.find((u) => u['package-ecosystem'] === 'npm')
+    assert.deepEqual(npm.ignore, [
+      { 'dependency-name': 'typescript', versions: ['>=6.1.0'] },
+      { 'dependency-name': '@types/node', 'update-types': ['version-update:semver-major'] },
+    ])
+  })
+
+  test('github-actions names its directories as a list, so a group spans them as documented', () => {
+    const actions = db.updates.find((u) => u['package-ecosystem'] === 'github-actions')
+    assert.deepEqual(actions.directories, ['/'])
   })
 
   test('a major update is never grouped with minor and patch updates', () => {

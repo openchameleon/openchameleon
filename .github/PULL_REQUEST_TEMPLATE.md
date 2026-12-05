@@ -11,7 +11,7 @@
 - [ ] `pnpm check` is green locally (every gate; CI runs the same ones)
 - [ ] Docs updated in the same change (see [CONTRIBUTING → Documentation](https://github.com/openchameleon/openchameleon/blob/main/CONTRIBUTING.md#documentation)):
       the README beside the module, the guides, and `ROADMAP.md` where it applies
-- [ ] Changes what a package ships (its `src/`, its `README.md` or a published field of its `package.json`)? A changeset from
+- [ ] Changes what a package ships (its built code under `src/`, not a Markdown file there; its `README.md`, `LICENSE` or `NOTICE`; its `tsup.config.*`; or a published field of its `package.json`)? A changeset from
       `pnpm changeset` records the bump (below 1.0 a breaking change is a minor), and `CHANGELOG.md` has an entry under
       `## [Unreleased]`; a change to tests, docs outside the packages, CI or scripts needs neither
 - [ ] Adds or changes a public export, the stored document format, the assignment function or a dependency? Say so in

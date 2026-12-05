@@ -88,7 +88,7 @@ that mapping first.
   `pnpm check` and CI never drift apart.
 - **A new job** runs on `ubuntu-latest` and has a `timeout-minutes`; never a self-hosted runner.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
-- **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in both
+- **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
   workflow. To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
   following an annotated tag to its commit with `git/tags/<sha>`), pick a release at least two weeks
   old, change SHA and comment together.

@@ -51,7 +51,8 @@ checked here):
 
 - Where the AWS credentials come from. `newClient` passes none, so the SDK finds them its own way (environment, a profile, or a
   role), which for a role can mean a request to the cloud provider's metadata or token service.
-- What headers each request carries, such as the SDK's user-agent string. OpenChameleon adds none of its own.
+- What headers each request carries, such as the SDK's user-agent string. OpenChameleon adds none of its own, except one option: when you set `expectedBucketOwner` (the bucket owner's account id), it is
+  sent as `ExpectedBucketOwner` on every request (`packages/s3/src/s3-adapter.ts`, the option's doc comment and its use).
 
 The command line refuses an endpoint that holds a user name or password and warns on one that is not HTTPS and not on this
 machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`).
@@ -69,7 +70,7 @@ machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`
   holds no user data (`packages/openchameleon/src/storage/README.md`, "The probe key").
 - **In memory**, the last good copy of each document, which is how a request is answered with no I/O.
 - **On local disk**, by the file adapter, the same documents in the folder you name, with short-lived `.lock` and temporary
-  files beside them while a write is in progress (`packages/openchameleon/src/storage/file-adapter.ts`, and the write sequence
+  files beside them while a write is in progress. A crash can leave a hidden temporary file, or a `.<name>.json.lock.stale-<id>` copy of a lock, which the next write of that document removes once it is 10 seconds old (`packages/openchameleon/src/storage/file-adapter.ts`, and the write sequence
   in `packages/openchameleon/src/storage/README.md`); and, by the command line's `import --map <path>`, two local files
   (`<path>.json` and `<path>.csv`) that map the old experiment, arm and instance names and ids to the new ones
   (`packages/cli/src/commands/import.ts`, `packages/cli/src/import/report.ts`, `mapJson`). They hold experiment names, not user
@@ -106,10 +107,13 @@ results and questions to standard output and standard error.
 ## This repository
 
 - **The repository holds no site, no analytics script and no tracking.** Its documents are Markdown, and nothing in its
-  workflows sends data to a service other than GitHub and, for a release, the npm registry.
+  workflows sends data to a service other than GitHub and, for a release, the npm registry and the public Sigstore services.
 - **The workflows** (`.github/workflows/`) are `ci.yml` (build and test), `codeql.yml` (code scanning, results kept in this
   repository's Security tab) and `release.yml` (publishes the packages to the npm registry from a tag, after a maintainer
-  approves it). The one secret the build reads beyond the token GitHub provides, `LEAK_SCAN_EXTRA`, holds search terms for the
+  approves it; it publishes with `npm publish --provenance` and holds `id-token: write`, so npm sends a signed provenance
+  attestation about the build, through the public Sigstore services (its certificate authority and transparency log), where
+  it is public: the statement says which repository, commit and workflow built the tarballs, and holds no user data
+  (`.github/workflows/release.yml`, the `publish` job)). The one secret the build reads beyond the token GitHub provides, `LEAK_SCAN_EXTRA`, holds search terms for the
   scan that keeps private pointers out of public files; it is not sent anywhere.
 - **GitHub** handles what you post here (issues, pull requests, discussions, reports) under its own terms; keep a report free of
   real user ids, document contents, bucket names and credentials, and report a vulnerability privately as
