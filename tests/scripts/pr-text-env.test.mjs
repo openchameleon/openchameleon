@@ -6,6 +6,7 @@
  */
 import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,7 +15,8 @@ import { fileURLToPath } from 'node:url'
 import { SCAN_RULES } from '../../scripts/scan/lib.mjs'
 import {
   environmentTexts,
-  parseCommits,
+  parseCommit,
+  parseCommitBatch,
   scanTexts,
   withoutBotTrailers,
 } from '../../scripts/scan/pr-text-scan.mjs'
@@ -158,12 +160,12 @@ describe('--env mode: what is read', () => {
   })
 
   test('the places read: title, body, branch name, and each commit message, author and committer', () => {
-    const texts = environmentTexts(
-      inputs({ base: 'b', head: 'h' }),
-      parseCommits(
-        ['a'.repeat(40), 'A', 'a@x.test', 'C', 'c@x.test', 'subject'].join('\u001f') + '\0',
+    const texts = environmentTexts(inputs({ base: 'b', head: 'h' }), [
+      parseCommit(
+        'a'.repeat(40),
+        'tree x\nauthor A <a@x.test> 1 +0000\ncommitter C <c@x.test> 1 +0000\n\nsubject\n',
       ),
-    )
+    ])
     assert.deepEqual(
       texts.map((t) => t.where),
       [
@@ -236,10 +238,12 @@ describe('--env mode: each rule fires', () => {
     assert.ok(!out(r).includes('zz-hidden-repo-delta'))
   })
 
-  test('the squash-merge committer and a dependency bot trailer do not fire', () => {
+  const BOT = `Signed-off-by: dependabot[bot] <${mail('support', 'github.com')}>`
+
+  test('the squash-merge committer and the exact Dependabot trailer in the final block do not fire', () => {
     const repo = repoWith([
       {
-        message: `Bump a thing\n\nSigned-off-by: dependabot[bot] <${mail('support', 'github.com')}>`,
+        message: `Bump a thing\n\nBumps a from 1 to 2.\n\n${BOT}`,
         committer: 'noreply@github.com',
       },
     ])
@@ -247,15 +251,57 @@ describe('--env mode: each rule fires', () => {
     assert.equal(r.status, 0, out(r))
   })
 
-  test('only a named bot trailer is removed: another trailer with an address is still scanned', () => {
-    const bot = `Signed-off-by: dependabot[bot] <${mail('support', 'github.com')}>`
-    assert.equal(withoutBotTrailers(`subject\n\n${bot}\n`), 'subject\n\n')
+  test('the bot name with another address is reported: an email and a key-like token', () => {
+    for (const [value, rule] of [
+      [WORK_EMAIL, 'email address'],
+      [AWS_KEY, 'AWS access key id'],
+    ]) {
+      for (const verb of ['Signed-off-by', 'Co-authored-by']) {
+        const repo = repoWith([
+          { message: `Bump a thing\n\nBumps a.\n\n${verb}: dependabot[bot] <${value}>` },
+        ])
+        const r = run(repo.dir, inputs(repo))
+        assert.equal(r.status, 1, `${verb} ${rule}: ${out(r)}`)
+        assert.ok(out(r).includes(`${rule}: 1 place(s)`), out(r))
+      }
+    }
+  })
+
+  test('the known trailer outside the final trailer block is scanned', () => {
+    for (const message of [
+      `subject\n\nnote\n${BOT}\nmore text\n`,
+      `subject\n\n${BOT}\n\nA closing paragraph.\n`,
+      `subject\n${BOT}\n`,
+      `${BOT}\n`,
+      `subject\n\nprose line\n${BOT}\n`,
+    ])
+      assert.equal(withoutBotTrailers(message), message, JSON.stringify(message))
+    const repo = repoWith([{ message: `subject\n\nnote\n${BOT}\nmore text` }])
+    const r = run(repo.dir, inputs(repo))
+    assert.equal(r.status, 1, out(r))
+    assert.match(r.stderr, /email address: 1 place/)
+  })
+
+  test('the exact trailer in the final block is removed, with `\\n` or `\\r\\n` line ends and other trailers kept', () => {
+    assert.equal(withoutBotTrailers(`subject\n\nbody\n\n${BOT}\n`), 'subject\n\nbody\n')
+    assert.equal(withoutBotTrailers(`subject\r\n\r\nbody\r\n\r\n${BOT}\r\n`), 'subject\n\nbody\n')
+    assert.equal(
+      withoutBotTrailers(`subject\n\nbody\n\nChange-Id: 1\n${BOT}\n`),
+      'subject\n\nbody\n\nChange-Id: 1',
+    )
     for (const line of [
       `Signed-off-by: someone-else[bot] <${WORK_EMAIL}>`,
       `Co-authored-by: A Person <${WORK_EMAIL}>`,
-      `Signed-off-by: dependabot[bot] <${WORK_EMAIL}> and more`,
+      `Signed-off-by: dependabot[bot] <${WORK_EMAIL}>`,
+      `Signed-off-by: dependabot[bot] <${mail('support', 'github.com')}> and more`,
+      `Co-authored-by: dependabot[bot] <${mail('support', 'github.com')}>`,
+      ` ${BOT}`,
     ])
-      assert.equal(withoutBotTrailers(`subject\n\n${line}`), `subject\n\n${line}`, line)
+      assert.equal(
+        withoutBotTrailers(`subject\n\nbody\n\n${line}`),
+        `subject\n\nbody\n\n${line}`,
+        line,
+      )
   })
 })
 
@@ -330,19 +376,62 @@ describe('--env mode: inputs it cannot read fail closed', () => {
     assert.match(r.stderr, /could not read or scan/)
   })
 
-  test('a record git log did not write the way it should is an error, not a skipped commit', () => {
-    assert.throws(() => parseCommits('not a record\0'), /could not be read/)
+  test('a commit object git did not write the way it should is an error, not a skipped commit', () => {
+    assert.throws(() => parseCommit('a'.repeat(40), 'not a commit'), /could not be read/)
     assert.throws(
-      () => parseCommits(['a'.repeat(40), 'A', 'a@x.test'].join('\u001f') + '\0'),
+      () => parseCommit('a'.repeat(40), 'tree x\nauthor A <a@x.test> 1 +0000\n\nm'),
+      /could not be read/,
+    )
+    assert.throws(() => parseCommitBatch(Buffer.from('garbage\n')), /could not be read/)
+    assert.throws(
+      () => parseCommitBatch(Buffer.from(`${'a'.repeat(40)} commit 99\nshort\n`)),
       /could not be read/,
     )
   })
 
-  test('a message that holds the field separator still parses whole', () => {
-    const [c] = parseCommits(
-      ['a'.repeat(40), 'A', 'a@x.test', 'C', 'c@x.test', 'one\u001ftwo'].join('\u001f') + '\0',
+  test('a message keeps every byte, including the unit separator and blank lines', () => {
+    const raw =
+      'tree x\nauthor A <a@x.test> 1 +0000\ncommitter C <c@x.test> 1 +0000\n\none\u001ftwo\n\nthree\n'
+    assert.equal(parseCommit('a'.repeat(40), raw).message, 'one\u001ftwo\n\nthree\n')
+  })
+
+  test('a NUL byte in a message cuts nothing: the text after it is scanned', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pr-text-env-'))
+    sandbox.push(dir)
+    git(dir, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(dir, 'f.txt'), 'base\n')
+    git(dir, ['add', '.'])
+    git(dir, ['commit', '-q', '-m', 'base'])
+    const base = git(dir, ['rev-parse', 'HEAD'])
+    const tree = git(dir, ['rev-parse', 'HEAD^{tree}'])
+    const id = `Tester <${NOREPLY}> 1700000000 +0000`
+    const raw = Buffer.concat([
+      Buffer.from(
+        `tree ${tree}\nparent ${base}\nauthor ${id}\ncommitter ${id}\n\nsubject\0 ${WORK_EMAIL}\n`,
+      ),
+    ])
+    const made = spawnSync(
+      'git',
+      ['-C', dir, 'hash-object', '-t', 'commit', '--literally', '-w', '--stdin'],
+      {
+        input: raw,
+        encoding: 'utf8',
+      },
     )
-    assert.equal(c.message, 'one\u001ftwo')
+    assert.equal(made.status, 0, made.stderr)
+    const head = made.stdout.trim()
+    const r = run(dir, inputs({ base, head }))
+    assert.equal(r.status, 1, out(r))
+    assert.match(r.stderr, /email address: 1 place/)
+    assert.ok(!out(r).includes(WORK_EMAIL))
+  })
+
+  test('an empty range is exit 2: a pull request always has a commit', () => {
+    const repo = repoWith([{ message: 'plain' }])
+    const r = run(repo.dir, inputs(repo, { BASE_SHA: repo.head }))
+    assert.equal(r.status, 2, out(r))
+    assert.match(r.stderr, /holds no commit/)
+    assert.doesNotMatch(r.stdout, /clean/)
   })
 
   test('the existing modes keep their usage line, now naming --env', () => {

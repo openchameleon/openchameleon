@@ -27,16 +27,29 @@ const gh = (args) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
+/** The one trailer GitHub writes into a Dependabot commit whose address the email rule refuses. */
+const BOT_TRAILER = 'Signed-off-by: dependabot[bot] <support@github.com>'
+const TRAILER_LINE = /^[A-Za-z][A-Za-z0-9-]*: /
+
 /**
- * A trailer GitHub itself writes into a dependency bot's commit (`Signed-off-by: dependabot[bot] <...>`, the same
- * for `renovate` and `github-actions`) holds the bot's own address, which is not ours to leak. Removed from a
- * commit message before it is scanned; any other trailer, bot or not, is scanned as written.
+ * Removes the exact line `Signed-off-by: dependabot[bot] <support@github.com>`, which GitHub writes into a
+ * Dependabot commit and which the email rule would otherwise refuse (the bot's other addresses are per-user
+ * noreply addresses, which the rule already allows). Only inside the message's final trailer block: the last
+ * paragraph, after at least one other paragraph, when every line of it is a `Name: value` trailer. The whole line
+ * must match, name and address, so the bot's name with another address, the line anywhere else in a message, and
+ * any other trailer are scanned as written. Line endings may be `\n` or `\r\n`.
  */
 export function withoutBotTrailers(message) {
-  return message.replace(
-    /^(?:Signed-off-by|Co-authored-by):[ \t]*(?:dependabot|renovate|github-actions)\[bot\][ \t]*<[^<>\n]*>[ \t]*$\n?/gim,
-    '',
-  )
+  const lines = message.split(/\r?\n/)
+  let end = lines.length
+  while (end > 0 && lines[end - 1].trim() === '') end--
+  let start = end
+  while (start > 0 && lines[start - 1].trim() !== '') start--
+  if (start === 0 || start === end) return message
+  const block = lines.slice(start, end)
+  if (!block.every((line) => TRAILER_LINE.test(line)) || !block.includes(BOT_TRAILER))
+    return message
+  return [...lines.slice(0, start), ...block.filter((line) => line !== BOT_TRAILER)].join('\n')
 }
 
 /** Everything a reader of pull request `number` can see, as `[{ where, text }]`. */
@@ -77,7 +90,7 @@ export function pullRequestTexts(number, view, inline = []) {
     const at = `${pr} commit ${i + 1}`
     out.push({
       where: `${at} message`,
-      text: withoutBotTrailers(`${c.messageHeadline ?? ''}\n${c.messageBody ?? ''}`),
+      text: withoutBotTrailers(`${c.messageHeadline ?? ''}\n\n${c.messageBody ?? ''}`),
     })
     for (const a of c.authors ?? [])
       out.push({ where: `${at} author`, text: `${a.name ?? ''} <${a.email ?? ''}>` })
@@ -92,47 +105,70 @@ export function scanTexts(texts, rules) {
 
 /** The commit ids `--env` hands to git: hex only, so an id can never read as an option. */
 const COMMIT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i
-const FIELD = '\u001f'
+const IDENTITY = /^(author|committer) (.*) <([^<>\n]*)> \d+ [+-]\d{4}$/gm
 
 /**
- * Parse the output of `git log -z --format=%H<US>%an<US>%ae<US>%cn<US>%ce<US>%B` (`<US>` is the unit separator).
- * The message is last, so a message that holds a separator itself still parses. A record that does not have
- * the five fields throws: a scan that skipped a commit it could not read would read as clean.
+ * Parse one commit object as git stores it: header lines, a blank line, then the message exactly as written. The
+ * message is taken from the object itself, so a NUL byte in it cuts nothing. A commit with no author or no
+ * committer line throws: a scan that skipped what it could not read would read as clean.
  */
-export function parseCommits(raw) {
-  return raw
-    .split('\0')
-    .filter((record) => record !== '')
-    .map((record) => {
-      const parts = record.split(FIELD)
-      if (parts.length < 6 || !COMMIT_ID.test(parts[0])) {
-        throw new Error('a commit record from git log could not be read')
-      }
-      const [sha, authorName, authorEmail, committerName, committerEmail, ...message] = parts
-      return {
-        sha,
-        authorName,
-        authorEmail,
-        committerName,
-        committerEmail,
-        message: message.join(FIELD),
-      }
-    })
+export function parseCommit(sha, raw) {
+  const at = raw.indexOf('\n\n')
+  const headers = at < 0 ? raw : raw.slice(0, at)
+  const ids = {}
+  for (const [, role, name, email] of headers.matchAll(IDENTITY)) ids[role] ??= { name, email }
+  if (!COMMIT_ID.test(sha) || !ids.author || !ids.committer)
+    throw new Error('a commit object could not be read')
+  return {
+    sha,
+    authorName: ids.author.name,
+    authorEmail: ids.author.email,
+    committerName: ids.committer.name,
+    committerEmail: ids.committer.email,
+    message: at < 0 ? '' : raw.slice(at + 2),
+  }
 }
 
-/** The commits `BASE..HEAD`: the pull request's own, and those a merge brought in through its second parent. */
+/** Split `git cat-file --batch` output (`<sha> commit <size>`, the object, a newline) into commits. */
+export function parseCommitBatch(buf) {
+  const out = []
+  let pos = 0
+  while (pos < buf.length) {
+    const eol = buf.indexOf(0x0a, pos)
+    const head =
+      eol < 0 ? null : /^([0-9a-f]+) commit (\d+)$/.exec(buf.subarray(pos, eol).toString('latin1'))
+    if (!head) throw new Error('a commit object could not be read')
+    const size = Number(head[2])
+    const body = buf.subarray(eol + 1, eol + 1 + size)
+    if (body.length !== size) throw new Error('a commit object could not be read')
+    out.push(parseCommit(head[1], body.toString('utf8')))
+    pos = eol + 1 + size + 1
+  }
+  return out
+}
+
+/**
+ * The commits `BASE..HEAD`: the pull request's own, and those a merge brought in through its second parent. An
+ * empty range throws: a pull request always has a commit, so none means the two ids are wrong.
+ */
 export function readCommits(base, head, cwd = process.cwd()) {
   if (!COMMIT_ID.test(base) || !COMMIT_ID.test(head))
     throw new Error('BASE_SHA and HEAD_SHA must each be a full commit id')
-  const format = ['%H', '%an', '%ae', '%cn', '%ce', '%B'].join('%x1f')
-  return parseCommits(
-    execFileSync('git', ['log', '-z', `--format=${format}`, `${base}..${head}`], {
+  const run = (args, input) =>
+    execFileSync('git', args, {
       cwd,
-      encoding: 'utf8',
+      input,
       maxBuffer: 256 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }),
-  )
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+  const ids = run(['rev-list', `${base}..${head}`])
+    .toString('utf8')
+    .split('\n')
+    .filter(Boolean)
+  if (ids.length === 0) throw new Error('BASE_SHA..HEAD_SHA holds no commit')
+  const commits = parseCommitBatch(run(['cat-file', '--batch'], `${ids.join('\n')}\n`))
+  if (commits.length !== ids.length) throw new Error('a commit object could not be read')
+  return commits
 }
 
 /**

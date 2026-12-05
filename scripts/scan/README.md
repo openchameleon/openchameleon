@@ -107,9 +107,13 @@ commits. It is what `pr-text.yml` runs; it needs no `gh` and no token.
 It scans the title, the body, the branch name, and the message, the author (`name <email>`) and the committer of every commit
 of `git log BASE_SHA..HEAD_SHA`: the pull request's own commits, those that reached its branch through a merge's second parent,
 and its merges. A commit that the merge of the base branch brought in is behind `BASE_SHA` and is not read. The two ids must be
-full hexadecimal ids, so an id can never be read by git as an option. A `Signed-off-by` or `Co-authored-by` trailer that names
-`dependabot[bot]`, `renovate[bot]` or `github-actions[bot]` is removed from a message before the scan (GitHub writes it and its
-address is not ours to leak); any other trailer is scanned as written. It does not read a comment or a review: those can be
+full hexadecimal ids, so an id can never be read by git as an option. Each commit is read as
+git stores it (`git rev-list`, then `git cat-file --batch`), so the message is whole even when it holds a NUL byte. The one
+line `Signed-off-by: dependabot[bot] <support@github.com>`, which GitHub writes into a Dependabot commit and which the email
+rule would refuse, is removed from a message before the scan, and only inside its final trailer block (the last paragraph,
+after at least one other, when every line of it is a `Name: value` trailer; `\n` or `\r\n` line ends). The whole line must
+match, name and address: the bot's name with another address, the same line anywhere else in a message, and every other
+trailer (the bots' per-user noreply addresses are already allowed by the email rule) are scanned as written. It does not read a comment or a review: those can be
 written after the check runs, so use the by-number mode for them.
 
 When the needles are **required** and absent, it exits 2 and scans nothing. When they are **not required** and absent, it runs
@@ -117,7 +121,7 @@ with the public rules alone and prints that the private names were not checked, 
 secret it cannot have.
 
 Exit 0: clean. Exit 1: at least one hit. Exit 2: a read failed, the repository name or a number is malformed, an input is
-missing, or the needles are required and absent. A scan that cannot read an input is never a pass.
+missing, `BASE_SHA..HEAD_SHA` holds no commit, or the needles are required and absent. A scan that cannot read an input is never a pass.
 
 ## install-check.mjs
 
@@ -126,8 +130,7 @@ missing, or the needles are required and absent. A scan that cannot read an inpu
 It does what a consumer's `npm install` does: it runs `pnpm pack` for each publishable package, installs the tarballs in a
 fresh temporary folder outside the one under test (with `--ignore-scripts`), then imports and requires every entry of every
 `exports` map (wildcard entries and `./package.json` are skipped), checks that each `bin` file is in the installed package and
-runs it with `--help` (it must exit 0 and print something), and checks that no installed manifest still holds a `workspace:` or
-`catalog:` range in `dependencies`, `peerDependencies` or `optionalDependencies`. It is the `consumer install` job of `ci.yml`
+runs it with `--help` (it must exit 0 and print something on standard output). A `workspace:` or `catalog:` range left in a packed manifest makes npm refuse the install, which is reported as a failed install. It is the `consumer install` job of `ci.yml`
 (after `pnpm -r run build`, on Node 22 and 24).
 This catches what the workspace links of `scripts/smoke.mjs` hide: a file missing from the tarball, an `exports` map pointing at
 nothing, a dependency that does not resolve. The packages must already be built (`pnpm build`), and the npm registry must be
@@ -207,7 +210,8 @@ install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 | `usage: pr-text-scan.mjs <owner/repo> <number> [<number> ...] \| <owner/repo> --all \| --env` | pr-text-scan            | the repository is not `owner/name`, or no number was given, or `--env` has other arguments (exit 2)                    | pass both, or `--env` alone                                                             |
 | `pr-text-scan: could not read or scan: missing input: <names>`                                | pr-text-scan `--env`    | `PR_TITLE`, `PR_BRANCH`, `BASE_SHA` or `HEAD_SHA` is empty, or `PR_BODY` is not set (exit 2)                           | set the variable named                                                                  |
 | `pr-text-scan: could not read or scan: BASE_SHA and HEAD_SHA must each be a full commit id`   | pr-text-scan `--env`    | an id is not 40 (or 64) hexadecimal characters (exit 2)                                                                | pass full ids, not a branch name                                                        |
-| `pr-text-scan: could not read or scan: a commit record from git log could not be read`        | pr-text-scan `--env`    | git's output was not in the shape the scan asked for (exit 2)                                                          | rerun with the git version the repository's CI uses                                     |
+| `pr-text-scan: could not read or scan: BASE_SHA..HEAD_SHA holds no commit`                    | pr-text-scan `--env`    | the range is empty, so the two ids are wrong (exit 2)                                                                  | pass the pull request's base and head ids                                               |
+| `pr-text-scan: could not read or scan: a commit object could not be read`                     | pr-text-scan `--env`    | git gave a commit object with no author or committer line, or in a shape the scan does not know (exit 2)               | rerun with the git version the repository's CI uses                                     |
 | `pr-text-scan: no private needles supplied (a fork or a dependency bot gets no secret): ...`  | pr-text-scan `--env`    | printed, not an error: the needles are not required and absent, so only the public rules ran                           | none for a fork; for this repository check the `LEAK_SCAN_EXTRA` secret                 |
 | `pr-text-scan: no pull request to scan, or a number that is not one`                          | pr-text-scan            | `--all` found none, or an argument is not digits (exit 2)                                                              | check the numbers                                                                       |
 | `pr-text-scan: could not read or scan: ...`                                                   | pr-text-scan            | `gh` failed (not signed in, wrong repository, rate limit), or in `--env` git failed (an id it does not know) (exit 2)  | run `gh auth status` yourself; rerun; in CI check the checkout fetched the full history |
@@ -218,8 +222,7 @@ install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 | `the number of tarballs differs from the number of packages` / `no tarball named for <name>`  | install-check           | pack produced an unexpected set (exit 1)                                                                               | pack again; check the package versions                                                  |
 | `npm install of the tarballs failed:` and the last lines of npm's output                      | install-check           | a tarball or a third-party dependency does not install (exit 1)                                                        | read the lines shown; the registry must be reachable                                    |
 | `<name>: the executable <bin> is not in the installed package`                                | install-check           | a `bin` file is missing from the tarball (exit 1)                                                                      | fix the package's `files` list or the build                                             |
-| `<name>: the executable <bin> did not print its help (exit N)`                                | install-check           | the installed executable fails or prints nothing with `--help` (exit 1)                                                | run it from a clean install; fix what it needs                                          |
-| `<name>: <field> <dep> still has the range workspace:...`                                     | install-check           | a packed manifest keeps a workspace or catalog range (exit 1)                                                          | fix how the package is packed                                                           |
+| `<name>: the executable <bin> did not print its help (exit N)`                                | install-check           | the installed executable exits non-zero, or prints nothing on standard output, with `--help` (exit 1)                  | run it from a clean install; fix what it needs                                          |
 | `import <name>: ...` / `require <name>: ...` / `... gave no module`                           | install-check           | an entry of the installed package does not load (exit 1)                                                               | fix the `exports` map or the missing file                                               |
 | `the entry check crashed: ...`                                                                | install-check           | the loading script itself failed (exit 1)                                                                              | read the line shown                                                                     |
 
@@ -230,13 +233,13 @@ real ones are never read: `LEAK_NEEDLES_FILE=/dev/null`). Each mode finds a need
 deleted old blob, an unmerged branch, a commit message, an author email, a tag message and a pull request comment (through a
 stub `gh`), and does not fire on a needle's substring inside another word, a public `github.com/openchameleon/...` URL or
 `user@example.com`. It also checks the exit codes, that the needle is never printed, and that a run without private needles
-refuses. `install-check.mjs` is tested only for how it reads an `exports` map; its install step needs the network and runs in the `consumer install` job and by hand.
+refuses. `tests/scripts/install-check.test.mjs` builds small packages and proves `install-check.mjs`: a good one passes; a bin that exits non-zero, a bin that prints nothing and a packed manifest that keeps a `workspace:` range (npm refuses it) each fail; a dependency's install script does not run (`--ignore-scripts`). The entries it loads are tested through `entriesOf`.
 
 `tests/scripts/pr-text-env.test.mjs` proves `--env` on made-up repositories: a clean text passes (with the look-alikes); each
 public rule fires on a planted text, and in each place it reads (title, body, branch name, a commit's message, author and
 committer) with the place named and the text never printed; a private needle fires by number; the needles required and
 missing is exit 2, absent and not required runs and says so; each missing input, an id that is not a full hexadecimal id and an
-id git does not know are exit 2; only a named bot's trailer is removed. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and
+id git does not know are exit 2; only the one exact Dependabot trailer line, in the final trailer block, is removed; a NUL in a message cuts nothing; an empty range is exit 2. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and
 `pr-text.yml`: permissions, triggers, that text reaches the script through `env`, no cache or secret in the jobs that run
 third-party code, and the pins.
 
