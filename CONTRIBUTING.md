@@ -124,7 +124,7 @@ approves it. The steps, the checks the workflow makes and the one-time setup are
 
 ## Review
 
-Every pull request is reviewed before it merges. A reviewer reads for correctness end to end, security (stored bytes are
+A maintainer reviews every pull request. A reviewer reads for correctness end to end, security (stored bytes are
 untrusted; ids and payloads are never logged), the cost on the request path, the quality and clarity of the code, whether the
 tests would fail if the code were wrong, and whether the documentation says what the code does. Every review comment gets a
 reply and its thread is resolved before the merge: fixed (with the commit), deferred (with where it is tracked), intentional, or
@@ -132,8 +132,10 @@ declined with the reason.
 
 ## Merging
 
-A maintainer merges a pull request when CI is green, every thread is resolved and the review is approved. Pull requests are
-squash-merged, so the pull request's title and description become the commit on `main`; the branch is then deleted.
+`main` is protected: a pull request merges only when the three CI checks pass (`build & test (node 22)`, `build & test (node 24)`
+and `build & test (node 26)`). The protection requires no approving review, so there is no approval to wait for: when CI is green
+and the review comments are answered, the maintainer merges. Pull requests are squash-merged, so the pull request's title and
+description become the commit on `main`; the branch is then deleted.
 
 ## Commit messages
 

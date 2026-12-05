@@ -1,17 +1,17 @@
 /**
  * Scan pull request text for the private needles and the public rules.
  *
- *   node scripts/cut/pr-text-scan.mjs <owner/repo> <number> [<number> ...]
- *   node scripts/cut/pr-text-scan.mjs <owner/repo> --all
+ *   node scripts/scan/pr-text-scan.mjs <owner/repo> <number> [<number> ...]
+ *   node scripts/scan/pr-text-scan.mjs <owner/repo> --all
  *
  * For each pull request it reads, with the `gh` CLI, the title, the body, the head branch name, every
  * conversation comment, every review body, every inline review comment, and every commit's message, author and
- * committer, then scans each as text. A pull request's text is public once the repository is, and a squash
+ * committer, then scans each as text. A pull request's text is public in a public repository, and a squash
  * merge copies commit subjects into history. Exit 0 clean, 1 on any hit, 2 when a read or the scan failed.
  * Hits name the rule and where (`pr 7 comment 2`), never the text. See README.md in this folder.
  */
 import { execFileSync } from 'node:child_process'
-import { cutRules, findings, isMain, report } from './lib.mjs'
+import { scanRules, findings, isMain, report } from './lib.mjs'
 
 const gh = (args) =>
   execFileSync('gh', args, {
@@ -78,7 +78,7 @@ function main(argv) {
   }
   let ctx
   try {
-    ctx = cutRules()
+    ctx = scanRules()
   } catch (err) {
     console.error(`pr-text-scan: ${err.message}`)
     return 2

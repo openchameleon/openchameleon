@@ -1,32 +1,53 @@
 /**
  * What every script in this folder shares: the rules, the one loader for the private needles, and how a hit is
- * reported. The rules and the loader live in `scripts/verify-tarballs.mjs` (the tarball scan the release runs);
- * this file only combines them, so there is one parser and one rule set.
+ * reported. The shared rules and the loader live in `scripts/verify-tarballs.mjs` (the tarball scan the release
+ * runs); this file adds the scans' own rules and combines them, so there is one parser and one rule set.
  *
  * A hit is reported by rule name and place (a file, or a commit and field), never by the text it matched. A
  * private needle is reported as `private needle #N`. A path that itself matches a rule is not printed either:
  * the report would otherwise repeat the very name it is hiding.
  */
-import { CUT_NEEDLES, NEEDLES, loadExtraNeedles } from '../verify-tarballs.mjs'
+import { NEEDLES, loadExtraNeedles } from '../verify-tarballs.mjs'
 import { URL } from 'node:url'
 
-/** The rules that apply to a folder made for the public cut, before the private needles. */
-export const CUT_RULES = [...NEEDLES, ...CUT_NEEDLES]
+/**
+ * Rules the scans add to the tarball scan's `NEEDLES`, which the release applies as it stands: these are for
+ * scanning a whole folder, a repository's history or pull request text, and stay out of the release gate.
+ */
+export const SCAN_NEEDLES = [
+  // Any address except a GitHub noreply (the per-user form, and exactly `noreply@github.com`, the committer
+  // GitHub records on a squash merge, not a longer host that starts with it), an SSH git remote, and the
+  // reserved names (the `.test`, `.invalid`, `.example` and `.localhost` top-level domains and `example.com`,
+  // `.net` and `.org`, with any subdomain).
+  {
+    name: 'email address',
+    re: /\b(?!git@(?:github|gitlab|bitbucket)\.|noreply@github\.com(?![\w-]|\.[A-Za-z0-9]))[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*(?:users\.noreply\.github\.com|example\.(?:com|org|net)|example|localhost|test|invalid)(?![\w-]|\.[A-Za-z0-9]))[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/,
+  },
+  // The repository's former location. The current one lives under its own organisation.
+  { name: 'old owner repository URL', re: /github\.com[/:]sharvilk\/openchameleon/i },
+  // The private documentation folder by name, with or without the trailing slash `NEEDLES` requires.
+  { name: 'private documentation folder', re: /docs[\\/]internal\b/i },
+  // Private documents that carry no number; the numbered ones are matched by `NEEDLES`.
+  { name: 'private document name', re: /\b(?:PRD|DECISIONS|PROGRESS-NARRATIVE)\.md\b/ },
+]
+
+/** The public rules every scan applies, before the private needles. */
+export const SCAN_RULES = [...NEEDLES, ...SCAN_NEEDLES]
 
 /**
- * Every rule a cut scan applies: the public ones and the private needles. Refuses (throws) when there are no
- * private needles, the way `verify-tarballs.mjs --require-extra` does: a cut certified without the employer
- * and private-repository names checked is not certified.
+ * Every rule a scan applies: the public ones and the private needles. Refuses (throws) when there are no
+ * private needles, the way `verify-tarballs.mjs --require-extra` does: a scan with the employer and
+ * private-repository names unchecked would read as clean when it is not.
  */
-export function cutRules() {
+export function scanRules() {
   const extra = loadExtraNeedles()
   if (extra.length === 0) {
     throw new Error(
       'no private needles supplied (.leak-needles in the main checkout, or LEAK_SCAN_EXTRA): ' +
-        'refusing to certify a cut with the employer and private-repository names unchecked',
+        'refusing to scan with the employer and private-repository names unchecked',
     )
   }
-  return { rules: [...CUT_RULES, ...extra], needles: extra.length }
+  return { rules: [...SCAN_RULES, ...extra], needles: extra.length }
 }
 
 /**
