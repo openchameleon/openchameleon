@@ -15,7 +15,8 @@ holds and what is next; for a change that adds to the public API, open an issue 
 - [The checks](#the-checks)
 - [Tests](#tests)
 - [Documentation](#documentation)
-- [Changesets](#changesets)
+- [Changesets and the changelog](#changesets-and-the-changelog)
+- [Releasing](#releasing)
 - [Opening a pull request](#opening-a-pull-request)
 - [Review](#review)
 - [Merging](#merging)
@@ -63,7 +64,7 @@ git worktree add .worktrees/<name> -b <branch> origin/main
 | `pnpm check:docs`      | every link and anchor resolves, every module and scripts folder has a README, every README opens with a status line and a table of contents, `onExposure` is described the agreed way, and every list of the gates matches `scripts.check` |
 | `pnpm check:vectors`   | the assignment conformance vectors, reproduced by an independent Python implementation                                                                                                                                                     |
 | `pnpm check:changeset` | a change to what a package ships carries a changeset (on a pull request, with `CHANGESET_BASE` set)                                                                                                                                        |
-| `pnpm check:release`   | the release setup                                                                                                                                                                                                                          |
+| `pnpm check:release`   | the release setup: the workflow's package list, one version across the packages, and the pending changesets                                                                                                                                |
 | `pnpm typecheck`       | strict TypeScript across the workspace                                                                                                                                                                                                     |
 | `pnpm test`            | the tests of every package                                                                                                                                                                                                                 |
 | `pnpm test:release`    | the tests of the repository's scripts                                                                                                                                                                                                      |
@@ -93,13 +94,24 @@ concurrency get property tests. A storage adapter runs the shared conformance su
   send it to its analytics.
 - A public document links only to things a reader can reach.
 
-## Changesets
+## Changesets and the changelog
 
-A pull request that changes what a package ships (its `src/`, its `README.md`, or a published field of its `package.json`) adds
-a changeset: run `pnpm changeset`, pick the bump, and write one sentence in the words a user of the library would use. The
-three packages share one version, so any package you pick bumps all three. Below 1.0, a breaking change takes a `minor` bump.
-Tests, documentation outside the packages, CI and scripts need none. [`.changeset/README.md`](.changeset/README.md) has the
+A pull request that changes what a package ships (its `src/`, its `README.md`, or a published field of its `package.json`)
+adds two things:
+
+1. **A changeset**, for the bump type: run `pnpm changeset`, pick the bump, and commit the note. The three packages share one
+   version, so any package you pick bumps all three. Below 1.0, a breaking change takes a `minor` bump.
+2. **An entry under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md)**, in the words a user of the library would use. The
+   changeset's text goes into no document; the changelog is what users read, and a release quotes its section for that version.
+
+Tests, documentation outside the packages, CI and scripts need neither. [`.changeset/README.md`](.changeset/README.md) has the
 details.
+
+## Releasing
+
+A maintainer cuts a release: bump the versions with `pnpm version:packages` on a `chore/release-<version>` branch, cut the
+changelog section, merge, and push a `v<version>` tag on the merge commit. The workflow does the rest once the maintainer
+approves it. The steps, the checks the workflow makes and the one-time setup are in [`RELEASING.md`](RELEASING.md).
 
 ## Opening a pull request
 

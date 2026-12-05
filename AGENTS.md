@@ -75,8 +75,8 @@ which ones you chose, so they can be vetoed.
    API's shape and names stay wherever no flaw forces a change.
 10. **Agent history is working history**, not documentation: conclusions land in tracked docs.
 
-Releases are automated and human-gated: changesets, a Version Packages pull request, and a publish behind a protected
-environment — see [the workflows README](.github/workflows/README.md).
+Releases are automated and human-gated: a changeset for the bump, an `[Unreleased]` entry in `CHANGELOG.md`, a pushed version
+tag, and a publish behind a protected environment — see [`RELEASING.md`](RELEASING.md).
 
 ## Invariants
 

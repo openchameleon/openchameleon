@@ -298,3 +298,217 @@ describe('show prints every stored text without raw controls', () => {
     expect(text).toContain('with w?ith  by o?perator')
   })
 })
+
+/** The names `show` printed, in order: the first line of each experiment block. */
+const namesIn = (stdout: string): string[] =>
+  stdout
+    .split('\n')
+    .filter((line) => /^\S.*\s{2}\[/.test(line))
+    .map((line) => line.split('  ')[0] as string)
+
+describe('show --state', () => {
+  it.each([
+    ['live', ['live-one']],
+    ['stopped', ['old-one']],
+    ['draft', ['draft-one']],
+    ['archived', ['gone-one']],
+  ])('keeps only the %s experiments', async (state, names) => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--state', state)
+    expect(out.code).toBe(0)
+    expect(namesIn(out.stdout)).toEqual(names)
+    expect(out.stdout.startsWith('paywall: 1 experiment\n')).toBe(true)
+  })
+
+  it('refuses a state that is not one of the four (exit 64) and names the four', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--state', 'running')
+    expect(out).toMatchObject({ code: 64, stdout: '' })
+    expect(out.stderr).toBe(
+      'error: --state must be one of live, draft, stopped, archived (USAGE)\n',
+    )
+  })
+
+  it('refuses a state before it reads the store', async () => {
+    h.fake.calls.length = 0
+    expect((await h.run('show', 'paywall', '--state', 'Live')).code).toBe(64)
+    expect(h.fake.calls).toEqual([])
+  })
+
+  it('is refused by the other commands', async () => {
+    const out = await h.run('list', '--state', 'live')
+    expect(out).toMatchObject({ code: 64 })
+    expect(out.stderr).toBe('error: --state is only for show (USAGE)\n')
+  })
+})
+
+describe('show --search', () => {
+  it('matches the name, ignoring case', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--search', 'DRAFT')
+    expect(namesIn(out.stdout)).toEqual(['draft-one'])
+  })
+
+  it('matches the label, ignoring case', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--search', 'the OLD')
+    expect(namesIn(out.stdout)).toEqual(['old-one'])
+  })
+
+  it('matches a part of a word and keeps live first, archived last', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--search', 'one')
+    expect(namesIn(out.stdout)).toEqual(['live-one', 'old-one', 'draft-one', 'gone-one'])
+  })
+
+  it('is refused by the other commands', async () => {
+    const out = await h.run('validate', 'x.json', '--search', 'a')
+    expect(out).toMatchObject({ code: 64 })
+    expect(out.stderr).toBe('error: --search is only for show (USAGE)\n')
+  })
+})
+
+describe('show --state and --search together', () => {
+  it('keeps the experiments that match both', async () => {
+    await seedPaywall()
+    const both = await h.run('show', 'paywall', '--state', 'stopped', '--search', 'one')
+    expect(namesIn(both.stdout)).toEqual(['old-one'])
+    const neither = await h.run('show', 'paywall', '--state', 'live', '--search', 'draft')
+    expect(neither).toMatchObject({ code: 0, stdout: 'paywall: 0 experiments\n', stderr: '' })
+  })
+})
+
+describe('show with no match', () => {
+  it('prints a count of 0 and exits 0', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--search', 'zebra')
+    expect(out).toMatchObject({ code: 0, stdout: 'paywall: 0 experiments\n', stderr: '' })
+  })
+})
+
+describe('show <instance> <experiment>', () => {
+  it('prints that experiment only', async () => {
+    await seedPaywall()
+    const all = await h.run('show', 'paywall')
+    const out = await h.run('show', 'paywall', 'old-one')
+    expect(out.code).toBe(0)
+    expect(
+      out.stdout.startsWith('paywall: 1 experiment\n\nold-one  [stopped]  The old one\n'),
+    ).toBe(true)
+    expect(namesIn(out.stdout)).toEqual(['old-one'])
+    // Its lines are the ones the whole listing prints for it.
+    expect(all.stdout).toContain(out.stdout.split('\n\n')[1] as string)
+  })
+
+  it('finds an archived experiment too', async () => {
+    await seedPaywall()
+    expect(namesIn((await h.run('show', 'paywall', 'gone-one')).stdout)).toEqual(['gone-one'])
+  })
+
+  it('exits 3 for a name that is not there and lists the instance experiments', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', 'nope')
+    expect(out).toMatchObject({ code: 3, stdout: '' })
+    expect(out.stderr).toBe(
+      "error: the instance 'paywall' has no experiment named 'nope' (it has 'live-one', 'old-one', 'draft-one', 'gone-one') (NOT_FOUND)\n",
+    )
+  })
+
+  it('lists at most 20 names in the not-found message, then how many more', async () => {
+    const handle = await h.manage('big')
+    for (let i = 0; i < 23; i += 1) {
+      const name = `e${String(i).padStart(2, '0')}`
+      await handle.createExperiment({ name }, arm('control'), [arm('b')], [50, 50])
+    }
+    const out = await h.run('show', 'big', 'nope')
+    expect(out.code).toBe(3)
+    const listed = Array.from({ length: 20 }, (_, i) => `'e${String(i).padStart(2, '0')}'`)
+    expect(out.stderr).toBe(
+      `error: the instance 'big' has no experiment named 'nope' (it has ${listed.join(', ')} and 3 more) (NOT_FOUND)\n`,
+    )
+  })
+
+  it('lists exactly 20 names with no count after them', async () => {
+    const handle = await h.manage('twenty')
+    for (let i = 0; i < 20; i += 1) {
+      const name = `e${String(i).padStart(2, '0')}`
+      await handle.createExperiment({ name }, arm('control'), [arm('b')], [50, 50])
+    }
+    const out = await h.run('show', 'twenty', 'nope')
+    expect(out.code).toBe(3)
+    const listed = Array.from({ length: 20 }, (_, i) => `'e${String(i).padStart(2, '0')}'`)
+    expect(out.stderr).toBe(
+      `error: the instance 'twenty' has no experiment named 'nope' (it has ${listed.join(', ')}) (NOT_FOUND)\n`,
+    )
+  })
+
+  it('refuses a name together with --search (exit 64)', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', 'old-one', '--search', 'old')
+    expect(out.code).toBe(64)
+    expect(out.stderr).toBe(
+      'error: an experiment name cannot be combined with --state or --search (USAGE)\n',
+    )
+  })
+
+  it('refuses a name together with a filter (exit 64)', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', 'old-one', '--state', 'stopped')
+    expect(out.code).toBe(64)
+    expect(out.stderr).toBe(
+      'error: an experiment name cannot be combined with --state or --search (USAGE)\n',
+    )
+  })
+
+  it('refuses a third argument', async () => {
+    expect((await h.run('show', 'paywall', 'a', 'b')).code).toBe(64)
+  })
+})
+
+describe('show --json, narrowed', () => {
+  const stored = (): { formatVersion: number; experiments: { name: string }[] } =>
+    JSON.parse(new TextDecoder().decode(h.fake.stored('paywall.json')))
+
+  it('is the stored document, unchanged, with no name and no filter', async () => {
+    await seedPaywall()
+    expect((await h.run('show', 'paywall', '--json')).json()).toEqual(stored())
+  })
+
+  it('keeps the document shape with the experiments cut to a filter', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', '--state', 'archived', '--json')
+    const document = out.json() as ReturnType<typeof stored>
+    expect(document).toEqual({
+      ...stored(),
+      experiments: stored().experiments.filter((e) => e.name === 'gone-one'),
+    })
+  })
+
+  it('keeps the document shape with the experiments cut to one name', async () => {
+    await seedPaywall()
+    const document = (await h.run('show', 'paywall', 'live-one', '--json')).json() as ReturnType<
+      typeof stored
+    >
+    expect(document.formatVersion).toBe(stored().formatVersion)
+    expect(document.experiments.map((e) => e.name)).toEqual(['live-one'])
+  })
+
+  it('has an empty experiments list when nothing matches', async () => {
+    await seedPaywall()
+    const document = (await h.run('show', 'paywall', '--search', 'zebra', '--json')).json()
+    expect(document).toEqual({ ...stored(), experiments: [] })
+  })
+
+  it('reports an unknown name as an error document with exit 3', async () => {
+    await seedPaywall()
+    const out = await h.run('show', 'paywall', 'nope', '--json')
+    expect(out.code).toBe(3)
+    expect(out.json()).toMatchObject({ error: { code: 'NOT_FOUND', exitCode: 3 } })
+  })
+
+  it('reports a bad state as an error document with exit 64', async () => {
+    const out = await h.run('show', 'paywall', '--state', 'x', '--json')
+    expect(out.code).toBe(64)
+    expect(out.json()).toMatchObject({ error: { code: 'USAGE', exitCode: 64 } })
+  })
+})

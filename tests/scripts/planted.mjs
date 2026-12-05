@@ -57,7 +57,7 @@ export const UNRELEASED = {
 export const RELEASED_OK = [
   '**Status: first public release, 0.1.0.** The packages are on npm.',
   'Pre-release versions (`0.2.0-beta.1`) are marked on the GitHub Release.',
-  'prepare finds versions not on npm and starts publish',
+  'verify refuses a tag whose version is already on npm, and publish starts only after the approval',
   'a private package is intentionally not published',
   'a placeholder; it also silences the warning',
   'After the first release, in the order the work is expected to come:',

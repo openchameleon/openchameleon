@@ -44,6 +44,13 @@ const FILES = [
   '.github/workflows/release.yml',
   '.github/workflows/ci.yml',
   '.changeset/README.md',
+  'RELEASING.md',
+  'CHANGELOG.md',
+  'CONTRIBUTING.md',
+  'ROADMAP.md',
+  'README.md',
+  'AGENTS.md',
+  'scripts/README.md',
   ...scopedReleaseDocs(),
 ].filter((f) => existsSync(join(ROOT, f)))
 
@@ -96,16 +103,36 @@ const FORBIDDEN = [
       '`npm trust list <package>` reads the bindings for an authenticated maintainer. The claim is only ' +
       'true of an UNAUTHENTICATED caller, which is what stops a CI gate covering it — say that instead.',
   },
-  // ── What pnpm 12 and @changesets/cli 3 made false. ─────────────────────────────────────────────────────
+  // ── What the move to a tag-triggered release made false. ─────────────────────────────────────────────
+  // The release used to be driven by a bot pull request and `changeset publish`. It is now a pushed version
+  // tag, a curated root CHANGELOG.md and `npm publish <tarball>`; a doc that still describes the old flow
+  // teaches a maintainer steps that no longer exist.
   {
-    pattern: /NPM_CONFIG_PROVENANCE=?\w*\s+(attaches|adds|enables|turns on)/i,
+    pattern: /Version Packages/,
     why:
-      'pnpm 12 ignores NPM_CONFIG_PROVENANCE; provenance comes from the `--provenance` flag the publish step ' +
-      'adds to every `pnpm publish`.',
+      'There is no "Version Packages" pull request. A maintainer runs `pnpm version:packages` on a ' +
+      '`chore/release-<version>` branch, merges that pull request, and pushes a `v<version>` tag.',
   },
   {
-    pattern: /\bnpm\s*(>=|≥)\s*11\.5\.1/,
-    why: 'The publish job no longer installs npm: pnpm 12 publishes, and authenticates through OIDC, itself.',
+    pattern: /changesets\/action|changeset-release\/main/i,
+    why:
+      'Changesets only bumps versions here (`"changelog": false`); the workflow publishes the packed tarballs ' +
+      'with `npm publish`, and no action opens a pull request.',
+  },
+  {
+    pattern: /(runs|run|triggered|starts|started)\s+on\s+every\s+push\s+to\s+`?main`?/i,
+    why: 'The release workflow starts on a pushed `v*.*.*` tag (or by hand), not on a push to `main`.',
+  },
+  {
+    pattern: /per-package\s+CHANGELOG|each\s+package'?s\s+CHANGELOG|tag\s+`?<name>@<version>`?/i,
+    why: 'There is one root CHANGELOG.md and one `v<version>` tag for the family, not one per package.',
+  },
+  {
+    pattern:
+      /restrict(s|ed)?\s+(deployments\s+)?to\s+protected\s+branches|deployments\s+(are\s+)?limited\s+to\s+protected|protected\s+branches\s+only/i,
+    why:
+      'The `release` environment admits the `v*.*.*` tag pattern through a custom deployment policy; ' +
+      '"protected branches only" would refuse the tag run.',
   },
   {
     pattern: /simply vanishes/i,
@@ -183,5 +210,31 @@ describe('release docs — no claims that are false about this pipeline', () => 
       'at the first level with a failure. Since 3.0, `changeset version` no longer bumps private packages.'
     for (const { pattern } of FORBIDDEN)
       assert.ok(!pattern.test(truth), `false positive on the truth: ${pattern}`)
+  })
+})
+
+describe('release docs — the tag-flow detectors fire on the old flow and pass the new one', () => {
+  const rule = (needle) => FORBIDDEN.find((f) => f.pattern.test(needle))
+  test('each old-flow claim is caught', () => {
+    for (const claim of [
+      'merging the Version Packages pull request publishes',
+      'the release workflow runs on every push to main',
+      'tag <name>@<version> for each package',
+      "each package's CHANGELOG holds its notes",
+      'deployments are restricted to protected branches',
+      'the environment restricts deployments to protected branches',
+      'the changeset-release/main branch',
+    ]) {
+      assert.ok(rule(claim), `missed: ${claim}`)
+    }
+  })
+
+  test('the true tag-flow sentences pass every rule', () => {
+    const truth =
+      'A maintainer runs `pnpm version:packages` on a release branch, merges it, and pushes a `v0.1.0` tag. ' +
+      'The `release` environment admits the `v*.*.*` tag pattern. One root CHANGELOG.md holds the notes, and ' +
+      'one `v<version>` tag and one GitHub Release cover the family. `changeset publish` is not used.'
+    for (const { pattern } of FORBIDDEN)
+      assert.ok(!pattern.test(truth), `false positive: ${pattern}`)
   })
 })

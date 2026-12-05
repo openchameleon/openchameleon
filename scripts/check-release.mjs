@@ -1,50 +1,64 @@
 /**
  * Release-setup gate.
  *
- * Two classes of release defect are invisible until a release is already in flight, and both produce the
- * worst shape of failure there is — a GREEN run that published the wrong thing, or nothing, irreversibly.
- * This script is the detector for both, so that "is the release setup still sound?" is a check rather than
+ * Classes of release defect that are invisible until a release is already in flight, and that produce the
+ * worst shape of failure there is: a GREEN run that published the wrong thing, or nothing, irreversibly.
+ * This script is the detector for them, so that "is the release setup still sound?" is a check rather than
  * a judgement call.
  *
- *   1. THE PACKAGE SET DRIFTED (offline). `release.yml` declares `PUBLISHED_PACKAGES` — the names this
- *      pipeline is expected to publish — and every per-package guard in it refuses to run without that
+ *   1. THE PACKAGE SET DRIFTED (offline). `release.yml` declares `PUBLISHED_PACKAGES`, the names this
+ *      pipeline is expected to publish, and every per-package guard in it refuses to run without that
  *      list. It is a constant in a YAML file, so nothing keeps it true: add a package and the guards go on
- *      checking the old set, and the new name — which has no npm Trusted Publisher, because it has never
- *      been published — reaches `changeset publish` unguarded. Checking NAMES rather than a count also
- *      catches a rename, and one package removed while another is added, which leave a count unchanged.
- *      This check is what makes adding a package fail HERE, in CI, where the fix is to bootstrap the name,
- *      instead of failing mid-publish where some of the family is already on the registry, immutably.
+ *      checking the old set, and the new name, which has no npm Trusted Publisher because it has never been
+ *      published, reaches the publish unguarded. Checking NAMES rather than a count also catches a rename,
+ *      and one package removed while another is added, which leave a count unchanged. This check is what
+ *      makes adding a package fail HERE, in CI, where the fix is to bootstrap the name, instead of failing
+ *      mid-publish where some of the family is already on the registry, immutably.
  *
- *   2. THE APPROVAL GATE IS NOT ACTUALLY THERE (--environment, needs network). The publish job declares
+ *   2. THE FAMILY IS NOT IN LOCKSTEP (offline). The three packages release at one version, pin each other,
+ *      and are published from one tag. A manifest that lags a bump makes the tag disagree with it, so the
+ *      release refuses; this makes the disagreement fail on the pull request that caused it.
+ *
+ *   3. THE APPROVAL GATE IS NOT ACTUALLY THERE (--environment, needs network). The publish job declares
  *      `environment: release`, which reads like a gate but is only a NAME. GitHub's documented behaviour is
  *      that "running a workflow that references an environment that does not exist will create an
  *      environment with the referenced name", and "the newly created environment will not have any
- *      protection rules". So if the environment was never created — or is deleted, or loses its reviewer —
+ *      protection rules". So if the environment was never created, or is deleted, or loses its reviewer,
  *      the publish job does not fail and does not pause. It publishes. The YAML is unchanged, the docs
- *      still describe an approval step, and the only evidence is a release that nobody approved.
- *      It has happened: a repository's `release.yml` and its release docs both described the gate while the
- *      repository had zero environments configured.
+ *      still describe an approval step, and the only evidence is a release that nobody approved. The
+ *      environment must also admit version tags: a tag push is the only thing that starts a publish, and an
+ *      environment that admits nothing, or every branch and tag, is not the setup the docs describe.
  *
- *   3. A PENDING CHANGESET NAMES A PACKAGE THAT CAN NEVER PUBLISH (offline). Since @changesets/cli 3.0,
+ *   4. A PENDING CHANGESET NAMES A PACKAGE THAT CAN NEVER VERSION (offline). Since @changesets/cli 3,
  *      private packages are never versioned. A changeset that names one alongside a public package makes
- *      `changeset version` fail ("Mixed changesets"), so the Version PR stops updating; one that names only
- *      private packages is never consumed, so every later release refuses because the commit "still
- *      carries changesets". A name no manifest declares fails the same way. `pnpm changeset` hides private
- *      packages from its menu, but a hand-written or generated changeset does not, so this checks every one.
+ *      `changeset version` fail ("Mixed changesets"); one that names only private packages is never
+ *      consumed, so every release refuses because the commit "still carries changesets". A name no
+ *      manifest declares fails the same way. `pnpm changeset` hides private packages from its menu, but a
+ *      hand-written or generated changeset does not, so this checks every one.
+ *
+ *   5. THE TAG DISAGREES WITH THE TREE (--tag, offline). A `vX.Y.Z` tag may be released only when every
+ *      publishable manifest is at X.Y.Z, no changeset note is left pending (the version bump consumes them),
+ *      and the root CHANGELOG.md has a non-empty section for X.Y.Z (it becomes the Release's notes). The
+ *      release workflow's `verify` job runs it on the tag, before anything is packed or published.
  *
  * The decision logic is exported as pure functions so `tests/scripts/check-release.test.mjs` can drive
- * every branch — including the ones that need a registry outage or a deleted environment to reach for real.
+ * every branch, including the ones that need a registry outage or a deleted environment to reach for real.
  *
  * Usage:
  *   node scripts/check-release.mjs                 # offline checks only
  *   node scripts/check-release.mjs --environment   # also verify the GitHub `release` environment
+ *   node scripts/check-release.mjs --tag v0.1.0    # also check that tag against the tree
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+import { extractSection } from './changelog-section.mjs'
 
 export const ENVIRONMENT = 'release'
+
+/** The one pattern the `release` environment's deployment policy must admit: a version tag. */
+export const TAG_PATTERN = 'v*.*.*'
 
 /**
  * Read `PUBLISHED_PACKAGES` out of the workflow.
@@ -82,8 +96,8 @@ export function comparePackages(listed, manifests) {
       `release.yml lists ${name} in PUBLISHED_PACKAGES, but no publishable manifest under packages/ ` +
         `declares that name.` +
         (privateNames.includes(name)
-          ? ' It carries `private: true` — `changeset publish` drops private packages with no log line ' +
-            'and exits 0, so the release would go green having shipped less than it claims.'
+          ? ' It carries `private: true`, so it cannot be published and the release would ship less than ' +
+            'it claims.'
           : ' It was renamed, moved or removed. A short family is a PARTIAL publish, not a smaller release.'),
     )
   }
@@ -101,10 +115,14 @@ export function comparePackages(listed, manifests) {
 }
 
 /**
- * Classify a GitHub environments API result. FAILS CLOSED: only a 200 carrying a required-reviewers rule
- * is "fine". "Could not check" is never read as "the gate is there".
+ * Classify a GitHub environments API result. FAILS CLOSED: only a 200 carrying a required-reviewers rule and a
+ * custom deployment policy that admits the version-tag pattern is "fine". "Could not check" is never read as
+ * "the gate is there".
+ *
+ * `policies` is the `branch_policies` array of the environment's deployment-branch-policies listing
+ * (`{ name, type }` each, `type` being `branch` or `tag`), or `undefined` when it could not be read.
  */
-export function evaluateEnvironment({ status, body, slug, repoExists }) {
+export function evaluateEnvironment({ status, body, slug, repoExists, policies }) {
   if (status === 404 && repoExists === false) {
     return [
       `GitHub has no repository \`${slug}\`, so the \`${ENVIRONMENT}\` environment could not be checked — ` +
@@ -118,8 +136,8 @@ export function evaluateEnvironment({ status, body, slug, repoExists }) {
         `\`environment: ${ENVIRONMENT}\`.\n       That is NOT an error at run time: GitHub auto-creates a ` +
         'referenced environment with NO protection rules, so the publish job would run straight through ' +
         'without pausing and publish to npm unapproved.\n       Create it: Settings → Environments → New ' +
-        `environment → \`${ENVIRONMENT}\`, add the maintainer as a REQUIRED REVIEWER, and restrict ` +
-        'deployments to protected branches.',
+        `environment → \`${ENVIRONMENT}\`, add the maintainer as a REQUIRED REVIEWER, and limit deployments ` +
+        `to the \`${TAG_PATTERN}\` tag pattern (RELEASING.md, "One-time setup", has the commands).`,
     ]
   }
   if (status !== 200) {
@@ -141,18 +159,97 @@ export function evaluateEnvironment({ status, body, slug, repoExists }) {
         'Settings → Environments → release.',
     )
   }
-  // The workflows README claims deployments are restricted to protected branches. An unverified claim in a
+  // A tag push starts every publish, so the environment must be limited to version tags: a custom policy (not
+  // "protected branches only", which refuses a tag run, and not "all branches", which admits anything)
+  // holding the `v*.*.*` tag pattern, and no pattern that matches every ref. An unverified claim in a
   // hardening doc is the same defect class as the missing environment itself, so check it too.
-  if (
-    !rules.some((r) => r.type === 'branch_policy') ||
-    body?.deployment_branch_policy?.protected_branches !== true
-  ) {
+  const policy = body?.deployment_branch_policy
+  const customPolicy =
+    rules.some((r) => r.type === 'branch_policy') &&
+    policy?.custom_branch_policies === true &&
+    policy?.protected_branches === false
+  const advice =
+    `Limit deployments to the \`${TAG_PATTERN}\` tag pattern: Settings → Environments → release → ` +
+    'Deployment branches and tags → Selected branches and tags (RELEASING.md, "One-time setup", has the commands).'
+  if (!customPolicy) {
     problems.push(
-      `${slug}'s \`${ENVIRONMENT}\` environment does not restrict deployments to protected branches, so a ` +
-        'release could be approved from another branch — including one opened by a fork. The workflows README states ' +
-        'deployments are restricted to protected branches; make that true under Settings → Environments → ' +
-        'release → Deployment branches → Protected branches only.',
+      `${slug}'s \`${ENVIRONMENT}\` environment does not use a custom deployment policy, so a tag push ` +
+        'is either refused (protected branches only) or admitted from anywhere (no restriction). ' +
+        advice,
     )
+  } else if (!Array.isArray(policies)) {
+    problems.push(
+      `could not read the deployment policies of ${slug}'s \`${ENVIRONMENT}\` environment — refusing to ` +
+        'assume they admit the version tag and nothing else.',
+    )
+  } else {
+    if (!policies.some((p) => p.type === 'tag' && p.name === TAG_PATTERN)) {
+      problems.push(
+        `${slug}'s \`${ENVIRONMENT}\` environment has a custom deployment policy, but no \`tag\` entry ` +
+          `named \`${TAG_PATTERN}\`, so a version tag's publish would be refused by GitHub. ${advice}`,
+      )
+    }
+    const open = policies.filter((p) => /^\*+$/.test(p.name))
+    if (open.length > 0) {
+      problems.push(
+        `${slug}'s \`${ENVIRONMENT}\` environment admits \`${open.map((p) => p.name).join('`, `')}\`, ` +
+          'a pattern that matches every ref, so any branch or tag could be approved for a publish. ' +
+          advice,
+      )
+    }
+  }
+  return problems
+}
+
+/**
+ * Every publishable package must be at one version: the family is released together from one tag. Returns a
+ * list of problems. Private packages are not published, so their version is not part of the family's.
+ */
+export function checkLockstep(manifests) {
+  const published = manifests.filter((m) => !m.private)
+  const versions = [...new Set(published.map((m) => m.version))]
+  if (versions.length <= 1) return []
+  return [
+    `the publishable packages are not at one version: ` +
+      published.map((m) => `${m.name}@${m.version}`).join(', ') +
+      '. They release together, so every manifest must carry the same version.',
+  ]
+}
+
+/**
+ * Check a `vX.Y.Z` tag against the tree it would release. Returns a list of problems.
+ *   - the tag is `v` plus the version, and every publishable manifest carries exactly that version;
+ *   - no changeset note is pending: the version bump consumes them, so a note left behind means the commit is
+ *     not the one the bump made;
+ *   - the changelog has a non-empty section for the version (the Release's notes), checked here, before the
+ *     publish, because a changelog is a two-line edit and a published tarball is not.
+ */
+export function checkTag(tag, manifests, changesets, changelogText) {
+  const problems = []
+  const m = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag)
+  if (!m) {
+    return [`the tag \`${tag}\` is not \`v\` followed by a version such as \`v0.1.0\``]
+  }
+  const version = m[1]
+  const published = manifests.filter((x) => !x.private)
+  if (published.length === 0)
+    problems.push('no publishable manifest was found, so nothing matches the tag')
+  for (const pkg of published) {
+    if (pkg.version !== version) {
+      problems.push(`tag ${tag} does not match ${pkg.name} version ${pkg.version}`)
+    }
+  }
+  if (changesets.length > 0) {
+    problems.push(
+      `${changesets.length} changeset note(s) are still pending (${changesets.map((c) => c.file).join(', ')}): ` +
+        'the version bump consumes them, so this is not the commit that bump made. Run `pnpm version:packages` ' +
+        'on the release branch.',
+    )
+  }
+  try {
+    extractSection(changelogText, version)
+  } catch (err) {
+    problems.push(`CHANGELOG.md cannot supply the release notes for ${tag}: ${err.message}`)
   }
   return problems
 }
@@ -290,11 +387,15 @@ export function readManifests(root, problems = []) {
 }
 
 async function main(argv, root) {
-  const KNOWN = new Set(['--environment'])
-  const unknown = argv.filter((a) => !KNOWN.has(a))
-  if (unknown.length > 0) {
-    console.error(`check-release: unknown argument(s): ${unknown.join(', ')}`)
-    console.error('usage: node scripts/check-release.mjs [--environment]')
+  const tagAt = argv.indexOf('--tag')
+  const tag = tagAt === -1 ? undefined : argv[tagAt + 1]
+  const tagValueAt = tagAt === -1 ? -1 : tagAt + 1
+  const unknown = argv.filter((a, i) => a !== '--environment' && a !== '--tag' && i !== tagValueAt)
+  if (unknown.length > 0 || (tagAt !== -1 && (tag === undefined || tag.startsWith('--')))) {
+    console.error(
+      `check-release: unknown or incomplete argument(s): ${unknown.join(', ') || '--tag'}`,
+    )
+    console.error('usage: node scripts/check-release.mjs [--environment] [--tag vX.Y.Z]')
     return 2
   }
 
@@ -335,11 +436,29 @@ async function main(argv, root) {
     )
   }
 
+  const lockstep = checkLockstep(readManifests(root))
+  problems.push(...lockstep)
+  if (lockstep.length === 0) ok('every publishable package is at one version')
+
   const changesets = readChangesets(root)
   const csProblems = checkChangesets(changesets, readManifests(root))
   problems.push(...csProblems)
   if (csProblems.length === 0) {
     ok(`${changesets.length} pending changeset(s) name only publishable packages`)
+  }
+
+  if (tag !== undefined) {
+    const changelogFile = join(root, 'CHANGELOG.md')
+    const tagProblems = checkTag(
+      tag,
+      readManifests(root),
+      changesets,
+      existsSync(changelogFile) ? readFileSync(changelogFile, 'utf8') : '',
+    )
+    problems.push(...tagProblems)
+    if (tagProblems.length === 0) {
+      ok(`${tag} matches every package, no changeset is pending, and the changelog has its notes`)
+    }
   }
 
   if (argv.includes('--environment')) {
@@ -378,11 +497,23 @@ async function main(argv, root) {
       return last
     }
 
-    let status, body, repoExists
+    let status, body, repoExists, policies
     try {
       const res = await probe(`https://api.github.com/repos/${slug}/environments/${ENVIRONMENT}`)
       status = res.status
       if (res.ok) body = await res.json()
+      if (res.ok && body?.deployment_branch_policy?.custom_branch_policies === true) {
+        // Only a custom policy has a list to read. A failure to read it is left `undefined`, which the
+        // evaluation reports as "could not read", never as "fine".
+        try {
+          const list = await probe(
+            `https://api.github.com/repos/${slug}/environments/${ENVIRONMENT}/deployment-branch-policies`,
+          )
+          if (list.ok) policies = (await list.json()).branch_policies
+        } catch {
+          /* leave undefined */
+        }
+      }
       if (status === 404) {
         // A 404 has two causes needing different fixes — missing environment, or a wrong slug. Both fail
         // closed, but sending someone to configure a setting on a page that isn't there wastes the signal.
@@ -402,7 +533,7 @@ async function main(argv, root) {
       status = null
     }
     if (status !== null) {
-      const envProblems = evaluateEnvironment({ status, body, slug, repoExists })
+      const envProblems = evaluateEnvironment({ status, body, slug, repoExists, policies })
       problems.push(...envProblems)
       if (envProblems.length === 0) {
         const reviewers = body.protection_rules
@@ -410,7 +541,7 @@ async function main(argv, root) {
           .flatMap((r) => r.reviewers ?? [])
           .map((r) => r.reviewer?.login ?? r.reviewer?.slug ?? '?')
         ok(
-          `${slug} \`${ENVIRONMENT}\` environment: required reviewer(s) ${reviewers.join(', ')}, branch policy on`,
+          `${slug} \`${ENVIRONMENT}\` environment: required reviewer(s) ${reviewers.join(', ')}, deployments limited to ${policies.map((p) => `${p.type} ${p.name}`).join(', ')}`,
         )
       }
     }

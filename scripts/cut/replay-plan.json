@@ -20,7 +20,6 @@
       "eslint.config.js",
       "package.json",
       "pnpm-lock.yaml",
-      "scripts/provenance/**",
       "tsconfig.base.json",
       "tsconfig.json",
       "vitest.config.ts"

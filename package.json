@@ -32,8 +32,7 @@
     "check:cut": "node scripts/cut/check-cut.mjs",
     "check:examples": "node scripts/checks/examples.mjs",
     "check": "pnpm run lint && pnpm run lint:arch && pnpm run format:check && pnpm run check:docs && pnpm run check:vectors && pnpm run check:changeset && pnpm run check:release && pnpm run typecheck && pnpm run test && pnpm run test:release && pnpm run build && pnpm run smoke && pnpm run check:tarballs && pnpm run check:leaks && pnpm run check:examples",
-    "version-packages": "changeset version",
-    "release": "pnpm run build && changeset publish",
+    "version:packages": "changeset version && pnpm install --lockfile-only",
     "prepare": "husky",
     "test:s3:minio": "pnpm run build && pnpm --filter @openchameleon/s3 run test:s3:minio"
   },
