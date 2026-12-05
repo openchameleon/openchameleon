@@ -1,8 +1,9 @@
 # scripts/scan
 
 Status: implemented; living. Scope: three tools that scan a folder, a repository's whole history or pull request text for
-private names and credentials, and one that installs the packed tarballs in a clean folder. Run by hand; nothing here ships in a
-package and nothing here is part of `pnpm check` or CI.
+private names and credentials, and one that installs the packed tarballs in a clean folder. Run by hand, and two of them in CI:
+`pr-text-scan.mjs --env` is the pull request text check (`pr-text.yml`) and `install-check.mjs` is the `consumer install` job
+of `ci.yml`. Nothing here ships in a package and nothing here is part of `pnpm check`.
 
 ## Table of contents
 
@@ -63,15 +64,60 @@ repository with no object, a path that is not a repository, no private needles).
 
 ## pr-text-scan.mjs
 
+Two modes, the same rules (the public rules and the private needles, see [The rules](#the-rules)) and the same exit codes.
+
+```text
+Figure — the two modes (expected shape)
+
+ by number (by hand)                          --env (the pull request workflow)
+ gh pr view / gh api                          PR_TITLE  PR_BODY  PR_BRANCH  BASE_SHA  HEAD_SHA   (from env:)
+   title, body, head branch name,               │                          │
+   comments, reviews, inline comments,          │                  git log -z BASE_SHA..HEAD_SHA
+   commit messages, authors                     │                  message, author, committer of each commit
+        └──────────────┬──────────────────────┴──────────────────────────┘
+                       ▼
+        scanRules() ─► each text against every rule ─► `<rule>: N place(s)` and the places, never the text
+```
+
+### By number
+
 `node scripts/scan/pr-text-scan.mjs <owner/repo> <number> [<number> ...]` or `<owner/repo> --all`.
 
 For each pull request it reads, with the `gh` CLI, the title, the body, the head branch name, every conversation comment,
 every review body, every inline review comment, and every commit's message and authors, then scans each as text. In a public
 repository all of it is public, and a squash merge copies a pull request's title into history. `--all` lists every pull
-request, open or closed, up to 1000. It needs `gh` signed in with read access to the repository.
+request, open or closed, up to 1000. It needs `gh` signed in with read access to the repository. The private needles are
+required.
 
-Exit 0: clean. Exit 1: at least one hit. Exit 2: a read failed, the repository name or a number is malformed, or there are no
-private needles.
+### `--env`
+
+`node scripts/scan/pr-text-scan.mjs --env`, with the inputs in the environment and the current folder a clone that holds both
+commits. It is what `pr-text.yml` runs; it needs no `gh` and no token.
+
+| Variable          | Meaning                                                                                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PR_TITLE`        | the title; required, non-empty                                                                                                                                         |
+| `PR_BODY`         | the body; required to be set, and may be empty (a pull request can have none)                                                                                          |
+| `PR_BRANCH`       | the head branch's name; required, non-empty                                                                                                                            |
+| `BASE_SHA`        | the full id of the base branch's tip when the branch was last pushed; required                                                                                         |
+| `HEAD_SHA`        | the full id of the pull request's head commit; required                                                                                                                |
+| `LEAK_SCAN_EXTRA` | the private needles, one per line; absent on a fork's pull request                                                                                                     |
+| `REQUIRE_NEEDLES` | `true` when the needles must be there (the workflow sets it for a pull request from this repository and not for a fork or dependabot); anything else is "not required" |
+
+It scans the title, the body, the branch name, and the message, the author (`name <email>`) and the committer of every commit
+of `git log BASE_SHA..HEAD_SHA`: the pull request's own commits, those that reached its branch through a merge's second parent,
+and its merges. A commit that the merge of the base branch brought in is behind `BASE_SHA` and is not read. The two ids must be
+full hexadecimal ids, so an id can never be read by git as an option. A `Signed-off-by` or `Co-authored-by` trailer that names
+`dependabot[bot]`, `renovate[bot]` or `github-actions[bot]` is removed from a message before the scan (GitHub writes it and its
+address is not ours to leak); any other trailer is scanned as written. It does not read a comment or a review: those can be
+written after the check runs, so use the by-number mode for them.
+
+When the needles are **required** and absent, it exits 2 and scans nothing. When they are **not required** and absent, it runs
+with the public rules alone and prints that the private names were not checked, so a fork's pull request is not blocked by a
+secret it cannot have.
+
+Exit 0: clean. Exit 1: at least one hit. Exit 2: a read failed, the repository name or a number is malformed, an input is
+missing, or the needles are required and absent. A scan that cannot read an input is never a pass.
 
 ## install-check.mjs
 
@@ -79,7 +125,10 @@ private needles.
 
 It does what a consumer's `npm install` does: it runs `pnpm pack` for each publishable package, installs the tarballs in a
 fresh temporary folder outside the one under test (with `--ignore-scripts`), then imports and requires every entry of every
-`exports` map (wildcard entries and `./package.json` are skipped) and checks that each `bin` file is in the installed package.
+`exports` map (wildcard entries and `./package.json` are skipped), checks that each `bin` file is in the installed package and
+runs it with `--help` (it must exit 0 and print something), and checks that no installed manifest still holds a `workspace:` or
+`catalog:` range in `dependencies`, `peerDependencies` or `optionalDependencies`. It is the `consumer install` job of `ci.yml`
+(after `pnpm -r run build`, on Node 22 and 24).
 This catches what the workspace links of `scripts/smoke.mjs` hide: a file missing from the tarball, an `exports` map pointing at
 nothing, a dependency that does not resolve. The packages must already be built (`pnpm build`), and the npm registry must be
 reachable for third-party dependencies.
@@ -125,6 +174,16 @@ $ node scripts/scan/pr-text-scan.mjs openchameleon/openchameleon 12 13
 pr-text-scan: 2 pull request(s), 6 private needle(s)
 pr-text-scan: clean
 
+$ PR_TITLE='Add a retry' PR_BODY='' PR_BRANCH=feature/retry BASE_SHA=$(git merge-base origin/main HEAD) HEAD_SHA=$(git rev-parse HEAD) \
+    REQUIRE_NEEDLES=true node scripts/scan/pr-text-scan.mjs --env
+pr-text-scan: pull request text and 3 commit(s), 6 private needle(s)
+pr-text-scan: clean
+
+$ PR_TITLE='Add a retry' ... REQUIRE_NEEDLES=false LEAK_SCAN_EXTRA= LEAK_NEEDLES_FILE=/dev/null node scripts/scan/pr-text-scan.mjs --env
+pr-text-scan: no private needles supplied (a fork or a dependency bot gets no secret): the private names are NOT checked, only the public rules
+pr-text-scan: pull request text and 3 commit(s), 0 private needle(s)
+pr-text-scan: clean
+
 $ pnpm build && node scripts/scan/install-check.mjs .
 install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 ```
@@ -133,30 +192,36 @@ install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 
 ## Errors and what a user sees
 
-| Message                                                                                      | Tool                    | Meaning                                                                      | What to do                                           |
-| -------------------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `no private needles supplied ... refusing to scan`                                           | leak-scan, pr-text-scan | neither `.leak-needles` nor `LEAK_SCAN_EXTRA` supplied a needle (exit 2)     | supply them; a scan without them proves nothing      |
-| `private needle #N is not a valid regular expression`                                        | leak-scan, pr-text-scan | a needle line does not parse; its text is not printed (exit 2)               | fix that line of `.leak-needles`                     |
-| `<rule>: N place(s)` then `<place> (n line(s))`                                              | leak-scan, pr-text-scan | a hit (exit 1)                                                               | rewrite the sentence or remove the file; rerun       |
-| `usage: leak-scan.mjs --snapshot <dir> \| --history <git repository>`                        | leak-scan               | a mode or the target is missing, or there are extra arguments (exit 2)       | pass exactly one mode and one target                 |
-| `leak-scan: <target> does not exist`                                                         | leak-scan               | the path is wrong (exit 2)                                                   | check the path                                       |
-| `the folder holds no file: nothing to scan`                                                  | leak-scan `--snapshot`  | an empty folder (exit 2)                                                     | an empty scan is never read as clean; check the path |
-| `<target> is not a git repository`                                                           | leak-scan `--history`   | the path is not the top of a repository (exit 2)                             | pass the repository's top folder                     |
-| `the repository has no reachable object: nothing to scan`                                    | leak-scan `--history`   | no commit yet (exit 2)                                                       | commit something, or scan another repository         |
-| `git cat-file gave a header this scan cannot read`                                           | leak-scan `--history`   | git printed an object header in a shape this scan does not know (exit 2)     | rerun with the git version the repository's CI uses  |
-| `leak-scan: could not scan: ...`                                                             | leak-scan               | git failed or a file could not be read; the first line of the cause is shown | read that line                                       |
-| `usage: pr-text-scan.mjs <owner/repo> <number> [<number> ...] \| <owner/repo> --all`         | pr-text-scan            | the repository is not `owner/name`, or no number was given (exit 2)          | pass both                                            |
-| `pr-text-scan: no pull request to scan, or a number that is not one`                         | pr-text-scan            | `--all` found none, or an argument is not digits (exit 2)                    | check the numbers                                    |
-| `pr-text-scan: could not read or scan: ...`                                                  | pr-text-scan            | `gh` failed (not signed in, wrong repository, rate limit) (exit 2)           | run `gh auth status` yourself; rerun                 |
-| `usage: install-check.mjs <folder with a packages/ folder>`                                  | install-check           | the argument is missing or the folder has no `packages/` (exit 2)            | pass the repository root                             |
-| `no publishable package found: nothing to install`                                           | install-check           | every package under `packages/` is private                                   | check the manifests                                  |
-| `the temporary folder is inside the folder under test`                                       | install-check           | `TMPDIR` points inside the folder (exit 1)                                   | point `TMPDIR` elsewhere                             |
-| `pnpm pack failed in <package>`                                                              | install-check           | the package cannot be packed, usually because it is not built (exit 1)       | run `pnpm build`; read pnpm's own error              |
-| `the number of tarballs differs from the number of packages` / `no tarball named for <name>` | install-check           | pack produced an unexpected set (exit 1)                                     | pack again; check the package versions               |
-| `npm install of the tarballs failed:` and the last lines of npm's output                     | install-check           | a tarball or a third-party dependency does not install (exit 1)              | read the lines shown; the registry must be reachable |
-| `<name>: the executable <bin> is not in the installed package`                               | install-check           | a `bin` file is missing from the tarball (exit 1)                            | fix the package's `files` list or the build          |
-| `import <name>: ...` / `require <name>: ...` / `... gave no module`                          | install-check           | an entry of the installed package does not load (exit 1)                     | fix the `exports` map or the missing file            |
-| `the entry check crashed: ...`                                                               | install-check           | the loading script itself failed (exit 1)                                    | read the line shown                                  |
+| Message                                                                                       | Tool                    | Meaning                                                                                                                | What to do                                                                              |
+| --------------------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `no private needles supplied ... refusing to scan`                                            | leak-scan, pr-text-scan | neither `.leak-needles` nor `LEAK_SCAN_EXTRA` supplied a needle; for `--env` only when `REQUIRE_NEEDLES=true` (exit 2) | supply them; a scan without them proves nothing                                         |
+| `private needle #N is not a valid regular expression`                                         | leak-scan, pr-text-scan | a needle line does not parse; its text is not printed (exit 2)                                                         | fix that line of `.leak-needles`                                                        |
+| `<rule>: N place(s)` then `<place> (n line(s))`                                               | leak-scan, pr-text-scan | a hit (exit 1)                                                                                                         | rewrite the sentence or remove the file; rerun                                          |
+| `usage: leak-scan.mjs --snapshot <dir> \| --history <git repository>`                         | leak-scan               | a mode or the target is missing, or there are extra arguments (exit 2)                                                 | pass exactly one mode and one target                                                    |
+| `leak-scan: <target> does not exist`                                                          | leak-scan               | the path is wrong (exit 2)                                                                                             | check the path                                                                          |
+| `the folder holds no file: nothing to scan`                                                   | leak-scan `--snapshot`  | an empty folder (exit 2)                                                                                               | an empty scan is never read as clean; check the path                                    |
+| `<target> is not a git repository`                                                            | leak-scan `--history`   | the path is not the top of a repository (exit 2)                                                                       | pass the repository's top folder                                                        |
+| `the repository has no reachable object: nothing to scan`                                     | leak-scan `--history`   | no commit yet (exit 2)                                                                                                 | commit something, or scan another repository                                            |
+| `git cat-file gave a header this scan cannot read`                                            | leak-scan `--history`   | git printed an object header in a shape this scan does not know (exit 2)                                               | rerun with the git version the repository's CI uses                                     |
+| `leak-scan: could not scan: ...`                                                              | leak-scan               | git failed or a file could not be read; the first line of the cause is shown                                           | read that line                                                                          |
+| `usage: pr-text-scan.mjs <owner/repo> <number> [<number> ...] \| <owner/repo> --all \| --env` | pr-text-scan            | the repository is not `owner/name`, or no number was given, or `--env` has other arguments (exit 2)                    | pass both, or `--env` alone                                                             |
+| `pr-text-scan: could not read or scan: missing input: <names>`                                | pr-text-scan `--env`    | `PR_TITLE`, `PR_BRANCH`, `BASE_SHA` or `HEAD_SHA` is empty, or `PR_BODY` is not set (exit 2)                           | set the variable named                                                                  |
+| `pr-text-scan: could not read or scan: BASE_SHA and HEAD_SHA must each be a full commit id`   | pr-text-scan `--env`    | an id is not 40 (or 64) hexadecimal characters (exit 2)                                                                | pass full ids, not a branch name                                                        |
+| `pr-text-scan: could not read or scan: a commit record from git log could not be read`        | pr-text-scan `--env`    | git's output was not in the shape the scan asked for (exit 2)                                                          | rerun with the git version the repository's CI uses                                     |
+| `pr-text-scan: no private needles supplied (a fork or a dependency bot gets no secret): ...`  | pr-text-scan `--env`    | printed, not an error: the needles are not required and absent, so only the public rules ran                           | none for a fork; for this repository check the `LEAK_SCAN_EXTRA` secret                 |
+| `pr-text-scan: no pull request to scan, or a number that is not one`                          | pr-text-scan            | `--all` found none, or an argument is not digits (exit 2)                                                              | check the numbers                                                                       |
+| `pr-text-scan: could not read or scan: ...`                                                   | pr-text-scan            | `gh` failed (not signed in, wrong repository, rate limit), or in `--env` git failed (an id it does not know) (exit 2)  | run `gh auth status` yourself; rerun; in CI check the checkout fetched the full history |
+| `usage: install-check.mjs <folder with a packages/ folder>`                                   | install-check           | the argument is missing or the folder has no `packages/` (exit 2)                                                      | pass the repository root                                                                |
+| `no publishable package found: nothing to install`                                            | install-check           | every package under `packages/` is private                                                                             | check the manifests                                                                     |
+| `the temporary folder is inside the folder under test`                                        | install-check           | `TMPDIR` points inside the folder (exit 1)                                                                             | point `TMPDIR` elsewhere                                                                |
+| `pnpm pack failed in <package>`                                                               | install-check           | the package cannot be packed, usually because it is not built (exit 1)                                                 | run `pnpm build`; read pnpm's own error                                                 |
+| `the number of tarballs differs from the number of packages` / `no tarball named for <name>`  | install-check           | pack produced an unexpected set (exit 1)                                                                               | pack again; check the package versions                                                  |
+| `npm install of the tarballs failed:` and the last lines of npm's output                      | install-check           | a tarball or a third-party dependency does not install (exit 1)                                                        | read the lines shown; the registry must be reachable                                    |
+| `<name>: the executable <bin> is not in the installed package`                                | install-check           | a `bin` file is missing from the tarball (exit 1)                                                                      | fix the package's `files` list or the build                                             |
+| `<name>: the executable <bin> did not print its help (exit N)`                                | install-check           | the installed executable fails or prints nothing with `--help` (exit 1)                                                | run it from a clean install; fix what it needs                                          |
+| `<name>: <field> <dep> still has the range workspace:...`                                     | install-check           | a packed manifest keeps a workspace or catalog range (exit 1)                                                          | fix how the package is packed                                                           |
+| `import <name>: ...` / `require <name>: ...` / `... gave no module`                           | install-check           | an entry of the installed package does not load (exit 1)                                                               | fix the `exports` map or the missing file                                               |
+| `the entry check crashed: ...`                                                                | install-check           | the loading script itself failed (exit 1)                                                                              | read the line shown                                                                     |
 
 ## Tests
 
@@ -165,12 +230,20 @@ real ones are never read: `LEAK_NEEDLES_FILE=/dev/null`). Each mode finds a need
 deleted old blob, an unmerged branch, a commit message, an author email, a tag message and a pull request comment (through a
 stub `gh`), and does not fire on a needle's substring inside another word, a public `github.com/openchameleon/...` URL or
 `user@example.com`. It also checks the exit codes, that the needle is never printed, and that a run without private needles
-refuses. `install-check.mjs` is tested only for how it reads an `exports` map; its install step needs the network and runs by hand.
+refuses. `install-check.mjs` is tested only for how it reads an `exports` map; its install step needs the network and runs in the `consumer install` job and by hand.
+
+`tests/scripts/pr-text-env.test.mjs` proves `--env` on made-up repositories: a clean text passes (with the look-alikes); each
+public rule fires on a planted text, and in each place it reads (title, body, branch name, a commit's message, author and
+committer) with the place named and the text never printed; a private needle fires by number; the needles required and
+missing is exit 2, absent and not required runs and says so; each missing input, an id that is not a full hexadecimal id and an
+id git does not know are exit 2; only a named bot's trailer is removed. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and
+`pr-text.yml`: permissions, triggers, that text reaches the script through `env`, no cache or secret in the jobs that run
+third-party code, and the pins.
 
 ## Known limits
 
 `--snapshot` reads every file, so run it on a clean checkout: a folder with `node_modules` in it reports hits in third-party files, which are not this repository's. Not detected: a needle in a UTF-16 file or a compressed archive, a secret in a form no rule names, or one split across lines.
 The history scan reads each batch of objects into memory, so a repository with very large blobs needs the memory. A file's
 path is checked at the first place git lists it, not at every path an object had. `pr-text-scan.mjs` does not read issues,
-discussions or release notes. `install-check.mjs` needs the npm registry for third-party dependencies. No alert watches
-these scripts: they run by hand.
+discussions or release notes, and `--env` reads no comment or review. A private name that no needle lists is not found. `install-check.mjs` needs the npm registry for third-party dependencies. No alert watches
+these scripts: a failed `pr-text` or `consumer install` run is the signal.

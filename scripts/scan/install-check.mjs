@@ -1,12 +1,13 @@
 /**
  * Clean-room install check: pack every publishable package under `<dir>/packages`, install the tarballs in a
- * fresh temporary folder outside the repository, and import and require every entry from there.
+ * fresh temporary folder outside the repository, import and require every entry from there, and run each
+ * executable with `--help`.
  *
  *   node scripts/scan/install-check.mjs <dir>
  *
  * It is what a consumer's `npm install` does, so it catches what the workspace links of `scripts/smoke.mjs`
  * hide: a file missing from the tarball, an exports map pointing at nothing, a dependency that does not
- * resolve. The packages must already be built. It needs the npm registry for third-party dependencies.
+ * resolve, a `workspace:` range left in a packed manifest. The packages must already be built. It needs the npm registry for third-party dependencies.
  * Exit 0 on success, 1 on any failure. See README.md in this folder.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -14,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -95,12 +97,32 @@ export function installCheck(root) {
     }
 
     const entries = packages.flatMap(({ pkg }) => entriesOf(pkg.name, pkg))
-    for (const { pkg } of packages)
+    for (const { pkg } of packages) {
+      const installed = join(app, 'node_modules', pkg.name)
       for (const bin of Object.values(
         typeof pkg.bin === 'string' ? { [pkg.name]: pkg.bin } : (pkg.bin ?? {}),
-      ))
-        if (!existsSync(join(app, 'node_modules', pkg.name, bin)))
+      )) {
+        if (!existsSync(join(installed, bin))) {
           failures.push(`${pkg.name}: the executable ${bin} is not in the installed package`)
+          continue
+        }
+        const help = spawnSync('node', [join(installed, bin), '--help'], {
+          cwd: app,
+          encoding: 'utf8',
+        })
+        if (help.status !== 0 || help.stdout.trim() === '')
+          failures.push(
+            `${pkg.name}: the executable ${bin} did not print its help (exit ${help.status})`,
+          )
+      }
+      // `pnpm pack` rewrites a `workspace:` or `catalog:` range to a version; one left in a packed manifest
+      // cannot be installed by anyone outside this repository.
+      const packed = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
+      for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'])
+        for (const [dep, range] of Object.entries(packed[field] ?? {}))
+          if (/^(?:workspace|catalog):/.test(range))
+            failures.push(`${pkg.name}: ${field} ${dep} still has the range ${range}`)
+    }
     const script = `
       import { createRequire } from 'node:module'
       const require = createRequire(import.meta.url)
