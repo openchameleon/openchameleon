@@ -1,6 +1,12 @@
+# Monthly, with a short cooldown so a brand-new release settles before it is picked up.
+#
+# A MAJOR UPDATE IS NEVER GROUPED WITH OTHERS. A grouped pull request is meant to be a routine, low-attention merge;
+# bundling a major-version jump into one turns "bump the group with 2 updates" into a framework upgrade wearing a chore
+# label. Minor and patch updates batch into one monthly pull request per ecosystem; each major arrives in a pull
+# request of its own, for one dependency, so the title names it and the diff is the only thing to review. (A
+# github-actions major is grouped by its name alone, so one pull request moves an action everywhere it is pinned.)
 version: 2
 updates:
-  # npm deps — monthly + grouped (weekly is too noisy)
   - package-ecosystem: npm
     directories:
       - /
@@ -13,8 +19,17 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      npm-all:
+      npm-minor-patch:
         patterns: ['*']
+        update-types:
+          - minor
+          - patch
+      # Grouped by name, so a major of one dependency that several of the directories above use is one pull request
+      # and not one per directory: they share a lockfile, so they must move together.
+      npm-major:
+        group-by: dependency-name
+        update-types:
+          - major
     ignore:
       # typescript-eslint supports TypeScript below 6.1 only; raise this once it supports a newer one.
       - dependency-name: typescript
@@ -23,7 +38,6 @@ updates:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
-  # GitHub Actions — monthly + grouped
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -32,5 +46,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      actions-all:
+      actions-minor-patch:
         patterns: ['*']
+        update-types:
+          - minor
+          - patch
+      actions-major:
+        group-by: dependency-name
+        update-types:
+          - major
