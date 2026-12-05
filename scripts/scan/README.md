@@ -72,8 +72,8 @@ Figure — the two modes (expected shape)
  by number (by hand)                          --env (the pull request workflow)
  gh pr view / gh api                          PR_TITLE  PR_BODY  PR_BRANCH  BASE_SHA  HEAD_SHA   (from env:)
    title, body, head branch name,               │                          │
-   comments, reviews, inline comments,          │                  git log -z BASE_SHA..HEAD_SHA
-   commit messages, authors                     │                  message, author, committer of each commit
+   comments, reviews, inline comments,          │                  git rev-list BASE_SHA..HEAD_SHA
+   commit messages, authors                     │                  git cat-file --batch: message, author, committer
         └──────────────┬──────────────────────┴──────────────────────────┘
                        ▼
         scanRules() ─► each text against every rule ─► `<rule>: N place(s)` and the places, never the text
@@ -105,7 +105,7 @@ commits. It is what `pr-text.yml` runs; it needs no `gh` and no token.
 | `REQUIRE_NEEDLES` | `true` when the needles must be there (the workflow sets it for a pull request from this repository and not for a fork or dependabot); anything else is "not required" |
 
 It scans the title, the body, the branch name, and the message, the author (`name <email>`) and the committer of every commit
-of `git log BASE_SHA..HEAD_SHA`: the pull request's own commits, those that reached its branch through a merge's second parent,
+in the range `BASE_SHA..HEAD_SHA`: the pull request's own commits, those that reached its branch through a merge's second parent,
 and its merges. A commit that the merge of the base branch brought in is behind `BASE_SHA` and is not read. The two ids must be
 full hexadecimal ids, so an id can never be read by git as an option. Each commit is read as
 git stores it (`git rev-list`, then `git cat-file --batch`), so the message is whole even when it holds a NUL byte. The one

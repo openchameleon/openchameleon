@@ -11,7 +11,8 @@
  * merge copies commit subjects into history.
  *
  * `--env` (the pull request workflow): the title, body and branch name come from the environment, and the
- * commits are those of `git log BASE_SHA..HEAD_SHA` in the current folder: message, author and committer of each.
+ * commits are those in `BASE_SHA..HEAD_SHA` in the current folder, listed with `git rev-list` and read whole
+ * with `git cat-file --batch`: message, author and committer of each.
  * It reads no comment or review (those can be written after the check runs) and needs no `gh`.
  *
  * Exit 0 clean, 1 on any hit, 2 when a read or the scan failed. Hits name the rule and where (`pr 7 comment 2`,
