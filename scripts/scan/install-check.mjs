@@ -7,7 +7,8 @@
  *
  * It is what a consumer's `npm install` does, so it catches what the workspace links of `scripts/smoke.mjs`
  * hide: a file missing from the tarball, an exports map pointing at nothing, a dependency that does not
- * resolve, a `workspace:` range left in a packed manifest. The packages must already be built. It needs the npm registry for third-party dependencies.
+ * resolve, a `workspace:` range left in a packed manifest (npm refuses to install it). The packages must already be built. It needs the
+ * npm registry for third-party dependencies.
  * Exit 0 on success, 1 on any failure. See README.md in this folder.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -15,7 +16,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -115,13 +115,6 @@ export function installCheck(root) {
             `${pkg.name}: the executable ${bin} did not print its help (exit ${help.status})`,
           )
       }
-      // `pnpm pack` rewrites a `workspace:` or `catalog:` range to a version; one left in a packed manifest
-      // cannot be installed by anyone outside this repository.
-      const packed = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
-      for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'])
-        for (const [dep, range] of Object.entries(packed[field] ?? {}))
-          if (/^(?:workspace|catalog):/.test(range))
-            failures.push(`${pkg.name}: ${field} ${dep} still has the range ${range}`)
     }
     const script = `
       import { createRequire } from 'node:module'

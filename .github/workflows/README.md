@@ -136,8 +136,8 @@ call three times before it refuses. A red run means a new advisory that reaches 
 Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22 and 24. The script packs each package
 with `pnpm pack` (the way `release.yml` packs them, so each `workspace:` range becomes the exact version), installs the
 tarballs with npm into a clean temporary folder outside the checkout, loads every `exports` entry under `import` and
-`require`, runs each `bin` with `--help`, and checks that no packed manifest still holds a `workspace:` or `catalog:`
-range. `pnpm smoke` cannot see those faults, because it loads the built packages from inside the workspace where pnpm links
+`require`, and runs each `bin` with `--help` (it must exit 0 and print something). A range left unrewritten in a packed
+manifest makes npm refuse the install. `pnpm smoke` cannot see those faults, because it loads the built packages from inside the workspace where pnpm links
 them. The tarball install resolves the AWS SDK fresh from the registry with no lockfile, which is third-party code, so
 the install runs with `--ignore-scripts` (no dependency's install script runs), the job holds no secret, and no cache is
 read or written. A failure names the package and the entry; the messages are in

@@ -132,8 +132,8 @@ declined with the reason.
 
 ## Merging
 
-Three more checks run on every pull request: `dependency audit (prod, high)`, `consumer install (node 22)` and `(node 24)`,
-and `pull request text`. The last reads the pull request's title, description, branch name and each commit's message, author
+Three more jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (on Node 22 and 24, so two
+checks) and `pull request text`. The last reads the pull request's title, description, branch name and each commit's message, author
 and committer, and fails on a credential, a local path, a private reference, an email address (a GitHub noreply address is
 fine) or a private name; editing the title or description re-runs it, and a hit names the rule and the place, never the text.
 
