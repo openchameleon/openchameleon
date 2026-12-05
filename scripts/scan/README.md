@@ -98,7 +98,7 @@ by rule, and `isMain()` lets a module be imported without running.
 
 Credentials (private keys, AWS, npm and GitHub tokens), absolute home paths, references into the private documentation folder
 in path form and bare numbered or named document forms, unresolvable internal citations, the word for the owner's private
-rules document, any email address except a GitHub noreply (`<id>+<login>@users.noreply.github.com`, and `noreply@github.com`, the committer GitHub records on a squash merge), an SSH git remote or a reserved name (`example.com`, `.net`,
+rules document, any email address except a GitHub noreply (`<id>+<login>@users.noreply.github.com`, and exactly `noreply@github.com`, the committer GitHub records on a squash merge, not a longer host that starts with it), an SSH git remote or a reserved name (`example.com`, `.net`,
 `.org`, and the `.test`, `.invalid`, `.example` and `.localhost` domains), the repository's former location, and the private
 needles. The public rules live in `NEEDLES` in `../verify-tarballs.mjs` and `SCAN_NEEDLES` in `lib.mjs`; the private ones are
 never in the repository.

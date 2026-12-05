@@ -97,6 +97,20 @@ describe('the rules', () => {
       assert.deepEqual(names(findings(mail('me', host), SCAN_RULES)), ['email address'], host)
   })
 
+  test('only the exact squash-merge committer address is allowed', () => {
+    for (const text of ['GitHub <noreply@github.com>', 'committed by noreply@github.com.'])
+      assert.deepEqual(findings(text, SCAN_RULES), [], text)
+    for (const text of [
+      'x-noreply@github.com',
+      'noreply+x@github.com',
+      'noreply@github.com.evil.io',
+      'noreply@github.com-evil.io',
+      'noreply@github.com.au',
+      'noreply@github.company.io',
+    ])
+      assert.deepEqual(names(findings(text, SCAN_RULES)), ['email address'], text)
+  })
+
   test('a needle written as a high byte is found in a binary file only by the byte-per-character read', () => {
     // The needle matches the single character U+00E9. The file holds the single byte 0xE9, which is not valid
     // UTF-8, so only the one-byte-per-character read can see it.
