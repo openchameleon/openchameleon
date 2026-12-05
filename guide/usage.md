@@ -473,7 +473,8 @@ npx openchameleon show paywall --env production
 ```
 
 `list` shows every instance and its live experiment; `show` shows each experiment's state, revision,
-splits, times and full history. In code, `paywall.getActiveExperiment()` and
+splits, times and full history. `show paywall --state live` or `--search <text>` narrows the list,
+and `show paywall <experiment>` prints one experiment. In code, `paywall.getActiveExperiment()` and
 `paywall.getAllExperiments()` return the same, and `chameleon.getAllInstances()` and
 `chameleon.getActiveInstances()` list instances.
 
