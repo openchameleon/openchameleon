@@ -16,7 +16,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Changed
 
-- **The command line states the version it showed.** A change that needs a yes now names the document version it showed as `expectedVersion`, instead of relying on how the library reads and writes. What a person sees is unchanged: with `--yes`, `--json` or no terminal a rival change between read and write is refused with `CONFLICT` (exit 2, nothing applied), and in a terminal the new diff is shown and asked again.
+- **The command line states the version it showed.** Every write command, `create` included, now names the document version it read as `expectedVersion`, instead of relying on how the library reads and writes. What a person sees is unchanged: with `--yes`, `--json` or no terminal a rival change between read and write is refused with `CONFLICT` (exit 2, nothing applied), and in a terminal the new diff is shown and asked again.
 
 ## [0.1.0] — 2026-12-04
 

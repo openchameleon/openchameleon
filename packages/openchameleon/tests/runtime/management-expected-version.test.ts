@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { serializeDocument } from '@/core/document.js'
 import { ConflictError } from '@/core/errors.js'
 import type { ManagementHandle, WriteOptions } from '@/runtime/types.js'
 import { doc, startHarness } from '../helpers/runtime-kit.js'
@@ -170,5 +171,37 @@ describe.each(HANDLE_KINDS)('readExperiments on $label', ({ make }) => {
   it('answers with a version for an instance that has no document: null', async () => {
     const h = await startHarness()
     expect(await (await make(h)).readExperiments()).toEqual({ version: null, experiments: [] })
+  })
+})
+
+describe('a stale version and a document that would be too large', () => {
+  const limit = serializeDocument(doc()).byteLength + 600
+  const big = { name: 'control', data: { layout: 'x'.repeat(2000), trialDays: 7 } }
+
+  it('is refused as CONFLICT, not as DOCUMENT_TOO_LARGE', async () => {
+    const h = await startHarness(async (adapter) => adapter.put('paywall', doc()), {
+      maxDocumentBytes: limit,
+    })
+    const handle = h.runtime.manage('paywall')
+    const { version } = await handle.readExperiments()
+    await handle.createExperiment({ name: 'rival' }, control, [slideshow], [50, 50])
+    await expect(
+      handle.createExperiment({ name: 'big' }, big, [slideshow], [50, 50], {
+        expectedVersion: version,
+      }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+  })
+
+  it('with the current version the same change is still DOCUMENT_TOO_LARGE', async () => {
+    const h = await startHarness(async (adapter) => adapter.put('paywall', doc()), {
+      maxDocumentBytes: limit,
+    })
+    const handle = h.runtime.manage('paywall')
+    const { version } = await handle.readExperiments()
+    await expect(
+      handle.createExperiment({ name: 'big' }, big, [slideshow], [50, 50], {
+        expectedVersion: version,
+      }),
+    ).rejects.toMatchObject({ code: 'DOCUMENT_TOO_LARGE' })
   })
 })

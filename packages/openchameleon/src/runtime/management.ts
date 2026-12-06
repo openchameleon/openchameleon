@@ -333,7 +333,12 @@ export class Management<T> implements ManagementHandle<T> {
       if (stale) throw staleVersion()
       return next
     }
-    const bytes = serializeDocument(next, { maxDocumentBytes })
+    let bytes
+    try {
+      bytes = serializeDocument(next, { maxDocumentBytes })
+    } catch (cause) {
+      throw stale ? staleVersion() : cause
+    }
     const key = instanceKey(this.name) as string
     let result
     try {

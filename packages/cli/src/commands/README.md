@@ -111,6 +111,12 @@ src/
                  the document is no longer V ─► the library refuses it ─► ConflictError ─► failureOf ─► exit 2, nothing applied
 ```
 
+A write command makes three reads of the document's object: `pin()` (the one the person is shown),
+the startup read of the handle opened on the real store for the write, and the library call's own
+read. Opening that handle on the pinned copy would save two, but then the library's stale check on a
+change that writes nothing or that the newer document refuses would compare against a replay, not
+the store.
+
 Why the write names a version: the library's management calls read the document again at call time,
 so on their own they apply a change against whatever is stored then, and a change made while the
 person was deciding would be applied without being shown. The CLI therefore passes the version it
