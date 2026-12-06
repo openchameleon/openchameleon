@@ -48,7 +48,7 @@
     "test:s3:minio": "node scripts/minio-conformance.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1178.0"
+    "@aws-sdk/client-s3": "^3.1179.0"
   },
   "peerDependencies": {
     "openchameleon": "workspace:^"
