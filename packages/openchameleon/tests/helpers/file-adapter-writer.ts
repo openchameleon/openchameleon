@@ -4,7 +4,8 @@
 // Diagnostic: the file adapter folds every file-system error it does not name into `'failed'`, so a
 // bare failure says nothing. Before the adapter is imported, the `node:fs/promises` functions it uses
 // are wrapped to remember the last rejected calls (function and error code) and to count how often a
-// file opened by the reader had been replaced by the time it was checked. When a read or write fails
+// file opened by the reader had been replaced by the time it was checked (as a streak of consecutive
+// mismatches, so a read that ran out of retries stands out from survived ones). When a read or write fails
 // for a reason other than a conflict, the error thrown here carries that record.
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -17,11 +18,15 @@ interface Rejection {
 const RING_SIZE = 20
 const rejections: Rejection[] = []
 let calls = 0
-let replacedRetries = 0
+let streak = 0
+let maxStreak = 0
+let totalMismatches = 0
 let lastOpened: { dev: number; ino: number } | undefined
 
 function record(fn: string, error: unknown): void {
   const code = (error as { code?: unknown } | null)?.code
+  // A missing file at unlink is routine in a race between writers; recording it would bury real errors.
+  if (fn === 'unlink' && code === 'ENOENT') return
   rejections.push({ fn, code: typeof code === 'string' ? code : 'no-code' })
   if (rejections.length > RING_SIZE) rejections.shift()
 }
@@ -30,7 +35,11 @@ function note(fn: string, value: unknown): void {
   if (fn === 'handle.stat') lastOpened = value as { dev: number; ino: number }
   else if (fn === 'lstat' && lastOpened !== undefined) {
     const named = value as { dev: number; ino: number }
-    if (named.dev !== lastOpened.dev || named.ino !== lastOpened.ino) replacedRetries += 1
+    if (named.dev !== lastOpened.dev || named.ino !== lastOpened.ino) {
+      streak += 1
+      totalMismatches += 1
+      maxStreak = Math.max(maxStreak, streak)
+    } else streak = 0
     lastOpened = undefined
   }
 }
@@ -39,6 +48,11 @@ function note(fn: string, value: unknown): void {
 function wrap<F extends (...args: any[]) => Promise<any>>(fn: string, original: F): F {
   return (async (...args: unknown[]) => {
     calls += 1
+    // A handle closed after its stat but before an lstat (an early return) ends the streak.
+    if (fn === 'handle.close' && lastOpened !== undefined) {
+      lastOpened = undefined
+      streak = 0
+    }
     try {
       const value: unknown = await original(...args)
       note(fn, value)
@@ -73,7 +87,7 @@ const { file } = await import('../../src/storage/file-adapter.js')
 function diagnose(what: string, result: unknown, key: string): Error {
   return new Error(
     `${what} failed for ${key}: ${JSON.stringify(result)}; fs calls seen ${String(calls)}; ` +
-      `inode-mismatch retries ${String(replacedRetries)}; last rejected calls ` +
+      `inode-mismatch streak now ${String(streak)}, max ${String(maxStreak)}, total ${String(totalMismatches)}; last rejected calls ` +
       JSON.stringify(rejections),
   )
 }

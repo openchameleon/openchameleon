@@ -19,8 +19,13 @@ records:
 
 - the last 20 rejected calls, each as `{ fn, code }` (for example `{"fn":"open","code":"EBUSY"}`);
 - the number of file-system calls it saw (a count of 0 would mean the wrapping missed the adapter);
-- the number of inode-mismatch retries: reads where the file named by the path was not the file just
-  opened, which is what the adapter's replaced-file retry loop sees.
+- inode mismatches: how often the file named by the path was not the file just opened, which is what
+  the adapter's replaced-file retry loop sees. It is reported as the current streak of consecutive
+  mismatches (reset by any matching check, and by a handle closed without one), the maximum streak
+  and the total.
+
+A missing file at `unlink` (`ENOENT`) is routine when writers race, so it is not recorded; it would
+fill the 20 slots with noise.
 
 When a read or a write fails for a reason other than a conflict, the child throws an error whose
 message holds the result, those three records and the counter's key, and exits with code 1. The
@@ -28,11 +33,15 @@ test then fails with `writer exited with code 1`, and the child's own message ap
 in the log (the child's standard error is passed through). Read it like this:
 
     Error: read failed for counter.json: {"ok":false,"kind":"failed"}; fs calls seen 26;
-    inode-mismatch retries 0; last rejected calls [{"fn":"open","code":"EBUSY"}]
+    inode-mismatch streak now 0, max 0, total 0; last rejected calls [{"fn":"open","code":"EBUSY"}]
 
 - a rejected call with an unnamed code (`EMFILE`, `EBUSY`, `EAGAIN`, `EIO`) in the list is the
   cause: the adapter reported it as `'failed'`;
-- no rejected call and a retry count of 6 or more means another writer replaced the file inside the
-  check window on every attempt;
-- no rejected call and a low retry count means the path was not a regular file, or the failure came
+- a current streak of 6 (the adapter's retry count of 5, plus the first attempt) with an empty list
+  means one read saw a replaced file on every attempt and ran out of retries; a high maximum streak
+  below 6 only means mismatches happened and were survived, and the total says nothing on its own;
+- no rejected call and a streak below 6 means the path was not a regular file, or the failure came
   from the adapter's outer error handler.
+
+The stack trace Node prints under the message holds the checkout's absolute paths; the message itself
+holds only the counter's key.
