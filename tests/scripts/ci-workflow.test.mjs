@@ -210,15 +210,22 @@ describe('every workflow: pins', () => {
 
   test('every action is pinned to a full commit id with a version comment', () => {
     for (const { at, ref, rest } of uses) {
-      assert.match(ref, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${at} is not pinned to a full SHA`)
+      // `owner/repo@sha`, or an action in a folder of its repository (`owner/repo/path@sha`).
+      assert.match(
+        ref,
+        /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40}$/,
+        `${at} is not pinned to a full SHA`,
+      )
       assert.match(rest, /^\s+# v\d+(?:\.\d+){0,2}\s*$/, `${at} has no version comment`)
     }
   })
 
-  test('one commit id per action across all the workflows', () => {
+  test('one commit id per action repository across all the workflows', () => {
     const byAction = new Map()
     for (const { at, ref } of uses) {
-      const [action, sha] = ref.split('@')
+      const [path, sha] = ref.split('@')
+      // Actions from one repository (`github/codeql-action/init` and `/analyze`) move together.
+      const action = path.split('/').slice(0, 2).join('/')
       byAction.set(action, new Set([...(byAction.get(action) ?? []), sha]))
       assert.equal(
         byAction.get(action).size,
