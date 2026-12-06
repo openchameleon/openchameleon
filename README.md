@@ -59,6 +59,7 @@ library for engineers: experiments are defined, assigned and changed from server
 | [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                                      |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md)                                             | How to set up, what the checks run, and how a change is reviewed and merged                           |
 | [`SECURITY.md`](SECURITY.md)                                                     | How to report a vulnerability privately, and what is in scope                                         |
+| [`PRIVACY.md`](PRIVACY.md)                                                       | What the packages and the command line send, store and log, and where a user id goes                  |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                       | The community's standards                                                                             |
 
 ## Conventions
