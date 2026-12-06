@@ -2,7 +2,7 @@ import type { ArmInput, Experiment, JsonValue } from 'openchameleon'
 import { UsageError } from '../errors.js'
 import { readUpdateFile, type UpdateFile } from '../experiment-file.js'
 import type { Command } from './command.js'
-import { applyChange, locate, writeOptions, writeResult, type Difference } from './change.js'
+import { applyChange, locate, writeResult, type Difference } from './change.js'
 
 type Listed = Experiment<JsonValue>
 
@@ -93,11 +93,11 @@ export const update: Command = {
               : null,
         }
       },
-      call: (handle) =>
+      call: (handle, options) =>
         handle.updateExperiment(
           { name },
           file === undefined ? { label: label as string } : file,
-          writeOptions(context),
+          options,
         ),
     })
     const written = writeResult('update', instance, plan, { experiment })

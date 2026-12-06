@@ -17,7 +17,7 @@ src/
 ├── storage.ts        createStorage(target): the S3 adapter over the target's bucket and prefix
 ├── import/           everything `import` uses: the old-bucket sources, the converters, the report (its own README)
 ├── scratch-store.ts  an in-memory store for validate's dry run and for rehearsing a change (can start with one object)
-├── pinned-store.ts   pin(store, key): one read of a document, replayed to the library, writes carrying its version
+├── pinned-store.ts   pin(store, key): one read of a document (bytes, version), replayed to the library for reading, with a check that the store still holds it
 ├── experiment-file.ts  reading and shape-checking the files create, validate and update take
 ├── text.ts           safe() and jsonText() for text from a document, columns() for tables
 ├── usage.ts, version.ts  the help text and the package version
@@ -92,10 +92,10 @@ src/
            │
            ├─ snapshotOf(instance)
            │     pin(store, "<instance>.json") ── ONE read: bytes + version V (or "no document", or the failure)
-           │     OpenChameleon.manage(instance, { storage: pinned view })   every read the handle makes replays that copy,
-           │     experiments = handle's live/draft/stopped + archived        every write goes to the real store with ifMatch V
+           │     OpenChameleon.manage(instance, { storage: pinned view }).readExperiments()   replays that copy: experiments + V
+           │     handle = OpenChameleon.manage(instance, { storage: real store })             the handle every write goes through
            ├─ plan(experiments) ── Plan { summary, differences[{field,before,after}], confirm: reason | null }; locate() gives NotFoundError (3)
-           ├─ no yes needed (confirm null) or --yes ──────────────► call(handle)   (the write is a compare-and-set on V)
+           ├─ no yes needed (confirm null) or --yes ──────────────► call(handle, { operator, expectedVersion: V })
            ├─ a yes is needed:
            │     rehearse: call(handle) on a scratch store seeded with the copy ── the library's own refusal is thrown here, exit 1, no question
            │     confirmed(context, plan)
@@ -103,20 +103,22 @@ src/
            │         no io.prompt ────────► diff on stderr, ConfirmationError CONFIRMATION_REQUIRED (1)
            │         io.prompt: diff on stderr, "Apply this change? [y/N]"; y or yes ► go on, else ConfirmationError DECLINED (1)
            │     pinned.unchanged() ── asks the store (If-None-Match V, no bytes sent)
-           │         still V ─────────────► call(handle)
+           │         still V ─────────────► call(handle, { operator, expectedVersion: V })
+           │                                   CONFLICT here (a change landed after the check) is treated as "changed" below
            │         changed ─────────────► "the document changed while the question was open", snapshotOf again, plan again,
            │                                ask again (even if the new plan needs no yes), loop
-           └─ call(handle) with { operator } ─► writeResult(action, instance, plan, { experiment | from, to })
-                 any write that lands after V ─► the store refuses the write ─► ConflictError ─► failureOf ─► exit 2, nothing applied
+           └─ call(handle, options) ─► writeResult(action, instance, plan, { experiment | from, to })
+                 the document is no longer V ─► the library refuses it ─► ConflictError ─► failureOf ─► exit 2, nothing applied
 ```
 
-Why a pinned copy: the library's management calls read the document again at call time and write
-against that fresh version, so a change made while the person was deciding would be merged into the
-write without being shown. Replaying the CLI's own read to the library makes the library judge, and
-the store compare, the document the person saw. (This relies on the library writing with the version
-of the document it read through the adapter, which is how `management.ts` writes; the pinned-store
-tests prove the replay and the conflict.) A library option carrying an expected version would make
-the same thing explicit; the library has no such option today.
+Why the write names a version: the library's management calls read the document again at call time,
+so on their own they apply a change against whatever is stored then, and a change made while the
+person was deciding would be applied without being shown. The CLI therefore passes the version it
+showed as `expectedVersion`; the library refuses the call as `CONFLICT` when the document is no longer
+that version, and nothing is written. The pinned copy only serves what is read: the plan, the question
+and the rehearsal all come from the one read, and `unchanged()` spares a call that is already known to
+lose. `create` passes the version too (`null` when the instance had no document), so it cannot land on
+a document someone else just made.
 
 `create` is a draft, so it asks nothing and reports the experiment it made. `update` with a file asks
 only for a live experiment whose content would change; `update --label` and a file that changes
@@ -183,7 +185,7 @@ class), `tests/commands/{create,update,lifecycle,swap,init}.test.ts` (one file p
 every command that needs a yes and every one that does not), `tests/commands/conflict.test.ts` (two
 writers: the second exits 2), `tests/commands/rival.test.ts` (a change that lands after the read or while the
 question is open: asked again in a terminal, exit 2 otherwise, nothing applied unseen),
-`tests/commands/diff.test.ts` (the diff of a large value), `tests/pinned-store.test.ts` (the replay),
+`tests/commands/diff.test.ts` (the diff of a large value), `tests/commands/rival-after-check.test.ts` (a change that lands after the answer: the write is refused and the question asked again), `tests/pinned-store.test.ts` (the replay),
 `tests/usage.test.ts` (help columns), `tests/commands/operator-and-prefix.test.ts` (`--operator` in every
 history, every write under the prefix), `tests/prompt.test.ts` (the terminal question), `tests/bin.test.ts` (the executable bundled and run as a child process against a local
 server that speaks S3, one test per exit code, and the write commands conditional-writing to the local server, including `init` on a
