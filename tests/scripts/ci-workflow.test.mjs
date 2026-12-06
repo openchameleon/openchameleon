@@ -216,6 +216,11 @@ describe('every workflow: pins', () => {
         /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40}$/,
         `${at} is not pinned to a full SHA`,
       )
+      const segments = ref.split('@')[0].split('/')
+      assert.ok(
+        !segments.some((s) => s === '.' || s === '..'),
+        `${at} has a '.' or '..' in its path`,
+      )
       assert.match(rest, /^\s+# v\d+(?:\.\d+){0,2}\s*$/, `${at} has no version comment`)
     }
   })
