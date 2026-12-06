@@ -47,7 +47,7 @@ the tag goes on the commit that pull request makes on `main`.
    `scripts/changelog-section.mjs` quotes it, and the workflow refuses a tag whose version has no section or an empty one,
    before anything is published. Update every place the documents state the version, and the roadmap rows that say "in the
    next release".
-4. **Open the pull request, wait for green, and squash-merge it** once it is approved.
+4. **Open the pull request, wait for green, and squash-merge it.**
 5. **Tag the merge commit by SHA and push the tag**, once its CI run on `main` is green. A SHA, so that a pull request
    which lands after it cannot take the tag instead: `gh pr view <number> --json mergeCommit -q .mergeCommit.oid` prints
    it, then `git fetch origin && git tag v<version> <sha> && git push origin v<version>`.

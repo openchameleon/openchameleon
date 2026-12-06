@@ -1,8 +1,8 @@
 /**
- * The leak scan for the public cut: every byte of a folder, and every object of a git repository's history.
+ * The leak scan: every byte of a folder, and every object of a git repository's history.
  *
- *   node scripts/cut/leak-scan.mjs --snapshot <dir>    every file under <dir>, text and binary, read as bytes
- *   node scripts/cut/leak-scan.mjs --history <repo>    every blob reachable from every ref, every commit's
+ *   node scripts/scan/leak-scan.mjs --snapshot <dir>    every file under <dir>, text and binary, read as bytes
+ *   node scripts/scan/leak-scan.mjs --history <repo>    every blob reachable from every ref, every commit's
  *                                                      author, committer and message, every tag's message
  *
  * The rules are the public ones plus the private needles (see `lib.mjs`). Exit 0 clean, 1 on any hit, 2 when
@@ -20,7 +20,7 @@ import {
   realpathSync,
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { cutRules, findings, isMain, labelPath, report } from './lib.mjs'
+import { scanRules, findings, isMain, labelPath, report } from './lib.mjs'
 
 /** Every file and symlink under `root`, as relative paths; the top-level `.git` folder is not part of a snapshot. */
 function walk(root) {
@@ -177,7 +177,7 @@ function main(argv) {
   }
   let ctx
   try {
-    ctx = cutRules()
+    ctx = scanRules()
   } catch (err) {
     console.error(`leak-scan: ${err.message}`)
     return 2
