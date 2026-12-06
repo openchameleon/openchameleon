@@ -92,8 +92,8 @@ that mapping first.
 - **A new gate** goes into `scripts.check` in `package.json` and into `ci.yml` in the same change, so
   `pnpm check` and CI never drift apart.
 - **A new job** runs on `ubuntu-latest`, has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
-  unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads both workflows and fails on
-  a job without them, on a write scope, and on an action that is not pinned.
+  unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and `pr-text.yml`
+  and fails on a job without them or with a write scope, and, in every workflow, on an action that is not pinned.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
 - **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
   workflow (`tests/scripts/ci-workflow.test.mjs` checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
