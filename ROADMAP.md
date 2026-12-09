@@ -25,7 +25,7 @@ The first release is three packages, published together at one version:
 
 It also holds:
 
-- **The guides.** The [usage guide](guide/usage.md), the [migration guide from `aws-chameleon`](guide/migrating-from-aws-chameleon.md)
+- **The guides.** The [usage guide](guide/usage.md), the [API reference](guide/api-reference.md), the [migration guide from `aws-chameleon`](guide/migrating-from-aws-chameleon.md)
   and the [specification of assignment](guide/assignment.md) with its conformance vectors.
 - **An import command in the CLI** (`openchameleon import`, built). It reads an `aws-chameleon` bucket
   and never changes or deletes an object it reads, converts each instance to an OpenChameleon document, validates it and prints a report; with `--map` it also writes a map of

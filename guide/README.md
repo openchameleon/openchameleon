@@ -2,8 +2,8 @@
 
 The index of the guides: how to use OpenChameleon, how to move to it from `aws-chameleon`, and how its assignment works.
 
-**Scope:** the documents in this folder. The call-by-call record is each package's README, linked below; there is no generated
-API reference, because the types ship with the packages and your editor shows them.
+**Scope:** the documents in this folder. The [API reference](api-reference.md) indexes every export, option, command, exit code,
+error code and log code; the call-by-call record is each package's README, linked below.
 **Status:** first public release, 0.1.0. These guides describe the packages on npm, and their public surfaces may still
 change in a minor release before 1.0. Every `ts` block in these guides is compiled against the code in this repository
 (`pnpm check:examples`); shell blocks are not run by any check.
@@ -36,6 +36,9 @@ change in a minor release before 1.0. Every `ts` block in these guides is compil
 
 ## Reference
 
+- [**API reference**](api-reference.md): one page that indexes the whole public surface: every export of every package, the
+  options each call accepts, the command line with its options and exit codes, every error code and log code, and the
+  environment variables, each linked to the package README that holds the detail.
 - [`openchameleon`](../packages/openchameleon/README.md): the library: every call, option, error code and log code.
 - [`@openchameleon/s3`](../packages/s3/README.md): the Amazon S3 storage adapter and the permissions it needs.
 - [`@openchameleon/cli`](../packages/cli/README.md): the command line.
