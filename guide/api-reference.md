@@ -7,7 +7,7 @@
 > examples: [`openchameleon`](../packages/openchameleon/README.md), [`@openchameleon/s3`](../packages/s3/README.md) and
 > [`@openchameleon/cli`](../packages/cli/README.md). Where this page and a README seem to differ, the code is the truth;
 > please [open an issue](https://github.com/openchameleon/openchameleon/issues).
-> **Status:** first public release, 0.1.0. Public surfaces may still change in a minor release before 1.0. This page is
+> **Status:** release 0.2.0. Public surfaces may still change in a minor release before 1.0. This page is
 > written by hand from the packages' entry points; it is not generated, and no check compares it with the code, so a name
 > missing here is a defect in this page.
 

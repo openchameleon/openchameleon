@@ -1,6 +1,6 @@
 {
   "name": "openchameleon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open-source, server-side-first A/B/n experimentation for Node.js — deterministic assignment, correct-by-construction exposure, zero infrastructure.",
   "keywords": [
     "ab-testing",

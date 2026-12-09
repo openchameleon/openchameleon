@@ -2,7 +2,7 @@
 
 How to set up, what the checks run, and how a change is reviewed and merged.
 
-> **Status:** living. OpenChameleon is at its first public release, 0.1.0, and is pre-1.0: the public surfaces can still change in a minor release.
+> **Status:** living. OpenChameleon is at 0.2.0 and is pre-1.0: the public surfaces can still change in a minor release.
 > **Scope:** changes to this repository's three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`), their
 > documentation and their checks. To report a vulnerability, follow [`SECURITY.md`](SECURITY.md); never open a public issue for one.
 

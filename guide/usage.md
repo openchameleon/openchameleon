@@ -7,7 +7,7 @@
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
 > The [API reference](api-reference.md) indexes every export, option, command, exit code, error code and log code, and links each
 > package README for the detail; the types also ship with the packages, and your editor shows them.
-> **Status:** first public release, 0.1.0: the packages are on npm, and these commands install them. Every `ts` block in this guide is compiled against the code in this repository
+> **Status:** release 0.2.0: the packages are on npm, and these commands install them. Every `ts` block in this guide is compiled against the code in this repository
 > (`pnpm check:examples`); shell blocks are not run by any check.
 
 ## Table of contents

@@ -75,7 +75,7 @@ test('no tracked file says the packages are unreleased', () => {
   assert.deepEqual(
     hits,
     [],
-    `the first release is on npm when these ship; say "first public release, 0.1.0":\n${hits.join('\n')}`,
+    `the packages are on npm; say which release a doc describes, for example "release 0.2.0":\n${hits.join('\n')}`,
   )
 })
 

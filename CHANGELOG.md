@@ -10,6 +10,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-08
+
 ### Added
 
 - **Apply a change only if the document has not moved.** Every management write now takes an optional `expectedVersion` in its options: the version of the document you worked from. If the stored document is no longer that version, the call is refused as `CONFLICT` and writes nothing. A new `readExperiments()` on every management handle returns every experiment in every state together with that `version` from one read, so a caller can show a person a version and apply the change only if it is still that version. A call without the option behaves exactly as before. See [Manage experiments from code](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#7-create-and-activate-an-experiment).
