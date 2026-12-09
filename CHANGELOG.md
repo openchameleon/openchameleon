@@ -10,6 +10,11 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **`@openchameleon/s3`** depends on `@aws-sdk/client-s3` `^3.1179.0` (was `^3.1178.0`); an app that passes its own
+  `S3Client` installs a version in that range.
+
 ## [0.1.0] — 2026-12-04
 
 ### Added

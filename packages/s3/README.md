@@ -59,7 +59,7 @@ With neither `region`, `endpoint` nor `client`, the SDK's default chain decides 
 Passing `client` together with `region` or `endpoint` throws a `TypeError` when `s3()` is called; so does an empty
 `bucket`, `region`, `endpoint` or `expectedBucketOwner`. The message names the options and nothing else.
 
-`@aws-sdk/client-s3` is a dependency of this package (`^3.1178.0`), not of your app. An app that
+`@aws-sdk/client-s3` is a dependency of this package (`^3.1179.0`), not of your app. An app that
 passes `client` installs `@aws-sdk/client-s3` itself, at a version that range accepts, so the
 `S3Client` it builds and the one the adapter expects are the same type.
 
