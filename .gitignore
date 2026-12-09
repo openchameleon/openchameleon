@@ -29,5 +29,8 @@ __pycache__/
 # Branch worktrees (CONTRIBUTING.md): each holds a full copy of the tree
 .worktrees/
 
+# A maintainer's local notes and probes, kept beside the checkout and never committed
+.scratch/
+
 # Private leak-scan needles (see .github/workflows/README.md)
 .leak-needles
