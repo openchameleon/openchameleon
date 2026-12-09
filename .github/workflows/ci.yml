@@ -62,6 +62,8 @@ jobs:
         env:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
       - run: pnpm build
+      # The built declarations against the committed snapshot of every public signature (api-surface/).
+      - run: pnpm api:surface:check
       - run: pnpm smoke
       - run: pnpm check:tarballs
       - run: pnpm check:leaks

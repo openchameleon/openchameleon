@@ -27,7 +27,7 @@ Figure — the hooks (from the files in this folder and package.json)
                                         │ no
                                         ▼
                                pnpm check: lint, lint:arch, format:check, check:docs, check:vectors, check:changeset, check:release,
-                               typecheck, test, test:release, build, smoke, check:tarballs, check:leaks, check:examples — in that order, the list CI runs
+                               typecheck, test, test:release, build, api:surface:check, smoke, check:tarballs, check:leaks, check:examples — in that order, the list CI runs
 ```
 
 ## pre-commit
