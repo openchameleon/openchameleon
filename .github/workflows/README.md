@@ -119,8 +119,8 @@ Figure — one CodeQL run (expected)
   `actions: read` to read the workflow runs the results are reported against. No other job exists to hold the write permission.
 - **What it analyses:** `javascript-typescript`, from source, with `build-mode: none` (there is no build to run), under the
   default query suite, over everything except the test suites (`tests/` and `packages/*/tests/`, listed under `paths-ignore` in
-  the `config` input of the `init` step): their stubs and fixtures are written to look like the inputs the queries warn about,
-  so they report false positives. The scripts under `scripts/` run in CI and are analysed.
+  the `config` input of the `init` step): they ship nowhere, and their stubs and fixtures are written to look like the inputs the
+  queries warn about. The scripts under `scripts/` run in CI and are analysed.
 - **Concurrency:** one run per workflow, event and ref; a newer run cancels an older one on a pull request branch and never on
   `main`.
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit

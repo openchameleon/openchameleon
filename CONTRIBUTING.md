@@ -50,11 +50,14 @@ For a change that is more than a line, work on a branch in its own worktree so t
 
 ```sh
 git worktree add --no-track .worktrees/<name> -b <branch> origin/main
-git -C .worktrees/<name> push -u origin <branch>
+cd .worktrees/<name>
+pnpm install --frozen-lockfile
 ```
 
-`--no-track` keeps the new branch from tracking `main`, and the push sets its own upstream. `.worktrees/` is ignored by git,
-Prettier, ESLint and the doc checks, so a worktree's copy of the tree is never checked or committed twice.
+Install inside the new worktree before the first commit: the hooks run from the worktree's own `.husky/_` folder, which
+`pnpm install` creates, so without it no hook runs there. `--no-track` keeps the branch from tracking `main`; the first
+`git push -u origin <branch>` sets its own upstream. `.worktrees/` is ignored by git, Prettier, ESLint and the doc checks,
+so a worktree's copy of the tree is never checked or committed twice.
 
 ## The checks
 
