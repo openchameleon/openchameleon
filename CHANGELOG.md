@@ -17,6 +17,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Changed
 
 - **The command line states the version it showed.** Every write command, `create` included, now names the document version it read as `expectedVersion`, instead of relying on how the library reads and writes. What a person sees is unchanged: with `--yes`, `--json` or no terminal a rival change between read and write is refused with `CONFLICT` (exit 2, nothing applied), and in a terminal the new diff is shown and asked again.
+- **`@openchameleon/s3`** depends on `@aws-sdk/client-s3` `^3.1179.0` (was `^3.1178.0`); an app that passes its own
+  `S3Client` installs a version in that range.
 
 ## [0.1.0] — 2026-12-04
 
