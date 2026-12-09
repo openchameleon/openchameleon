@@ -46,7 +46,8 @@ the tag goes on the commit that pull request makes on `main`.
    now carry, and open a new, empty `## [Unreleased]` above it. The release notes are that section:
    `scripts/changelog-section.mjs` quotes it, and the workflow refuses a tag whose version has no section or an empty one,
    before anything is published. Update every place the documents state the version, and the roadmap rows that say "in the
-   next release".
+   next release". Empty `api-surface/allowed.json` to `[]` in the same change: a row the release base already has excuses
+   nothing, so the next change adds its own rows.
 4. **Open the pull request, wait for green, and squash-merge it.**
 5. **Tag the merge commit by SHA and push the tag**, once its CI run on `main` is green. A SHA, so that a pull request
    which lands after it cannot take the tag instead: `gh pr view <number> --json mergeCommit -q .mergeCommit.oid` prints
@@ -100,6 +101,8 @@ runs for you.
       `.nvmrc` only.
 - [ ] **The leak scan is clean,** on the tracked files (`pnpm check:leaks`, and `pnpm test:release`) and on the packed
       tarballs (the release job scans them too, with the private needles from the `LEAK_SCAN_EXTRA` secret).
+- [ ] **No new `api-surface/allowed.json` row is unexplained.** Every row the release adds names the change and why it
+      was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
       `.github/workflows/release.yml` and the others with the previous tag.
 - [ ] **The `release` environment still requires a reviewer and admits only the version tag** (repository settings,

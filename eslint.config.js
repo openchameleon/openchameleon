@@ -105,4 +105,9 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // A CommonJS script loads what it needs with require().
+    files: ['**/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
 )

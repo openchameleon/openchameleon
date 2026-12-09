@@ -68,6 +68,6 @@ library for engineers: experiments are defined, assigned and changed from server
 
 It is built to a strict engineering baseline: TypeScript (strict), linting and formatting with zero
 warnings, tests under each package's `tests/` mirroring its `src/`, and CI running the same gates — **a fresh clone must
-pass `pnpm install` and then `pnpm check`, which runs lint, lint:arch, format:check, check:docs, check:vectors, check:changeset, check:release, typecheck, test, test:release, build, smoke, check:tarballs, check:leaks and check:examples, with no manual setup.** That baseline
+pass `pnpm install` and then `pnpm check`, which runs lint, lint:arch, format:check, check:docs, check:vectors, check:changeset, check:release, typecheck, test, test:release, build, api:surface:check, smoke, check:tarballs, check:leaks and check:examples, with no manual setup.** That baseline
 is in place and green. [`CONTRIBUTING.md`](CONTRIBUTING.md) is the one source for setting up (Node.js, `python3` and the pinned pnpm), for
 what each gate checks and for how a change is merged.
