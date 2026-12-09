@@ -80,8 +80,11 @@ if (isMain) {
   }
 }
 
-/** Poll the registry for one exact version; the registry is a CDN, so allow it a moment to propagate. */
-async function resolve(name, version, { attempts = 8, delayMs = 12_000 } = {}) {
+/**
+ * Poll the registry for one exact version. The registry is a CDN, and a version just published can answer 404 for
+ * more than a minute, so each package gets about five minutes: 25 attempts, 12 seconds apart.
+ */
+async function resolve(name, version, { attempts = 25, delayMs = 12_000 } = {}) {
   const url = `https://registry.npmjs.org/${name.replaceAll('/', '%2f')}/${version}`
   let last = 'no attempt made'
   for (let i = 1; i <= attempts; i++) {
@@ -98,8 +101,11 @@ async function resolve(name, version, { attempts = 8, delayMs = 12_000 } = {}) {
   return { __error: last }
 }
 
-for (const { name, version } of isMain ? published : []) {
-  const doc = await resolve(name, version)
+// Every package is polled at once, so the wait is the slowest package's, not the sum of all of them.
+const targets = isMain ? published : []
+const docs = await Promise.all(targets.map(({ name, version }) => resolve(name, version)))
+for (const [index, { name, version }] of targets.entries()) {
+  const doc = docs[index]
   if (doc.__error) {
     console.error(
       `verify-published: ${name}@${version} is NOT resolvable on the registry (${doc.__error})`,
