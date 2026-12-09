@@ -32,9 +32,11 @@ Figure — the hooks (from the files in this folder and package.json)
 
 ## pre-commit
 
-Formats the staged files with Prettier (through lint-staged, configured in `package.json`), then runs
-the doc checks in `scripts/checks/`. It keeps git's own environment variables, because lint-staged
-needs them to find the index it is formatting.
+1. Formats the staged files with Prettier (through lint-staged, configured in `package.json`). This step
+   keeps git's own environment variables, because lint-staged needs them to find the index it is formatting.
+2. Clears git's own environment variables (`unset $(git rev-parse --local-env-vars)`), as pre-push does,
+   because the doc checks run git themselves.
+3. Runs the doc checks in `scripts/checks/`.
 
 ## pre-push
 

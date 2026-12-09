@@ -10,7 +10,7 @@ export const create: Command = {
   async run(context) {
     const [instance, path] = context.args as [string, string]
     const file = await readExperimentFile(context.io.cwd, path)
-    const { handle } = await snapshotOf(context, instance)
+    const { handle, version } = await snapshotOf(context, instance)
     const created = await handle.createExperiment(
       {
         name: file.name,
@@ -21,7 +21,7 @@ export const create: Command = {
       file.variations,
       file.splits,
       {
-        ...writeOptions(context),
+        ...writeOptions(context, version),
         ...(file.continueFrom === undefined ? {} : { continueFrom: file.continueFrom }),
       },
     )

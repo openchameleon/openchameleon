@@ -8,8 +8,7 @@ export interface Pinned {
   /**
    * The store, except that every read of the pinned key answers with the document as it was when
    * `pin` read it (the same bytes, the same version, or the same failure). Writes and listings go
-   * to the real store, so a write made from this copy carries the pinned version and loses to any
-   * write that landed after it.
+   * to the real store.
    */
   readonly adapter: IStorageAdapter
   /** The pinned document's version; `undefined` when there was no document. */
@@ -37,8 +36,9 @@ async function readOnce(
 
 /**
  * Read the document at `key` once and return a store that replays that read. The CLI works out what
- * a change will do from this copy, asks the person about exactly that, and makes the library's call
- * against the same copy, so the write is a compare-and-set on the version the person was shown.
+ * a change will do from this copy and asks the person about exactly that; `unchanged` tells it, before
+ * it applies the change, whether the store still holds that document. The write itself names the
+ * version that was shown (`expectedVersion`), so it never depends on this copy.
  */
 export async function pin(inner: IStorageAdapter, key: string): Promise<Pinned> {
   const first = await readOnce(inner, key)

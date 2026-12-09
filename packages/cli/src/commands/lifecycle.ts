@@ -1,6 +1,6 @@
 import type { Experiment, JsonValue, ManagementHandle, WriteOptions } from 'openchameleon'
 import type { Command } from './command.js'
-import { applyChange, locate, writeOptions, writeResult, type Difference } from './change.js'
+import { applyChange, locate, writeResult, type Difference } from './change.js'
 
 type Listed = Experiment<JsonValue>
 
@@ -85,7 +85,7 @@ function lifecycleCommand(verb: Verb): Command {
           differences: verb.differences(locate(experiments, instance, name)),
           confirm: verb.confirm,
         }),
-        call: (handle) => verb.call(handle, name, writeOptions(context)),
+        call: (handle, options) => verb.call(handle, name, options),
       })
       return writeResult(verb.name, instance, plan, { experiment: result })
     },

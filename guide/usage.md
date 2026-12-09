@@ -414,7 +414,7 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - Servers pick the change up at their next refresh, within 30 seconds by default.
 
 The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
-name, control, variations and splits, and every write takes an optional `{ operator }`:
+name, control, variations and splits, and every write takes an optional `{ operator, expectedVersion }`:
 
 ```ts
 import type { Chameleon } from 'openchameleon'
@@ -437,6 +437,40 @@ await paywall.activateExperiment({ name: 'paywall-2026' }, { operator: 'alice' }
 
 A change made through the library or the CLI is one write, checked against the version it read. If
 someone else wrote first you get `CONFLICT` (CLI exit code 2): nothing was applied, so run it again.
+
+A call reads the document when it is called, so it applies to whatever is stored then. To apply a
+change only if the document is still the one a person was shown, read it with `readExperiments()` and
+pass the version it returns as `expectedVersion`. A document that changed in between is refused as
+`CONFLICT` and nothing is written, even if the change would have been refused or would have changed
+nothing on the newer document. `null` is the version of an instance with no document yet.
+
+```ts
+import type { Chameleon, ChameleonError } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const admin = chameleon.manage('paywall')
+
+// Read: the experiments you show a person, and the version of the document they came from.
+const { version, experiments } = await admin.readExperiments()
+experiments.map((experiment) => `${experiment.name}: ${experiment.state}`)
+
+// Change: apply it only if the document is still that version.
+try {
+  await admin.activateExperiment(
+    { name: 'paywall-2026' },
+    { operator: 'alice', expectedVersion: version },
+  )
+} catch (error) {
+  if ((error as ChameleonError).code === 'CONFLICT') {
+    // Someone wrote after the read: nothing was applied. Read again, show the new state, ask again.
+    await admin.readExperiments()
+  } else {
+    throw error
+  }
+}
+```
+
 Other lifecycle calls are `updateExperiment`, `deactivateExperiment`, `swapExperiment`,
 `archiveExperiment`, `unarchiveExperiment` and `deleteExperiment`, each with a CLI command of the same
 name; the [CLI README](../packages/cli/README.md#changing-experiments) shows them all.
@@ -952,7 +986,7 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 | `UNKNOWN_FORMAT_VERSION` | a stored file written by a newer version of OpenChameleon: upgrade the server                                                                                  |
 | `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                          |
 
-After startup, a management call can reject with `CONFLICT` (someone wrote first; run it again),
+After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
 `DOCUMENT_TOO_LARGE` (delete archived experiments, or raise `maxDocumentBytes` on every server and
 writer; when the store itself refused the write, raise the store's limit instead) and the other

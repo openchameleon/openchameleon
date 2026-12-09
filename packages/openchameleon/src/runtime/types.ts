@@ -226,6 +226,13 @@ export interface ExperimentSpec extends ExperimentRef {
 export interface WriteOptions {
   /** Who made the change: recorded in the history as given, unverified. */
   readonly operator?: string
+  /**
+   * The version of the document the caller worked from, as `readExperiments` returned it: `null`
+   * for an instance that had no document. The call is refused as `CONFLICT`, and writes nothing,
+   * when the stored document is no longer that version. Absent: the call applies to whatever the
+   * store holds when it reads.
+   */
+  readonly expectedVersion?: string | null
 }
 
 /** The last argument of `createExperiment`. */
@@ -250,6 +257,17 @@ export interface ExperimentChanges<T> {
 export interface Swapped<T> {
   readonly from: Experiment<T>
   readonly to: Experiment<T>
+}
+
+/** What `readExperiments` resolves to: one read of the instance's document. */
+export interface ExperimentsRead<T> {
+  /**
+   * The document's version, an opaque string to hand back as `expectedVersion`; `null` when the
+   * instance has no document yet.
+   */
+  readonly version: string | null
+  /** Every experiment in every state, archived ones included. */
+  readonly experiments: readonly Experiment<T>[]
 }
 
 /**
@@ -294,6 +312,11 @@ export interface ManagementHandle<T = JsonValue> {
   getAllExperiments(): readonly Experiment<T>[]
   /** The archived experiments, read from the store now. */
   getAllArchivedExperiments(): Promise<readonly Experiment<T>[]>
+  /**
+   * Every experiment in every state and the document's version, from one read of the store now.
+   * Pass the version as `expectedVersion` to a later write to apply it only if nothing changed.
+   */
+  readExperiments(): Promise<ExperimentsRead<T>>
 }
 
 /** One named instance. */

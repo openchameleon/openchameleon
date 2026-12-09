@@ -33,6 +33,7 @@ import type {
   ExperimentChanges,
   ExperimentRef,
   ExperimentSpec,
+  ExperimentsRead,
   ManageOptions,
   ManagementHandle,
   Swapped,
@@ -81,6 +82,10 @@ const randomSalt = (): string => randomBytes(16).toString('hex')
 
 function storageFailed(message: string, cause?: unknown): StorageError {
   return new StorageError('STORAGE_FAILED', message, cause === undefined ? undefined : { cause })
+}
+
+function staleVersion(): ConflictError {
+  return new ConflictError('CONFLICT', 'another write landed first: read again and retry')
 }
 
 function find(document: StoredDocument, name: string): StoredExperiment {
@@ -214,6 +219,16 @@ export class Management<T> implements ManagementHandle<T> {
       .map((held) => toExperiment<T>(held))
   }
 
+  async readExperiments(): Promise<ExperimentsRead<T>> {
+    const { document, version } = await this.#read()
+    return {
+      version: version ?? null,
+      experiments: document.experiments.map((experiment) =>
+        toExperiment<T>({ experiment, view: viewOf(experiment) }),
+      ),
+    }
+  }
+
   #simple(
     ref: ExperimentRef,
     options: WriteOptions | undefined,
@@ -304,20 +319,42 @@ export class Management<T> implements ManagementHandle<T> {
     const at = new Date(clock.now()).toISOString()
     const meta: ChangeMeta =
       options?.operator === undefined ? { at } : { at, operator: options.operator }
-    const next = apply(current.document, meta)
-    if (next === current.document) return next
-    const bytes = serializeDocument(next, { maxDocumentBytes })
+    // A caller that names the version it worked from is told of a change in between as CONFLICT,
+    // whatever the change would have done to the newer document.
+    const expected = options?.expectedVersion
+    const stale = expected !== undefined && expected !== (current.version ?? null)
+    let next
+    try {
+      next = apply(current.document, meta)
+    } catch (cause) {
+      throw stale ? staleVersion() : cause
+    }
+    if (next === current.document) {
+      if (stale) throw staleVersion()
+      return next
+    }
+    let bytes
+    try {
+      bytes = serializeDocument(next, { maxDocumentBytes })
+    } catch (cause) {
+      throw stale ? staleVersion() : cause
+    }
     const key = instanceKey(this.name) as string
     let result
     try {
-      result = await adapter.write(key, bytes, current.version)
+      // The write is conditional on the version the caller named, else on the one just read.
+      result = await adapter.write(
+        key,
+        bytes,
+        expected === undefined ? current.version : (expected ?? undefined),
+      )
     } catch (cause) {
       throw storageFailed('the store could not be written', cause)
     }
     if (!result.ok) {
       switch (result.kind) {
         case 'conflict':
-          throw new ConflictError('CONFLICT', 'another write landed first: read again and retry')
+          throw staleVersion()
         case 'tooLarge':
           throw new ValidationError(
             'DOCUMENT_TOO_LARGE',

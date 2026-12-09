@@ -307,7 +307,11 @@ Configured once, outside the repository; documented here so the pipeline can be 
   must list one entry, `"name": "v*.*.*"`, `"type": "tag"`. A manual run on a branch is refused by the environment: do not
   add a branch to the policy, and dry-run from a tag instead.
 
-- `main` **branch-protected**: pull requests required, the CI checks required, force-pushes and deletions blocked.
+- `main` **branch-protected**: pull requests required, the CI checks required, force-pushes and deletions blocked,
+  and administrators included.
+- A **tag ruleset** on `v*`: creating, updating and deleting a release tag is limited to the maintainer, whose bypass
+  is recorded. The maintainer's identity pushes the tag (by hand, or an agent with the maintainer's credentials), so
+  no bypass is needed for a workflow.
 - A **repository secret `LEAK_SCAN_EXTRA`** (required for a release): extra patterns the release must never ship (private
   names), one regular expression per line, the same content as a gitignored `.leak-needles` file in the main checkout. The
   tarball scan always runs with `--require-extra` and stops when no pattern is supplied.

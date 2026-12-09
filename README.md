@@ -1,5 +1,10 @@
 # OpenChameleon 🦎
 
+[![npm](https://img.shields.io/npm/v/openchameleon?logo=npm)](https://www.npmjs.com/package/openchameleon)
+[![CI](https://github.com/openchameleon/openchameleon/actions/workflows/ci.yml/badge.svg)](https://github.com/openchameleon/openchameleon/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/node/v/openchameleon)](https://nodejs.org)
+
 > **The open-source server-side A/B testing framework.**
 > Zero infrastructure, assignment from memory. Test your backend logic — and your AI features.
 

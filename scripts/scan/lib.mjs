@@ -35,13 +35,15 @@ export const SCAN_NEEDLES = [
 export const SCAN_RULES = [...NEEDLES, ...SCAN_NEEDLES]
 
 /**
- * Every rule a scan applies: the public ones and the private needles. Refuses (throws) when there are no
- * private needles, the way `verify-tarballs.mjs --require-extra` does: a scan with the employer and
- * private-repository names unchecked would read as clean when it is not.
+ * Every rule a scan applies: the public ones and the private needles. By default it refuses (throws) when there
+ * are no private needles, the way `verify-tarballs.mjs --require-extra` does: a scan with the employer and
+ * private-repository names unchecked would read as clean when it is not. `{ require: false }` returns the
+ * public rules alone, with `needles: 0`, for the caller that must run without the needles and say so (a fork's
+ * pull request gets no repository secret).
  */
-export function scanRules() {
+export function scanRules({ require = true } = {}) {
   const extra = loadExtraNeedles()
-  if (extra.length === 0) {
+  if (extra.length === 0 && require) {
     throw new Error(
       'no private needles supplied (.leak-needles in the main checkout, or LEAK_SCAN_EXTRA): ' +
         'refusing to scan with the employer and private-repository names unchecked',

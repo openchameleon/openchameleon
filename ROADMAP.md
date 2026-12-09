@@ -46,10 +46,6 @@ After the first release, in the order the work is expected to come:
   sending exposures to common destinations, so a team does not write the same adapter again.
 - **An analysis package** (later, separate from the library). The library records who was put in which variation and never owns
   results. A separate package would read the exposures and compute them; it is not started, and the library stays free of it.
-- **An expected-version option on management calls** (planned, after the first release). A management call reads the document
-  again when it is called, so it applies a change against whatever is stored at that moment. An option to say "apply this only
-  if the document is still at this version" would make "what was shown is what is applied" true for any caller; today the CLI
-  gets that behaviour by replaying its own read.
 
 Smaller fixes and documentation changes are made as they are found and are in the changelog.
 
