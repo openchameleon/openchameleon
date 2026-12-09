@@ -50,22 +50,23 @@ library for engineers: experiments are defined, assigned and changed from server
 
 ## Where to look
 
-| Doc                                                                              | What it is                                                                                            |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [`guide/usage.md`](guide/usage.md)                                               | The usage guide: create the bucket, run `openchameleon init`, a first experiment, and the recipe book |
-| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The migration guide from `aws-chameleon`: every call, the stored ids, the experiments and the rollout |
-| [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors |
-| [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                               |
-| [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                  |
-| [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                  |
-| [`CHANGELOG.md`](CHANGELOG.md)                                                   | What changed in each version                                                                          |
-| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library reference: every call, option, error code and log code                                    |
-| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                                                |
-| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                                      |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md)                                             | How to set up, what the checks run, and how a change is reviewed and merged                           |
-| [`SECURITY.md`](SECURITY.md)                                                     | How to report a vulnerability privately, and what is in scope                                         |
-| [`PRIVACY.md`](PRIVACY.md)                                                       | What the packages and the command line send, store and log, and where a user id goes                  |
-| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                       | The community's standards                                                                             |
+| Doc                                                                              | What it is                                                                                                          |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [`guide/usage.md`](guide/usage.md)                                               | The usage guide: create the bucket, run `openchameleon init`, a first experiment, and the recipe book               |
+| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The migration guide from `aws-chameleon`: every call, the stored ids, the experiments and the rollout               |
+| [`guide/api-reference.md`](guide/api-reference.md)                               | The API reference: every export, option, command, exit code, error code and log code, linked to the package READMEs |
+| [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors               |
+| [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                                             |
+| [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                                |
+| [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                                |
+| [`CHANGELOG.md`](CHANGELOG.md)                                                   | What changed in each version                                                                                        |
+| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library reference: every call, option, error code and log code                                                  |
+| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                                                              |
+| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                                                    |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md)                                             | How to set up, what the checks run, and how a change is reviewed and merged                                         |
+| [`SECURITY.md`](SECURITY.md)                                                     | How to report a vulnerability privately, and what is in scope                                                       |
+| [`PRIVACY.md`](PRIVACY.md)                                                       | What the packages and the command line send, store and log, and where a user id goes                                |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                       | The community's standards                                                                                           |
 
 ## Conventions
 
