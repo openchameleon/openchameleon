@@ -49,30 +49,38 @@ A fresh clone passes `pnpm install` and then `pnpm check` with no other setup. `
 For a change that is more than a line, work on a branch in its own worktree so the main checkout stays on `main`:
 
 ```sh
-git worktree add .worktrees/<name> -b <branch> origin/main
+git worktree add --no-track .worktrees/<name> -b <branch> origin/main
+cd .worktrees/<name>
+pnpm install --frozen-lockfile
 ```
+
+Install inside the new worktree before the first commit: the hooks run from the worktree's own `.husky/_` folder, which
+`pnpm install` creates, so without it no hook runs there. `--no-track` keeps the branch from tracking `main`; the first
+`git push -u origin <branch>` sets its own upstream. `.worktrees/` is ignored by git, Prettier, ESLint and the doc checks,
+so a worktree's copy of the tree is never checked or committed twice.
 
 ## The checks
 
 `pnpm check` runs every gate, in this order, and CI runs the same ones on Node.js 22, 24 and 26:
 
-| Gate                   | What it checks                                                                                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm lint`            | ESLint over the whole repository; every configured rule is an error                                                                                                                                                                        |
-| `pnpm lint:arch`       | the import rules: the core imports no cloud SDK, no I/O, no clock and no randomness                                                                                                                                                        |
-| `pnpm format:check`    | Prettier formatting (`pnpm format` fixes it)                                                                                                                                                                                               |
-| `pnpm check:docs`      | every link and anchor resolves, every module and scripts folder has a README, every README opens with a status line and a table of contents, `onExposure` is described the agreed way, and every list of the gates matches `scripts.check` |
-| `pnpm check:vectors`   | the assignment conformance vectors, reproduced by an independent Python implementation                                                                                                                                                     |
-| `pnpm check:changeset` | a change to what a package ships carries a changeset (on a pull request, with `CHANGESET_BASE` set)                                                                                                                                        |
-| `pnpm check:release`   | the release setup: the workflow's package list, one version across the packages, and the pending changesets                                                                                                                                |
-| `pnpm typecheck`       | strict TypeScript across the workspace                                                                                                                                                                                                     |
-| `pnpm test`            | the tests of every package                                                                                                                                                                                                                 |
-| `pnpm test:release`    | the tests of the repository's scripts                                                                                                                                                                                                      |
-| `pnpm build`           | builds every package                                                                                                                                                                                                                       |
-| `pnpm smoke`           | loads each built package through its `exports` map, under ESM and `require`                                                                                                                                                                |
-| `pnpm check:tarballs`  | each package's tarball holds only its own files                                                                                                                                                                                            |
-| `pnpm check:leaks`     | no packed file holds a credential                                                                                                                                                                                                          |
-| `pnpm check:examples`  | the TypeScript examples in the guides and READMEs compile against the code                                                                                                                                                                 |
+| Gate                     | What it checks                                                                                                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm lint`              | ESLint over the whole repository; every configured rule is an error                                                                                                                                                                        |
+| `pnpm lint:arch`         | the import rules: the core imports no cloud SDK, no I/O, no clock and no randomness                                                                                                                                                        |
+| `pnpm format:check`      | Prettier formatting (`pnpm format` fixes it)                                                                                                                                                                                               |
+| `pnpm check:docs`        | every link and anchor resolves, every module and scripts folder has a README, every README opens with a status line and a table of contents, `onExposure` is described the agreed way, and every list of the gates matches `scripts.check` |
+| `pnpm check:vectors`     | the assignment conformance vectors, reproduced by an independent Python implementation                                                                                                                                                     |
+| `pnpm check:changeset`   | a change to what a package ships carries a changeset (on a pull request, with `CHANGESET_BASE` set)                                                                                                                                        |
+| `pnpm check:release`     | the release setup: the workflow's package list, one version across the packages, and the pending changesets                                                                                                                                |
+| `pnpm typecheck`         | strict TypeScript across the workspace                                                                                                                                                                                                     |
+| `pnpm test`              | the tests of every package                                                                                                                                                                                                                 |
+| `pnpm test:release`      | the tests of the repository's scripts                                                                                                                                                                                                      |
+| `pnpm build`             | builds every package                                                                                                                                                                                                                       |
+| `pnpm api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); regenerate with `pnpm api:surface` after an intended change, and see [`api-surface/README.md`](api-surface/README.md)     |
+| `pnpm smoke`             | loads each built package through its `exports` map, under ESM and `require`                                                                                                                                                                |
+| `pnpm check:tarballs`    | each package's tarball holds only its own files                                                                                                                                                                                            |
+| `pnpm check:leaks`       | no packed file holds a credential                                                                                                                                                                                                          |
+| `pnpm check:examples`    | the TypeScript examples in the guides and READMEs compile against the code                                                                                                                                                                 |
 
 Run `CHANGESET_BASE=origin/main pnpm check:changeset` to run the changeset check for real on committed work.
 [`scripts/checks/README.md`](scripts/checks/README.md) lists every message the checks print and what to do about it.
@@ -131,6 +139,11 @@ reply and its thread is resolved before the merge: fixed (with the commit), defe
 declined with the reason.
 
 ## Merging
+
+Three more jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (on Node 22 and 24, so two
+checks) and `pull request text`. The last reads the pull request's title, description, branch name and each commit's message, author
+and committer, and fails on a credential, a local path, a private reference, an email address (a GitHub noreply address is
+fine) or a private name; editing the title or description re-runs it, and a hit names the rule and the place, never the text.
 
 `main` is protected: a pull request merges only when the three CI checks pass (`build & test (node 22)`, `build & test (node 24)`
 and `build & test (node 26)`). The protection requires no approving review, so there is no approval to wait for: when CI is green

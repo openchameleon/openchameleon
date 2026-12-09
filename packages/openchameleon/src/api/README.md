@@ -34,7 +34,7 @@ Status: built; living.
   its analytics; the event and its rules are in the runtime README (Exposure).
 - The management calls (`createExperiment`, `updateExperiment`, `activateExperiment`,
   `deactivateExperiment`, `swapExperiment`, `archiveExperiment`, `unarchiveExperiment`,
-  `deleteExperiment`, `getActiveExperiment`, `getAllExperiments`, `getAllArchivedExperiments`) are on
+  `deleteExperiment`, `getActiveExperiment`, `getAllExperiments`, `getAllArchivedExperiments`, `readExperiments`) are on
   every instance, on `chameleon.manage(name)` and on the handle the static `manage` resolves to. Each
   change reads the document from the store and writes it back with compare-and-set; how, and every
   error, is in the runtime README (Management).

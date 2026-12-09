@@ -3,7 +3,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', '.worktrees/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -104,5 +104,10 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    // A CommonJS script loads what it needs with require().
+    files: ['**/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
 )

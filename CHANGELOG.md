@@ -10,8 +10,13 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Apply a change only if the document has not moved.** Every management write now takes an optional `expectedVersion` in its options: the version of the document you worked from. If the stored document is no longer that version, the call is refused as `CONFLICT` and writes nothing. A new `readExperiments()` on every management handle returns every experiment in every state together with that `version` from one read, so a caller can show a person a version and apply the change only if it is still that version. A call without the option behaves exactly as before. See [Manage experiments from code](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#7-create-and-activate-an-experiment).
+
 ### Changed
 
+- **The command line states the version it showed.** Every write command, `create` included, now names the document version it read as `expectedVersion`, instead of relying on how the library reads and writes. What a person sees is unchanged: with `--yes`, `--json` or no terminal a rival change between read and write is refused with `CONFLICT` (exit 2, nothing applied), and in a terminal the new diff is shown and asked again.
 - **`@openchameleon/s3`** depends on `@aws-sdk/client-s3` `^3.1179.0` (was `^3.1178.0`); an app that passes its own
   `S3Client` installs a version in that range.
 

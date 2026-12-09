@@ -11,6 +11,7 @@ checks (`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` 
 ## Table of contents
 
 - [smoke.mjs](#smokemjs)
+- [api-surface.cjs](#api-surfacecjs)
 - [Release scripts](#release-scripts)
 
 ## smoke.mjs
@@ -52,6 +53,48 @@ pnpm smoke        # node scripts/smoke.mjs
 
 Any of these is an assertion failure with a non-zero exit, so the commit hook, `pnpm check` and CI stop.
 
+## api-surface.cjs
+
+The public-signature gate. It holds every public type signature in a committed snapshot, so a change to the public API
+shows up in a diff and has to be agreed. The files it reads and writes, the rules for the reason rows and the known limits are
+in [`api-surface/README.md`](../api-surface/README.md); this section is how the script works.
+
+```text
+Figure — what api-surface.cjs reads and writes
+
+  packages/*/package.json (exports map, subpaths included)
+        │  each "types" target
+        ▼
+  packages/*/dist/*.d.ts ──► TypeScript compiler (declarations only) ──► one line per exported symbol and member
+        │                                                                     │
+        │  --write                                                            ▼
+        └──────────────────────────────────────────────────► api-surface/surface.json   (committed)
+  --check    built declarations  vs  api-surface/surface.json                 (needs the build)
+  --against  surface.json on this branch  vs  surface.json at <ref>, less the rows of api-surface/allowed.json
+             that this branch adds                                            (committed files only: no build, no TypeScript)
+```
+
+```text
+pnpm api:surface                 builds, then rewrites api-surface/surface.json
+pnpm api:surface:check           node scripts/api-surface.cjs --check   (a gate of pnpm check, after build)
+node scripts/api-surface.cjs --against origin/main     (what api-surface-base.yml runs on a pull request)
+```
+
+Messages, and what to do:
+
+| message                                                                         | meaning and action                                                                                                                               |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `api-surface: the built surface differs from api-surface/surface.json`          | The declarations changed. If intended, run `pnpm api:surface` and commit the snapshot; the lines `added:`, `removed:`, `changed:` name the keys. |
+| `<package>: <file> does not exist; run pnpm build first`                        | A declaration file is not built. Run `pnpm build`.                                                                                               |
+| `api-surface: <package> exports "<key>" with no resolvable types file`          | An `exports` entry names no declaration file, so the gate cannot read it. Add a `types` target; the gate never skips an entry.                   |
+| `api-surface: the public surface changed against <ref>` and one block per entry | `--against` found an entry removed, changed or added without a reason row. Add a row to `api-surface/allowed.json` in the same change.           |
+| `added: <key> a required member added to an existing interface`                 | A required member breaks every implementer of that interface; it needs a row that says why.                                                      |
+| `api-surface: <ref> has no api-surface/surface.json yet ...`                    | The base has no snapshot (this change introduces it). Nothing to compare; it passes.                                                             |
+| `api-surface: <ref> is not a commit here; fetch it first`                       | The ref is missing from the checkout. `git fetch origin <branch>`.                                                                               |
+| `api-surface: two entries for <key>` / `<key>.prototype has no declaration`     | A class merged with an interface or a namespace of one name; give them different names.                                                          |
+
+Tested by `tests/scripts/api-surface.test.mjs`, on a throwaway git repository with fixture packages.
+
 ## Release scripts
 
 The scripts the release workflow (`.github/workflows/release.yml`) runs, and the procedure around them in
@@ -79,7 +122,7 @@ Figure — where each script runs (expected; the order is the order in release.y
 | `verify-tarballs.mjs`   | `verify` job, `--require-extra --from <dir>`                  | reads every byte of the packed tarballs: private keys, AWS, npm and GitHub tokens, absolute home paths, links into the private tree, bare internal citations, and the private needles. `--from` scans the tarballs in a folder and fails on a missing or an extra one; without it, the script packs each package itself                                                                                                                                      |
 | `verify-published.mjs`  | `github-release` job, after the publish                       | reads `registry.npmjs.org`: the set published equals the declared set, each version resolves, each carries a provenance attestation                                                                                                                                                                                                                                                                                                                          |
 | `changelog-section.mjs` | `verify` (before the publish) and `github-release`            | prints the `## [<version>]` section of the root `CHANGELOG.md`; a missing or empty section, or one over the size cap, fails                                                                                                                                                                                                                                                                                                                                  |
-| `scan/`                 | by hand: `node scripts/scan/<tool>.mjs`                       | a leak scan of a folder or a repository's history, a scan of pull request text and a clean-room install of the packed tarballs; see [`scan/README.md`](scan/README.md). Not in `pnpm check` or CI                                                                                                                                                                                                                                                            |
+| `scan/`                 | by hand: `node scripts/scan/<tool>.mjs`                       | a leak scan of a folder or a repository's history, a scan of pull request text and a clean-room install of the packed tarballs; see [`scan/README.md`](scan/README.md). Not in `pnpm check`; `pr-text-scan.mjs --env` runs in `pr-text.yml` and `install-check.mjs` in the `consumer install` job of `ci.yml`                                                                                                                                                |
 
 `verify-tarballs.mjs` also takes `--root <dir>` to pack another folder's packages.
 

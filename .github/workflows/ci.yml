@@ -62,7 +62,82 @@ jobs:
         env:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
       - run: pnpm build
+      # The built declarations against the committed snapshot of every public signature (api-surface/).
+      - run: pnpm api:surface:check
       - run: pnpm smoke
       - run: pnpm check:tarballs
       - run: pnpm check:leaks
       - run: pnpm check:examples
+
+  dependency-audit:
+    name: dependency audit (prod, high)
+    # The release's own audit, run on every pull request and push, so an advisory published after `main` went green
+    # shows on the next pull request and not for the first time at release time. It audits production
+    # dependencies and blocks only on a high or critical advisory that reaches a published package; anything that
+    # reaches only the workspace's unpublished projects is printed and does not block. It reads the lockfile and
+    # asks the registry's advisory service, so it needs the network and the install (the script imports `yaml`).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # No cache: nothing here may write an entry another job restores and runs.
+          package-manager-cache: false
+      - name: Install pnpm
+        run: |
+          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      # `node scripts/audit-release.mjs`, not bare `pnpm audit`: the script is the prod-scoped, publish-scoped
+      # filter that fails closed on a report it cannot read; bare `pnpm audit` would also fail on advisories in
+      # development-only dependencies that no consumer installs.
+      - run: node scripts/audit-release.mjs --level=high
+
+  consumer-install:
+    name: consumer install (node ${{ matrix.node }})
+    # Packs the three packages as a release does, installs the tarballs with npm into a clean temporary project,
+    # and loads every entry under ESM and CommonJS and runs each executable with `--help`. `pnpm smoke` loads the
+    # built packages from inside the workspace, where pnpm links them and neither `files` nor the rewrite of
+    # `workspace:` ranges is exercised; this reads only what a tarball holds, so a file missing from `files`, an
+    # `exports` path that resolves only in the workspace, or a dependency in the wrong field fails here and not for
+    # a user.
+    #
+    # The npm install resolves the AWS SDK and its dependencies fresh from the registry, with no lockfile, so it is
+    # third-party code. It runs with `--ignore-scripts` (no install script of any dependency runs), in a temporary
+    # folder outside the checkout, with no secret in the job and no cache of any kind: no `cache:` on setup-node and
+    # no cache action, so nothing run here can leave an entry that a later job restores. Under a minute.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install pnpm
+        run: |
+          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      # What `pnpm build` runs. Written this way so `scripts/checks/gates.py`, which reads a `pnpm <gate>` step
+      # as one of the build and test job's gates, finds gate steps in that one job only.
+      - run: pnpm -r run build
+      # `scripts/scan/install-check.mjs` packs each package with `pnpm pack`, the way `release.yml` does, and
+      # installs the tarballs.
+      - run: node scripts/scan/install-check.mjs .

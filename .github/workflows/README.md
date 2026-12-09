@@ -2,9 +2,9 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` implemented; `codeql.yml` written and linted with actionlint; `release.yml` written and linted with
-actionlint; Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the code-scanning workflow and the
-release workflow.
+**Status:** `ci.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
+Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the pull request text check, the
+code-scanning workflow and the release workflow.
 
 ## Table of contents
 
@@ -13,6 +13,11 @@ release workflow.
 - [Where it runs](#where-it-runs)
 - [Test parallelism](#test-parallelism)
 - [Changing it](#changing-it)
+- [The other jobs of ci.yml](#the-other-jobs-of-ciyml)
+  - [dependency audit](#dependency-audit)
+  - [consumer install](#consumer-install)
+- [pr-text.yml](#pr-textyml)
+- [Required checks](#required-checks)
 - [codeql.yml](#codeqlyml)
 - [release.yml](#releaseyml)
   - [The pipeline](#the-pipeline)
@@ -24,15 +29,15 @@ release workflow.
 
 ## What runs
 
-`ci.yml` has one job, `build & test`, once per Node.js line the library supports (today 22, 24 and
-26). Each run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
+`ci.yml` has three jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
+26); `dependency audit (prod, high)` and `consumer install` are described below, and [`pr-text.yml`](#pr-textyml) is a workflow of its own. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
 job's own temporary folder, then installs dependencies from the lockfile and runs the gates.
 
 ```text
 Figure — one CI run (expected; the order is the order in ci.yml)
 
  checkout ─► Node <matrix> ─► pnpm (pinned, per job) ─► pnpm install --frozen-lockfile
-   ─► lint ─► lint:arch ─► format:check ─► check:docs ─► check:vectors ─► check:changeset ─► check:release ─► typecheck ─► test ─► test:release ─► build ─► smoke
+   ─► lint ─► lint:arch ─► format:check ─► check:docs ─► check:vectors ─► check:changeset ─► check:release ─► typecheck ─► test ─► test:release ─► build ─► api:surface:check ─► smoke
    ─► check:tarballs ─► check:leaks ─► check:examples
 ```
 
@@ -41,23 +46,24 @@ Figure — one CI run (expected; the order is the order in ci.yml)
 **`pnpm check` runs the same gates in the same order**, so a green `pnpm check` on your machine means a
 green CI run. The list lives in one place, `scripts.check` in `package.json`.
 
-| Gate              | What it does                                                                                                                                                                                                                                                                                                                     |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint`            | ESLint (every rule is an error); in the core it also bans clocks, randomness, timers, `fetch`, `crypto` and `process` (and `globalThis`, which reaches them)                                                                                                                                                                     |
-| `lint:arch`       | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); no circular dependencies, no orphan modules                                                                                                                                            |
-| `format:check`    | Prettier, read-only                                                                                                                                                                                                                                                                                                              |
-| `check:docs`      | the doc checks in `scripts/checks/`: every path, link and anchor resolves; every module and scripts folder has a README; `onExposure` is described the agreed way; every list of the gates matches `scripts.check`                                                                                                               |
-| `check:vectors`   | an independent Python implementation, written from the algorithm text, recomputes every digest, bucket and arm in the conformance vectors file and checks the invalid ids                                                                                                                                                        |
-| `check:changeset` | on a pull request, a change to what a package ships comes with a changeset note (`.changeset/*.md`); a docs-only change needs none; on a push it skips                                                                                                                                                                           |
-| `check:release`   | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, the three packages are at one version, no pending changeset names a private or unknown package. The environment and tag checks run in the release workflow |
-| `typecheck`       | TypeScript, strict                                                                                                                                                                                                                                                                                                               |
-| `test`            | Vitest                                                                                                                                                                                                                                                                                                                           |
-| `test:release`    | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                                  |
-| `build`           | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
-| `smoke`           | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
-| `check:tarballs`  | each package's tarball (`npm pack --dry-run`) holds only `package.json`, `README.md`, `LICENSE`, `NOTICE` and `dist/`, and no src, test, build-info, env or config file                                                                                                                                                          |
-| `check:leaks`     | packs every package with `pnpm pack` and reads every packed file: no private key block, AWS access key id, npm, GitHub or Slack token, token written into an `.npmrc` line, or `.env` file (`scripts/checks/leaks.py`)                                                                                                           |
-| `check:examples`  | every `ts` example in the public READMEs type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                                                                                            |
+| Gate                | What it does                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint`              | ESLint (every rule is an error); in the core it also bans clocks, randomness, timers, `fetch`, `crypto` and `process` (and `globalThis`, which reaches them)                                                                                                                                                                     |
+| `lint:arch`         | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); no circular dependencies, no orphan modules                                                                                                                                            |
+| `format:check`      | Prettier, read-only                                                                                                                                                                                                                                                                                                              |
+| `check:docs`        | the doc checks in `scripts/checks/`: every path, link and anchor resolves; every module and scripts folder has a README; `onExposure` is described the agreed way; every list of the gates matches `scripts.check`                                                                                                               |
+| `check:vectors`     | an independent Python implementation, written from the algorithm text, recomputes every digest, bucket and arm in the conformance vectors file and checks the invalid ids                                                                                                                                                        |
+| `check:changeset`   | on a pull request, a change to what a package ships comes with a changeset note (`.changeset/*.md`); a docs-only change needs none; on a push it skips                                                                                                                                                                           |
+| `check:release`     | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, the three packages are at one version, no pending changeset names a private or unknown package. The environment and tag checks run in the release workflow |
+| `typecheck`         | TypeScript, strict                                                                                                                                                                                                                                                                                                               |
+| `test`              | Vitest                                                                                                                                                                                                                                                                                                                           |
+| `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                                  |
+| `build`             | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
+| `api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); an intended change is regenerated with `pnpm api:surface` and committed                                                                                                                                         |
+| `smoke`             | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
+| `check:tarballs`    | each package's tarball (`npm pack --dry-run`) holds only `package.json`, `README.md`, `LICENSE`, `NOTICE` and `dist/`, and no src, test, build-info, env or config file                                                                                                                                                          |
+| `check:leaks`       | packs every package with `pnpm pack` and reads every packed file: no private key block, AWS access key id, npm, GitHub or Slack token, token written into an `.npmrc` line, or `.env` file (`scripts/checks/leaks.py`)                                                                                                           |
+| `check:examples`    | every `ts` example in the public READMEs type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                                                                                            |
 
 The checkout fetches full history so `check:changeset` can compare a pull request with its base branch.
 
@@ -86,10 +92,12 @@ that mapping first.
 
 - **A new gate** goes into `scripts.check` in `package.json` and into `ci.yml` in the same change, so
   `pnpm check` and CI never drift apart.
-- **A new job** runs on `ubuntu-latest` and has a `timeout-minutes`; never a self-hosted runner.
+- **A new job** runs on `ubuntu-latest`, has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
+  unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and `pr-text.yml`
+  and fails on a job without them or with a write scope, and, in every workflow, on an action that is not pinned.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
 - **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
-  workflow. To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
+  workflow (`tests/scripts/ci-workflow.test.mjs` checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
   following an annotated tag to its commit with `git/tags/<sha>`), pick a release at least two weeks
   old, change SHA and comment together.
 - **Lint a workflow change** with [actionlint](https://github.com/rhysd/actionlint) before pushing:
@@ -97,6 +105,90 @@ that mapping first.
   CI gate: it cannot be installed from npm, and a CI step that downloads a binary would add an
   unpinned-by-us download to the job that guards the supply chain, for files that change a few times
   a year. Revisit if a workflow change ever ships a lint error.
+
+## The other jobs of ci.yml
+
+Both run on every pull request and every push, beside `build & test`, each with `contents: read` and nothing else, no
+secret, no cache and no stored checkout credential. Neither is part of `pnpm check`: `dependency audit` needs the network
+and its verdict changes with no commit, and `consumer install` needs the npm registry.
+
+```text
+Figure — the jobs of one ci.yml run (expected)
+
+ pull request or push to main
+   ├─ build & test (node 22 | 24 | 26)   the gates of `pnpm check`
+   ├─ dependency audit (prod, high)      checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► audit-release.mjs --level=high
+   └─ consumer install (node 22 | 24)    checkout ─► Node ─► pnpm ─► install ─► build ─► install-check.mjs .
+```
+
+### dependency audit
+
+Runs `node scripts/audit-release.mjs --level=high`, the audit the release runs, so an advisory published after `main` went
+green shows on the next pull request and not for the first time at release time. The script audits production
+dependencies with `pnpm audit` and blocks only on a high or critical advisory that reaches one of the three published
+packages; an advisory that reaches only an unpublished workspace project is printed as a note. It fails closed: a report
+it cannot read, totals that the listed advisories do not account for and an advisory with no path are all failures. It
+needs the network (the registry's advisory service) and an install (the script imports `yaml`), and it retries the audit
+call three times before it refuses. A red run means a new advisory that reaches a published package: update the dependency
+(the release runs the same audit, see [`RELEASING.md`](../../RELEASING.md)); re-running it until it passes proves nothing.
+
+### consumer install
+
+Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22 and 24. The script packs each package
+with `pnpm pack` (the way `release.yml` packs them, so each `workspace:` range becomes the exact version), installs the
+tarballs with npm into a clean temporary folder outside the checkout, loads every `exports` entry under `import` and
+`require`, and runs each `bin` with `--help` (it must exit 0 and print something). A range left unrewritten in a packed
+manifest makes npm refuse the install. `pnpm smoke` cannot see those faults, because it loads the built packages from inside the workspace where pnpm links
+them. The tarball install resolves the AWS SDK fresh from the registry with no lockfile, which is third-party code, so
+the install runs with `--ignore-scripts` (no dependency's install script runs), the job holds no secret, and no cache is
+read or written. A failure names the package and the entry; the messages are in
+[`scripts/scan/README.md`](../../scripts/scan/README.md#errors-and-what-a-user-sees).
+
+## pr-text.yml
+
+Scans a pull request's public text: its title, body, head branch name, and the message, author and committer of every
+commit in `git log BASE..HEAD`. A squash merge copies the title and description into `main`'s history for good, so a
+credential, a local path, a private reference, an email address or a private needle in them is a leak. It runs the same
+rules as the by-hand scans (`scripts/scan/pr-text-scan.mjs --env`; the rules, the modes and the errors are in
+[`scripts/scan/README.md`](../../scripts/scan/README.md#pr-text-scanmjs)).
+
+```text
+Figure — one pr-text run (expected)
+
+ pull request opened | edited | synchronize | reopened
+   ▼
+ pr-text            contents: read          no write scope, no cache, nothing installed
+   checkout (full history, no stored token) ─► Node from .nvmrc
+   ─► node scripts/scan/pr-text-scan.mjs --env
+        title, body, branch name, BASE_SHA, HEAD_SHA, LEAK_SCAN_EXTRA, REQUIRE_NEEDLES   (all through env:)
+        ├─ exit 0  clean
+        ├─ exit 1  a hit: the rule and the place are in the log, never the text
+        └─ exit 2  a missing input, a git or needle error, or the needles required and absent
+```
+
+- **A workflow of its own, with `edited` among the types**: editing a title or a body triggers none of the types `ci.yml`
+  runs on, so a leak added by an edit would otherwise pass unseen.
+- **No install, no cache**: the script uses Node's built-ins only, so the job has nothing to restore or save.
+- **The text reaches the script through `env:`**, never spliced into a `run:` script, so a title cannot inject a command.
+- **The private needles** come from the `LEAK_SCAN_EXTRA` repository secret. For a pull request from this repository
+  the job sets `REQUIRE_NEEDLES=true`, so a missing secret is exit 2 and not a quiet pass. A fork's pull request and
+  dependabot's get no secret, so `REQUIRE_NEEDLES` is false for them and the script runs with the public rules and
+  prints that the private names were not checked.
+- **A pull request's comments and reviews are not read**: they can be written after the check runs. Run
+  `scripts/scan/pr-text-scan.mjs <owner/repo> <number>` by hand to read them.
+- **A hit is fixed in the text**: edit the title or body (the check re-runs on `edited`); a commit message or a branch
+  name cannot be edited on a pull request, so push the work to a new branch or rewrite the commits before the merge.
+
+## Required checks
+
+The three jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
+Until a maintainer adds them to `main`'s branch protection, they report and do not gate. The names to add are exactly:
+
+- `dependency audit (prod, high)`
+- `consumer install (node 22)` and `consumer install (node 24)`
+- `pull request text`
+
+`CONTRIBUTING.md` lists the checks a merge needs today (`build & test (node 22)`, `(node 24)` and `(node 26)`).
 
 ## codeql.yml
 
@@ -118,8 +210,9 @@ Figure — one CodeQL run (expected)
   permissions replace the workflow's: `contents: read` to read the code, `security-events: write` to upload the findings, and
   `actions: read` to read the workflow runs the results are reported against. No other job exists to hold the write permission.
 - **What it analyses:** `javascript-typescript`, from source, with `build-mode: none` (there is no build to run), under the
-  default query suite and over the whole checkout, tests included. If the first results show tests or fixtures reporting false
-  positives, narrow it with a `paths-ignore` entry in the `config` input of the `init` step, and say why in the comment beside it.
+  default query suite, over everything except the test suites (`tests/` and `packages/*/tests/`, listed under `paths-ignore` in
+  the `config` input of the `init` step): they ship nowhere, and their stubs and fixtures are written to look like the inputs the
+  queries warn about. The scripts under `scripts/` run in CI and are analysed.
 - **Concurrency:** one run per workflow, event and ref; a newer run cancels an older one on a pull request branch and never on
   `main`.
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
@@ -128,6 +221,30 @@ Figure — one CodeQL run (expected)
   `security-events: write`, the pins, and that `.github/dependabot.yml` never groups a major update with minor and patch ones.
 - **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
   reports only on the changed lines.
+
+## api-surface-base.yml
+
+Holds the public type signatures against the pull request's base branch. It runs `node scripts/api-surface.cjs --against
+origin/<base>`, which compares two committed files (`api-surface/surface.json` on the branch and on the base), so it needs
+no install and no build. It fails when the branch removes, changes or adds an entry that a row of
+`api-surface/allowed.json` added in the same change does not excuse. The rules, the file formats and the known limits are in
+[`api-surface/README.md`](../../api-surface/README.md).
+
+```text
+Figure — one run (expected)
+
+ pull request (opened, synchronize, reopened, edited) ─► checkout (full history) ─► fetch origin/<base>
+   ─► node scripts/api-surface.cjs --against origin/<base> ─► pass, or one block per removed/changed/added entry
+```
+
+- **Permissions and limits:** `contents: read` only, a 5-minute timeout, GitHub-hosted runner, `persist-credentials: false`.
+- **The base name** reaches the script through `env` (`BASE_REF`), never spliced into the shell text.
+- **Why its own workflow:** `edited` is among its triggers, so retargeting a pull request at another branch re-runs it;
+  `ci.yml` does not run on that event.
+- **A base with no snapshot yet** (the branch that first adds `api-surface/`): the script says so and passes, because there
+  is nothing to compare with. Once the snapshot is on the base branch, every pull request is compared.
+- **The other half** is `pnpm api:surface:check` in `ci.yml`, after the build: the built declarations against the snapshot on
+  the branch itself.
 
 ## release.yml
 

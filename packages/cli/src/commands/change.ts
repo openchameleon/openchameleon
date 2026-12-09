@@ -1,4 +1,4 @@
-import { NotFoundError, OpenChameleon } from 'openchameleon'
+import { ConflictError, NotFoundError, OpenChameleon } from 'openchameleon'
 import type { Experiment, JsonValue, ManagementHandle, WriteOptions } from 'openchameleon'
 import { instanceKey } from 'openchameleon/adapter-kit'
 import { ConfirmationError } from '../errors.js'
@@ -173,32 +173,35 @@ export async function confirmed(context: Context, plan: Plan): Promise<void> {
   }
 }
 
-/** An instance's document as it was at one moment, and the management handle that works on that copy. */
+/** An instance's document as it was at one moment, and the management handle that writes to the store. */
 export interface Snapshot {
+  /** Works on the store itself: every call reads the document when it is made. */
   readonly handle: ManagementHandle
-  /** Every experiment of the instance as the copy holds it, archived ones included. */
+  /** Every experiment of the instance as that read held it, archived ones included. */
   readonly experiments: readonly Listed[]
-  /** The pinned copy; absent when the instance name is not valid (the library then refuses it). */
+  /** The version of the document that read returned; `null` when the instance had no document. */
+  readonly version: string | null
+  /** That read's copy: the bytes to rehearse a change on, and a check that the store still holds it. */
   readonly pinned: Pinned | undefined
 }
 
 /**
- * Read an instance's document once and open the library's management handle on that copy. Every
- * read the handle makes afterwards answers with the same copy and every write carries its version,
- * so what the CLI shows, what the library checks and what the store compares are one document.
+ * Read an instance's document once. The plan and the question are worked out from that read, and the
+ * write names its version as `expectedVersion`, so what the CLI shows and what the store compares are
+ * one document. The handle that writes is the library's own on the real store: it relies on nothing
+ * about how the library reads or writes.
  */
 export async function snapshotOf(context: Context, instance: string): Promise<Snapshot> {
   const store = await context.storage()
   const key = instanceKey(instance)
   const pinned = key === null ? undefined : await pin(store, key)
-  const handle = await OpenChameleon.manage(instance, { storage: pinned?.adapter ?? store })
+  const reader = await OpenChameleon.manage(instance, { storage: pinned?.adapter ?? store })
+  const { experiments, version } = await reader.readExperiments()
   return {
-    handle,
+    handle: await OpenChameleon.manage(instance, { storage: store }),
+    experiments: experiments as readonly Listed[],
+    version,
     pinned,
-    experiments: [
-      ...(handle.getAllExperiments() as readonly Listed[]),
-      ...((await handle.getAllArchivedExperiments()) as readonly Listed[]),
-    ],
   }
 }
 
@@ -229,28 +232,34 @@ export function locate(experiments: readonly Listed[], instance: string, name: s
   return found
 }
 
-/** The options every write takes: who made the change, when `--operator` said. */
-export function writeOptions(context: Context): WriteOptions {
-  return context.operator === undefined ? {} : { operator: context.operator }
+/**
+ * The options every write takes: who made the change, when `--operator` said, and the version of the
+ * document the person was shown, when there is one (`null` is "there was no document").
+ */
+export function writeOptions(context: Context, expectedVersion?: string | null): WriteOptions {
+  return {
+    ...(context.operator === undefined ? {} : { operator: context.operator }),
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  }
 }
 
 /** What a write command says about its change: what it does to a document, and the library call that does it. */
 export interface Change<R> {
   /** Work out the change from the experiments as the snapshot holds them (throws `NotFoundError`). */
   readonly plan: (experiments: readonly Listed[]) => Plan
-  /** The library call. */
-  readonly call: (handle: ManagementHandle) => Promise<R>
+  /** The library call, made with the options it is given (the operator and the version that was shown). */
+  readonly call: (handle: ManagementHandle, options: WriteOptions) => Promise<R>
 }
 
 const CHANGED_WHILE_ASKING = 'the document changed while the question was open'
 
 /**
  * Make a change the person has seen. The document is read once; the plan, the question and the
- * library's call all work on that copy, and the write compares against its version, so a change
- * that lands in between is never applied: with a terminal the question is asked again about the
- * document as it is now, otherwise the write loses with `CONFLICT` (exit 2). A change that needs a
- * yes is first run on an in-memory copy with the library's own calls, so a change the library would
- * refuse is reported without asking.
+ * library's call all work on that read, and the call names its version, so a change that lands in
+ * between is never applied: with a terminal the question is asked again about the document as it is
+ * now, otherwise the write loses with `CONFLICT` (exit 2). A change that needs a yes is first run on
+ * an in-memory copy with the library's own calls, so a change the library would refuse is reported
+ * without asking.
  */
 export async function applyChange<R>(
   context: Context,
@@ -261,16 +270,23 @@ export async function applyChange<R>(
   let changed = false
   for (;;) {
     const plan = change.plan(snapshot.experiments)
+    const called = (): Promise<R> =>
+      change.call(snapshot.handle, writeOptions(context, snapshot.version))
     if ((plan.confirm === null && !changed) || context.yes) {
-      return { plan, result: await change.call(snapshot.handle) }
+      return { plan, result: await called() }
     }
-    await rehearse(snapshot, instance, change)
+    await rehearse(context, snapshot, instance, change)
     await confirmed(
       context,
       plan.confirm === null ? { ...plan, confirm: CHANGED_WHILE_ASKING } : plan,
     )
     if (snapshot.pinned === undefined || (await snapshot.pinned.unchanged())) {
-      return { plan, result: await change.call(snapshot.handle) }
+      try {
+        return { plan, result: await called() }
+      } catch (error) {
+        // A change that lands after that check is refused by the call itself: ask again.
+        if (!(error instanceof ConflictError)) throw error
+      }
     }
     changed = true
     context.io.stderr.write(
@@ -280,14 +296,20 @@ export async function applyChange<R>(
   }
 }
 
-/** Run the change on an in-memory copy of the snapshot's document; the library's refusal, if any, is thrown. */
-async function rehearse<R>(snapshot: Snapshot, instance: string, change: Change<R>): Promise<void> {
-  const { pinned } = snapshot
+/** Run the change on an in-memory copy of the document the snapshot read; the library's refusal, if any, is thrown. */
+async function rehearse<R>(
+  context: Context,
+  snapshot: Snapshot,
+  instance: string,
+  change: Change<R>,
+): Promise<void> {
   const key = instanceKey(instance)
   const seed =
-    pinned?.bytes === undefined || key === null ? undefined : { key, bytes: pinned.bytes }
+    snapshot.pinned?.bytes === undefined || key === null
+      ? undefined
+      : { key, bytes: snapshot.pinned.bytes }
   const handle = await OpenChameleon.manage(instance, { storage: scratchStore(seed) })
-  await change.call(handle)
+  await change.call(handle, writeOptions(context))
 }
 
 /** The result of a write: the same facts as JSON and as text for a person. */

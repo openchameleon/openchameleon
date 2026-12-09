@@ -43,6 +43,7 @@ export type {
   ExperimentRef,
   ExperimentSpec,
   ExperimentState,
+  ExperimentsRead,
   ExposureEvent,
   GetVariationOptions,
   HistoryEntry,

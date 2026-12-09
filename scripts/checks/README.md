@@ -33,7 +33,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
 
   git commit ──► .husky/pre-commit ──► lint-staged (formatting), then pnpm check:docs
   git push ────► .husky/pre-push ────► pnpm check (every gate), skipped when the push only deletes
-  pull request ─► CI (Node 22, 24, 26) ─► … format:check ──► pnpm check:docs ──► typecheck … test ──► test:release ──► build ──► smoke
+  pull request ─► CI (Node 22, 24, 26) ─► … format:check ──► pnpm check:docs ──► typecheck … test ──► test:release ──► build ──► api:surface:check ──► smoke
                                          ──► check:tarballs ──► check:leaks ──► check:examples
                                          (check:changeset sits after check:docs; it needs the pull request's base branch)
   by hand ─────► pnpm check:docs        (or pnpm check, which runs every gate in order)
@@ -44,6 +44,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
   pnpm test:release = node --test tests/scripts/*.test.mjs   (the release scripts' tests; see scripts/README.md)
   after pnpm build (they read the built packages):
+  pnpm api:surface:check = node scripts/api-surface.cjs --check   (the built declarations against the signature snapshot; see scripts/README.md)
   pnpm check:tarballs = node scripts/checks/tarballs.mjs
   pnpm check:leaks = python3 scripts/checks/leaks.py   (packs the packages itself, so it needs the build too)
   pnpm check:examples = node scripts/checks/examples.mjs
