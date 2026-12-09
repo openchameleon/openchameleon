@@ -275,6 +275,7 @@ handle the static `OpenChameleon.manage(name, { storage })` resolves to.
 | `getActiveExperiment()`                                                  | The live experiment as this handle last knew it, or `null`. Synchronous.                                                                            |
 | `getAllExperiments()`                                                    | The draft, live and stopped experiments as this handle last knew them. Synchronous.                                                                 |
 | `getAllArchivedExperiments()`                                            | The archived experiments, read from the store now. Unlike the calls above, it returns a `Promise` that resolves to the list.                        |
+| `readExperiments()`                                                      | Every experiment in every state and the document's `version`, from one read of the store now. Resolves to `{ version, experiments }`.               |
 
 The shapes the calls take and return:
 
@@ -293,10 +294,19 @@ draft was made with `continueFrom`, a change to the splits, the arm names or the
 with `LIVE_CHANGE_REFUSED`; only payloads and overlays of existing arms (a new revision) and the label
 (no new revision) can change.
 
-`options` is `{ operator? }`: who made the change, recorded in the history as given and not verified
-(`createExperiment` also takes `continueFrom`, the name of an earlier experiment whose salt the new
-one takes, so every user keeps their arm; it requires the same unit, arm names and splits). A change that
+`options` is `{ operator?, expectedVersion? }`: who made the change, recorded in the history as given and
+not verified, and the version of the document you worked from (below). `createExperiment` also takes `continueFrom`, the name of an earlier experiment whose salt the new
+one takes, so every user keeps their arm; it requires the same unit, arm names and splits. A change that
 leaves the document unchanged resolves without a write.
+
+**Apply a change only if nothing moved: `expectedVersion`.** Every call reads the document when it is
+called, so on its own it applies to whatever is stored at that moment. To say "only if it is still the
+version I showed", read with `readExperiments()` and pass its `version` as `expectedVersion`. If the
+stored document is no longer that version the call rejects with `CONFLICT` and writes nothing, even
+when the change would have been refused or would have changed nothing on the newer document. The
+version is an opaque string; `null` means the instance had no document, so a first `createExperiment`
+with `expectedVersion: null` is refused once someone else has created one. Without the option a call
+behaves as it always has.
 
 An experiment moves between states like this. A move that is not in the diagram is refused:
 `EXPERIMENT_IS_LIVE` for an archive of the live one, `NOT_ARCHIVED` for a delete of one that is not
@@ -354,7 +364,8 @@ live.state // 'live'
 - **Adapters without compare-and-set.** A write through an adapter that does not declare conditional
   writes rejects with `CONDITIONAL_WRITES_UNSUPPORTED`; the library never degrades to last write wins.
 - **A lost race.** When another write landed first, the call rejects with `CONFLICT` and writes
-  nothing: read again and retry.
+  nothing: read again and retry. With `expectedVersion` the race can be older than the call: a
+  document that changed after your `readExperiments()` is refused the same way.
 
 ## The other `Chameleon` calls and `close`
 
@@ -465,7 +476,7 @@ Names only; each is exported as a type.
 
 - `openchameleon`: `ArmInput`, `Chameleon`, `ChameleonErrorOptions`, `ConflictErrorCode`,
   `CreateExperimentOptions`, `CreateOptions`, `ErrorCode`, `ErrorInfo`, `Experiment`, `ExperimentArm`,
-  `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExposureEvent`,
+  `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExperimentsRead`, `ExposureEvent`,
   `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Hooks`, `Instance`, `InstanceOptions`,
   `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
   `NotFoundErrorCode`, `RefreshInfo`, `SplitRange`, `SplitTable`, `StartInfo`, `StartupErrorCode`,
@@ -512,7 +523,7 @@ the subclasses are `StartupError`, `ValidationError` (with its subclass `Invalid
 | `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                                                                                                                                                                                                | the call rejects; archive first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, other arm names, order or splits than the earlier experiment                                                                                                                                                                                                                | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales, in any state                                                                                                                                                                                                                                         | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document                                                                                                                                                                                                                                                        | the call rejects, nothing written; read again and retry                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the document is no longer the `expectedVersion` the call named                                                                                                                                                                                     | the call rejects, nothing written; read again and retry                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target (a missing document reads as an empty one)                                                                                                                                                                                         | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, the adapter threw, or the stored document is invalid or newer                                                                                                                                                                                                           | the call rejects (a throw is the `cause`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                                                                                                                                                                                                   | the call rejects before anything is read                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

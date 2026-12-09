@@ -1,5 +1,5 @@
 import type { Command } from './command.js'
-import { applyChange, locate, writeOptions, writeResult } from './change.js'
+import { applyChange, locate, writeResult } from './change.js'
 
 export const swap: Command = {
   name: 'swap',
@@ -21,7 +21,7 @@ export const swap: Command = {
         ],
         confirm: `it stops the live experiment and makes another live: users move to '${to}' with no gap`,
       }),
-      call: (handle) => handle.swapExperiment({ name: from }, { name: to }, writeOptions(context)),
+      call: (handle, options) => handle.swapExperiment({ name: from }, { name: to }, options),
     })
     return writeResult('swap', instance, plan, { from: result.from, to: result.to })
   },

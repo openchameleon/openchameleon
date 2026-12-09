@@ -235,7 +235,7 @@ tag (`es-mx` is held as `es-MX`).
 
 The management calls (`createExperiment`, `updateExperiment`, `activateExperiment`,
 `deactivateExperiment`, `swapExperiment`, `archiveExperiment`, `unarchiveExperiment`,
-`deleteExperiment`, `getActiveExperiment`, `getAllExperiments`, `getAllArchivedExperiments`) live in
+`deleteExperiment`, `getActiveExperiment`, `getAllExperiments`, `getAllArchivedExperiments`, `readExperiments`) live in
 one class, `Management`, which three kinds of handle share: a `getInstance` instance (it extends the
 class and adds `getVariation`), `chameleon.manage(name)`, and the static
 `OpenChameleon.manage(name, { storage })`. The pure change functions of `src/core/lifecycle.ts` decide
@@ -249,6 +249,8 @@ what each call may do; this class only moves documents between the store and tho
    │  store failure / invalid or newer document ──► StorageError STORAGE_FAILED
    │  document already over maxDocumentBytes ──► DOCUMENT_TOO_LARGE (raise maxDocumentBytes)
    │  no document yet ──► an empty document and "create only if missing"
+   │  { expectedVersion } given and it is not the version just read ("stale"): a refusal below
+   │  becomes ConflictError CONFLICT, as does a change that would write nothing
    ▼
  apply the change (pure)                        refusals: ValidationError / NotFoundError, store untouched
    │  payloads written are checked on a getInstance handle (INVALID_PAYLOAD); not on a manage handle
@@ -257,6 +259,7 @@ what each call may do; this class only moves documents between the store and tho
  serialize (the same checks a read makes; DOCUMENT_TOO_LARGE past maxDocumentBytes)
    ▼
  write(key, bytes, version)                     lost the race ──► ConflictError CONFLICT: read again, retry
+   │  version is `expectedVersion` when given, else the one just read; `null` is "create only if missing"
    │  the store refuses it for its size ──► DOCUMENT_TOO_LARGE (the store's limit is lower)
    │  store failure ──► StorageError STORAGE_FAILED
    ▼
@@ -586,12 +589,14 @@ timers are `unref`ed, so a pending refresh never keeps a process alive.
 | `chameleon.manage`          | a name that breaks the grammar                                                                                                                                                         | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
 | a write                     | the adapter declares no compare-and-set                                                                                                                                                | `StorageError` `CONDITIONAL_WRITES_UNSUPPORTED`, nothing read or written                                                                                                                                                               |
 | a write                     | another write landed since the read (a lost compare-and-set)                                                                                                                           | `ConflictError` `CONFLICT`: read again and retry                                                                                                                                                                                       |
+| a write                     | the call named an `expectedVersion` and the stored document is no longer that version                                                                                                  | `ConflictError` `CONFLICT`, nothing written: read again with `readExperiments` and decide                                                                                                                                              |
 | a write                     | the change breaks a lifecycle rule or a field rule                                                                                                                                     | `ValidationError`: `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE`, `INVALID_STATE`, `LIVE_CHANGE_REFUSED`, `EXPERIMENT_IS_LIVE`, `NOT_ARCHIVED`, `CONTINUE_FROM_MISMATCH`, `LOCALES_INCOMPLETE`, `INVALID_SPLIT_TABLE`, `INVALID_NAME` |
 | a write                     | a payload fails the instance's shape or `validate` (a `getInstance` handle), or has a forbidden key or is not plain data                                                               | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | a write                     | the document would pass `maxDocumentBytes`, or the store answers `tooLarge`                                                                                                            | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
 | a write or a read           | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                                                    | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
 | a write or a read           | the store fails, the adapter throws, or the stored document is invalid or newer                                                                                                        | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
 | `getAllArchivedExperiments` | the same read failures as a write                                                                                                                                                      | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
+| `readExperiments`           | the same read failures as a write                                                                                                                                                      | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
 | `getVariation`              | a `force` that names no servable experiment or variation, or is not well formed                                                                                                        | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
 | `getVariation`              | a bad id, a bad locale, no live experiment                                                                                                                                             | nothing thrown: the default, and `INVALID_ID` for a bad id                                                                                                                                                                             |
 
@@ -699,6 +704,19 @@ refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVER
 - **Payloads are checked only where the instance has a rule**: on a `getInstance` handle, for the arms a
   call writes (an update checks the arms it names, so a label change never fails on an old payload);
   never on a `manage` handle.
+- **`expectedVersion` is one more condition on the same write, not a second mechanism.** The version a
+  call names replaces the one it just read as the write's `ifMatch` (`null` is a write with no
+  `ifMatch`: create only if missing), so the store alone decides whether the document is still that
+  version, and a stale version is refused by the same compare-and-set that refuses any lost race.
+  Two cases never reach the write and are decided by comparing the version read with the one named:
+  a change that would write nothing, and a change the newer document refuses (a `ValidationError` or
+  `NotFoundError` about a document the caller never saw). Both report `CONFLICT`, so a stale version
+  always answers the same way. The call does not skip the doomed write when it knows the version is
+  stale; the store's refusal costs one request and keeps one source of truth.
+- **`readExperiments` is one read.** It returns the document's version and every experiment in every
+  state from the same read (so the version belongs to exactly the experiments returned), and like a
+  write it reads the store, never the in-memory copy. A missing document reads as `{ version: null,
+experiments: [] }`.
 - **No retry on `CONFLICT`**: the call rejects and the caller decides, because another writer's
   change may have altered the document so that the change no longer makes sense; the library never
   re-applies a change it did not read the document for.
