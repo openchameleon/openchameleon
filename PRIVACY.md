@@ -4,7 +4,7 @@ What OpenChameleon's packages and command line send, store and log, and where a 
 privacy review.
 
 > **Scope:** the three packages (`openchameleon`, `@openchameleon/s3`, `@openchameleon/cli`) and this repository's workflows.
-> **Status:** first public release, 0.1.0; living. This is engineering guidance, not legal advice, and no certification of
+> **Status:** release 0.2.0; living. This is engineering guidance, not legal advice, and no certification of
 > any kind. It states what the code does (each claim below is checked against the source) and where your own choices decide
 > the rest; whether your use is lawful is a question for your own counsel.
 

@@ -9,7 +9,7 @@
 > flip. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
-> **Status:** first public release, 0.1.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli`
+> **Status:** release 0.2.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli`
 > are on npm, and these commands install them.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
 > `@openchameleon/s3` or `@openchameleon/cli` on `main`; where it says "run", it was also executed

@@ -1,15 +1,16 @@
 # OpenChameleon roadmap
 
-What the first release holds, what comes after it, and how releases work.
+What each release holds, what comes after them, and how releases work.
 
 **Scope:** the technical direction of the three packages in this repository. It lists what is built and what is planned, and it
 labels each item.
-**Status:** first public release, 0.1.0. The first-release list below is what that version holds; the lists after it are
+**Status:** release 0.2.0. The release lists below are what each version holds; the list after them is
 expected to change. An item marked planned is intended, not promised.
 
 ## Table of contents
 
 - [The first release](#the-first-release)
+- [0.2.0](#020)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -25,7 +26,7 @@ The first release is three packages, published together at one version:
 
 It also holds:
 
-- **The guides.** The [usage guide](guide/usage.md), the [API reference](guide/api-reference.md), the [migration guide from `aws-chameleon`](guide/migrating-from-aws-chameleon.md)
+- **The guides.** The [usage guide](guide/usage.md), the [migration guide from `aws-chameleon`](guide/migrating-from-aws-chameleon.md)
   and the [specification of assignment](guide/assignment.md) with its conformance vectors.
 - **An import command in the CLI** (`openchameleon import`, built). It reads an `aws-chameleon` bucket
   and never changes or deletes an object it reads, converts each instance to an OpenChameleon document, validates it and prints a report; with `--map` it also writes a map of
@@ -37,9 +38,25 @@ It also holds:
   retrying. Failing fast stays the default. It is built on `main`; see
   [Start when the store is down](packages/openchameleon/README.md#start-when-the-store-is-down).
 
+## 0.2.0
+
+The second release, the three packages again at one version, adds:
+
+- **Apply a change only if nothing moved.** Every management write takes an optional `expectedVersion`, and
+  `readExperiments()` returns every experiment with the document's `version` from one read. A write whose document has
+  moved since is refused as `CONFLICT` and writes nothing; a call without the option behaves as before. See
+  [Manage experiments](packages/openchameleon/README.md#manage-experiments).
+- **The command line states the version it showed.** Every write command names the version it read, so a rival change
+  between the read and the write is refused (exit 2), or, in a terminal, shown and asked again.
+- **`@openchameleon/s3` requires `@aws-sdk/client-s3` `^3.1179.0`.**
+- **The package READMEs** state the most `refreshIntervalMs` accepts, two more import report codes and the exported
+  `Target` type.
+- **The [API reference](guide/api-reference.md):** one page that indexes the whole public surface, with a link to the
+  package README that explains each item.
+
 ## What is next
 
-After the first release, in the order the work is expected to come:
+After 0.2.0, in the order the work is expected to come:
 
 - **Reference sinks for `onExposure`** (planned). The library calls `onExposure` when a user is put in a variation and shown it, so
   the team can send it to its analytics, and sends nothing itself. Reference sinks would be small, tested examples of

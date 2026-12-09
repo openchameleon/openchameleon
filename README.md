@@ -16,7 +16,7 @@ you already run.
 npm install openchameleon
 ```
 
-**Status: 🌱 First public release, 0.1.0.** The library, the S3 storage adapter (`@openchameleon/s3`), the
+**Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`), the
 command line (`@openchameleon/cli`) and the [guides](guide/README.md) are on npm and tested, and their public
 surfaces may still change in a minor release before 1.0. The [package reference](packages/openchameleon/README.md)
 lists every call, and the [roadmap](ROADMAP.md) says what the first release holds and what comes after it.
