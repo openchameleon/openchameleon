@@ -20,6 +20,12 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - **`@openchameleon/s3`** depends on `@aws-sdk/client-s3` `^3.1179.0` (was `^3.1178.0`); an app that passes its own
   `S3Client` installs a version in that range.
 
+### Fixed
+
+- **The package READMEs** state the most `refreshIntervalMs` accepts (715,827,882 ms, about 8 days, above which `create`
+  rejects with a `RangeError`), list the import report's `LIFECYCLE_REFUSED` and `NOT_ATTEMPTED` codes, and name the
+  exported type `Target` of `@openchameleon/cli`.
+
 ## [0.1.0] — 2026-12-04
 
 ### Added

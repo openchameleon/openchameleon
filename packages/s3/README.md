@@ -4,7 +4,7 @@ The Amazon S3 storage adapter for [`openchameleon`](https://github.com/openchame
 reads and writes the experiment configuration in a bucket you own, and sends a condition with every
 write so two people changing the same instance cannot silently overwrite each other.
 
-**Status:** first public release, 0.1.0. The behaviour below is what the code in this repository does.
+**Status:** released on npm. The behaviour below is what the code in this repository does.
 
 ## Table of contents
 

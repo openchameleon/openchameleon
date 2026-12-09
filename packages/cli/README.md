@@ -4,7 +4,7 @@ The command-line tool for [`openchameleon`](https://github.com/openchameleon/ope
 experiments, create and change them, and check an experiment file before you create it, from a
 terminal, a script or a CI job.
 
-**Status:** first public release, 0.1.0. `list`, `show` and `validate` read; `init`, `create`, `update`,
+**Status:** released on npm. `list`, `show` and `validate` read; `init`, `create`, `update`,
 `activate`, `deactivate`, `archive`, `unarchive`, `delete` and `swap` change things; `import` moves
 an `aws-chameleon` bucket over (a dry run unless you ask it to write). Install it from npm.
 
@@ -604,7 +604,9 @@ gone: it is how an application that stored `Paywall Test (2020)-1587` finds `pay
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default), `INDEX_UNREADABLE` (an `index.json` that is not valid UTF-8 JSON, is not an object or is over
-32 MiB), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, and the library's
+32 MiB), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
+library refused a change to that experiment while the document was built, so it is skipped and the rest are imported),
+`NOT_ATTEMPTED` (an earlier write failed, so this instance was not attempted), and the library's
 own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
 `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE` and so on). After the import, `openchameleon show <instance>` lists what
 was created, and `openchameleon activate <instance> <experiment>` is what makes one live.
@@ -694,7 +696,9 @@ It takes the arguments (without `node` and the script) and an object with `stdou
 and, optionally, `storage` (a function from the resolved target to a storage adapter), `sourceClient` and
 `now` (for `import`: the client it reads the old bucket with, and the time in milliseconds it records), and `prompt` (a
 function that asks one question and resolves to the answer; leave it out and a command that needs a
-yes refuses unless it was given `--yes`), and resolves to the exit code. It never exits the process.
+yes refuses unless it was given `--yes`), and resolves to the exit code. It never exits the process. The
+type `Target` is exported too: the resolved target that `storage` receives, with `bucket`, `prefix`, and optionally
+`region` and `endpoint`.
 
 ## How it works
 

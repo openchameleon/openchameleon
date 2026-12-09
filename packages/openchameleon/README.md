@@ -10,7 +10,7 @@ code. **Scope:** the library only; the S3 storage adapter is
 command line is [`@openchameleon/cli`](https://github.com/openchameleon/openchameleon/tree/main/packages/cli).
 To set a project up from nothing, follow the
 [usage guide](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md).
-**Status:** first public release, 0.1.0. The public surface may still change in a minor release before 1.0.
+**Status:** released on npm. The public surface may still change in a minor release before 1.0.
 
 ## Table of contents
 
@@ -98,17 +98,17 @@ await chameleon.close()
 `OpenChameleon.create(options)` lists the store once, reads every instance's document, builds an
 in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
 
-| Option              | Meaning                                                                                                                                                                                                                |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                |
-| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                          |
-| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                              |
-| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer, or `create` rejects with a `RangeError`.                                     |
-| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                |
-| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`. |
-| `onStart`           | Hook, called once after the first load with `{ instances: [{ name, configVersion }] }`. Under `startup: 'serve-defaults'` with the store down at startup, it is called at the first good read instead.                 |
-| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                 |
-| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                   |
+| Option              | Meaning                                                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                  |
+| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                            |
+| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                |
+| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`. |
+| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                  |
+| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`.   |
+| `onStart`           | Hook, called once after the first load with `{ instances: [{ name, configVersion }] }`. Under `startup: 'serve-defaults'` with the store down at startup, it is called at the first good read instead.                   |
+| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                   |
+| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                     |
 
 A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
 as a rejection, not a throw. A hook may be a plain or an async function; it is never awaited,
@@ -532,7 +532,7 @@ Other things you can see:
 
 - `create` and the static `manage` are asynchronous, so they reject (not throw) with a `TypeError` for
   a missing `storage`, and a `RangeError` for a `refreshIntervalMs` or `maxDocumentBytes` that is not a
-  positive integer, or a `startup` that is not `'fail-fast'` or `'serve-defaults'`. A time, salt or similar
+  positive integer or a `refreshIntervalMs` over 715,827,882, or a `startup` that is not `'fail-fast'` or `'serve-defaults'`. A time, salt or similar
   value that is malformed is a `RangeError`, a defect in the calling code, with no code.
 - After startup nothing is thrown for a store failure, a refused document or a bad stored payload:
   the library keeps serving the last good copy and writes the log lines below.
