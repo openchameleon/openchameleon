@@ -376,10 +376,10 @@ answer, nothing is applied unseen:
 - **With `--yes`, `--json` or no terminal** there is no question to ask again, so the write itself
   loses: the command writes nothing and exits 2 with `CONFLICT`. Run it again.
 
-There is no gap: the write itself is conditional on the version you were shown. A change that lands
-after that last check, even just before the write, makes the write lose with `CONFLICT` (exit 2,
-nothing applied) instead of asking again; no one's update is lost, because the store refuses a write
-made against a version that is no longer the current one. The library's own rules apply on top, as always: for
+There is no gap: the write names the version you were shown (the library's `expectedVersion`). A change
+that lands after that last check, even just before the write, makes the write lose with `CONFLICT`
+(exit 2, nothing applied) instead of asking again; no one's update is lost, because a write made
+against a version that is no longer the current one is refused. The library's own rules apply on top, as always: for
 example, a live experiment's splits cannot change, whatever you answer.
 
 A change that needs a yes is first tried on an in-memory copy of the document with the library's own
@@ -713,11 +713,16 @@ The tool is a thin layer over the library's management calls, so a rule the libr
 enforced here and the CLI adds none of its own beyond the shape of the files it reads. A command is
 one entry in a table; the configuration is read only when a command asks for the store (`validate`
 never does); every error goes through one mapping to its exit code. A command that changes an
-experiment reads the instance's document once and opens the library's management handle on that
-copy, works out what will change from it, asks for a yes when the change needs one (after trying the
-change on an in-memory copy with the library's own calls), checks the stored version is still the one
-it read, then makes the one library call, which writes with compare-and-set against that same
-version. `init` runs the library's stale-write probe through the same adapter,
+experiment reads the instance's document once, with its version, works out what will change from
+that read, asks for a yes when the change needs one (after trying the change on an in-memory copy
+with the library's own calls), checks the stored version is still the one it read, then makes the one
+library call with that version as `expectedVersion`, so the library refuses it as `CONFLICT` if the
+document moved on. A write command therefore makes three reads of the document's object, where it
+used to make one: the CLI's own read (the one it shows), the startup read of the library handle that
+writes (every handle reads when it opens), and the read the library's call makes before it writes.
+The handle that writes is opened on the real store, not on the replayed copy, because the library's
+stale-version check on a change that writes nothing or that the newer document refuses needs a real
+read. The extra reads are small GETs; the write itself is still one conditional put. `init` runs the library's stale-write probe through the same adapter,
 which owns the prefix, so its probe object lands under the same prefix the other writes do. `list` reads the bucket listing
 for the instance names and opens one handle per instance, so one invalid document does not stop the
 others from being listed. `import` is the one command that reads another layout: it lists and reads the old
