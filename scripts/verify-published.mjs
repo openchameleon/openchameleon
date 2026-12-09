@@ -82,7 +82,7 @@ if (isMain) {
 
 /** Poll the registry for one exact version; the registry is a CDN, so allow it a moment to propagate. */
 async function resolve(name, version, { attempts = 8, delayMs = 12_000 } = {}) {
-  const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}/${version}`
+  const url = `https://registry.npmjs.org/${name.replaceAll('/', '%2f')}/${version}`
   let last = 'no attempt made'
   for (let i = 1; i <= attempts; i++) {
     try {

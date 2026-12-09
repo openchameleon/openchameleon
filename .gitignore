@@ -26,5 +26,8 @@ coverage/
 # Python bytecode (it embeds local paths)
 __pycache__/
 
+# Branch worktrees (CONTRIBUTING.md): each holds a full copy of the tree
+.worktrees/
+
 # Private leak-scan needles (see .github/workflows/README.md)
 .leak-needles

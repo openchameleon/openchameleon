@@ -1,2 +1,3 @@
 pnpm exec lint-staged
+unset $(git rev-parse --local-env-vars)
 pnpm run --silent check:docs

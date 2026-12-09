@@ -37,6 +37,12 @@ jobs:
           languages: javascript-typescript
           # TypeScript is analysed from source: there is no build to run.
           build-mode: none
+          # What ships or runs in CI, not the test suites: their stubs and fixtures are written to look like the
+          # inputs these queries warn about, so they report false positives.
+          config: |
+            paths-ignore:
+              - tests
+              - 'packages/*/tests'
       - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           category: /language:javascript-typescript

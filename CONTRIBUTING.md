@@ -49,8 +49,12 @@ A fresh clone passes `pnpm install` and then `pnpm check` with no other setup. `
 For a change that is more than a line, work on a branch in its own worktree so the main checkout stays on `main`:
 
 ```sh
-git worktree add .worktrees/<name> -b <branch> origin/main
+git worktree add --no-track .worktrees/<name> -b <branch> origin/main
+git -C .worktrees/<name> push -u origin <branch>
 ```
+
+`--no-track` keeps the new branch from tracking `main`, and the push sets its own upstream. `.worktrees/` is ignored by git,
+Prettier, ESLint and the doc checks, so a worktree's copy of the tree is never checked or committed twice.
 
 ## The checks
 
