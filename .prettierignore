@@ -2,6 +2,7 @@
 **/node_modules/**
 **/coverage/**
 .worktrees/
+.scratch/
 pnpm-lock.yaml
 **/CHANGELOG.md
 LICENSE
