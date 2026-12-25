@@ -44,6 +44,21 @@ function oldArm(instance: string, experimentKey: string, arm: OldArmSpec) {
   }
 }
 
+/** The payload with each path set, as the old library's `_.set` did it, missing objects made. */
+function translated(data: unknown, paths: Record<string, unknown>): unknown {
+  const out = structuredClone(data) as Record<string, unknown>
+  for (const [path, value] of Object.entries(paths)) {
+    const steps = path.replace(/\[(\d+)\]/g, '.$1').split('.')
+    let node = out
+    steps.slice(0, -1).forEach((step, i) => {
+      node[step] ??= /^\d+$/.test(steps[i + 1] as string) ? [] : {}
+      node = node[step] as Record<string, unknown>
+    })
+    node[steps.at(-1) as string] = value
+  }
+  return out
+}
+
 /** One experiment record as `aws-chameleon` 2.0.4 filed it in `index.json` or `archive.json`. */
 export function oldExperiment(instance: string, spec: OldExperimentSpec) {
   const key = `${spec.name}-${spec.id}`
@@ -52,6 +67,16 @@ export function oldExperiment(instance: string, spec: OldExperimentSpec) {
   const variations = spec.variations.map((arm) => oldArm(instance, key, arm))
   const translationsMap = Object.fromEntries(
     arms.map((arm) => [armKey(arm), { default: {}, ...(spec.translations?.[armKey(arm)] ?? {}) }]),
+  )
+  const translatedVariationsMap = Object.fromEntries(
+    [control, ...variations].map((arm, i) => {
+      const own = armKey(arms[i] as OldArmSpec)
+      const byLocale = Object.entries(spec.translations?.[own] ?? {}).map(([locale, paths]) => [
+        locale,
+        { ...arm, data: translated(arm.data, paths) },
+      ])
+      return [own, Object.fromEntries(byLocale)]
+    }),
   )
   return {
     key,
@@ -65,7 +90,7 @@ export function oldExperiment(instance: string, spec: OldExperimentSpec) {
         [control, ...variations].map((arm) => [`${arm.name}-${arm.id}`, arm]),
       ),
       translationsMap,
-      translatedVariationsMap: {},
+      translatedVariationsMap,
       createdAt: spec.createdAt ?? T.created,
       activatedAt: spec.activatedAt === undefined ? null : spec.activatedAt,
       archivedAt: spec.archivedAt === undefined ? null : spec.archivedAt,
@@ -77,6 +102,8 @@ export function oldExperiment(instance: string, spec: OldExperimentSpec) {
 
 export interface OldInstanceSpec {
   readonly template?: unknown
+  /** The stored seed; `'none'` leaves the field out, as an instance made without options does. */
+  readonly hashSeed?: unknown
   /** The `name-id` of the live experiment. */
   readonly active?: string
   readonly experiments: readonly OldExperimentSpec[]
@@ -94,7 +121,9 @@ export function oldFiles(instance: string, spec: OldInstanceSpec): Record<string
         return [made.key, made.record]
       }),
     ),
-    hashSeed: 17,
+    ...(spec.hashSeed === 'none'
+      ? {}
+      : { hashSeed: spec.hashSeed === undefined ? 17 : spec.hashSeed }),
     skipTemplateValidation: false,
     template: spec.template ?? { title: '' },
   }

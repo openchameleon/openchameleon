@@ -1,0 +1,409 @@
+/**
+ * No user may change arm: stores written in the old format are imported, and for thousands of ids the
+ * old library's arithmetic and the new library's `getVariation` are compared.
+ */
+import { randomUUID } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { OpenChameleon, type JsonValue, type Logger } from 'openchameleon'
+import { createStorage } from '@/storage.js'
+import { oldArmIndex } from '@/import/old-assign.js'
+import { toKey } from '@/import/keys.js'
+import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
+import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
+import { arm } from '../helpers/seed.js'
+
+const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
+const FROM = ['--from-bucket', FAKE_BUCKET, '--from-prefix', 'old/']
+const TO = ['--bucket', FAKE_BUCKET, '--prefix', 'new/']
+
+const IDS = [
+  ...Array.from({ length: 2000 }, () => randomUUID()),
+  ...Array.from({ length: 1000 }, (_, i) => `person${i}@example.com`),
+  ...Array.from({ length: 2000 }, (_, i) => String(i)),
+  ...Array.from({ length: 1000 }, (_, i) => `ユーザー-é-🦎-${i}`),
+  'user-6565',
+]
+
+const value = (n: number) => ({ title: `title ${n}` })
+
+function experiment(
+  name: string,
+  id: number,
+  arms: number,
+  more: Partial<OldExperimentSpec> = {},
+): OldExperimentSpec {
+  return {
+    name,
+    id,
+    control: { name: 'Control', id: 1, data: value(0) },
+    variations: Array.from({ length: arms - 1 }, (_, i) => ({
+      name: `Variant ${i + 1}`,
+      id: i + 2,
+      data: value(i + 1),
+    })),
+    ...more,
+  }
+}
+
+const running = { activations: { [String(T.activated)]: null }, activatedAt: T.activated }
+const closed = { activations: { [String(T.activated)]: T.deactivated } }
+
+/** Every instance has a live experiment; the seeds and tables differ. */
+const STORES: Record<string, { seed: number; spec: OldInstanceSpec; splits: unknown[] }> = {
+  unseeded: {
+    seed: 1,
+    splits: [50, 50],
+    spec: {
+      hashSeed: 'none',
+      active: 'Halves-1',
+      experiments: [experiment('Halves', 1, 2, { splits: [50, 50], ...running })],
+    },
+  },
+  zero: {
+    seed: 0,
+    splits: [],
+    spec: {
+      hashSeed: 0,
+      active: 'Equal-1',
+      experiments: [experiment('Equal', 1, 3, running)],
+    },
+  },
+  seventeen: {
+    seed: 17,
+    splits: [0, 100],
+    spec: {
+      hashSeed: 17,
+      active: 'Zero First-1',
+      experiments: [
+        experiment('Zero First', 1, 2, { splits: [0, 100], ...running }),
+        experiment('Draft', 2, 2),
+        experiment('Stopped', 3, 2, { splits: [1, 99], ...closed }),
+      ],
+      archived: [experiment('Archived', 4, 2, { ...closed, archivedAt: T.archived })],
+    },
+  },
+  high: {
+    seed: 299,
+    splits: [33, 33, 34],
+    spec: {
+      hashSeed: 299,
+      active: 'Three-1',
+      experiments: [
+        experiment('Three', 1, 3, {
+          splits: [33, 33, 34],
+          translations: {
+            'Control-1': { es: { title: 'hola' }, 'fr-CA': { title: 'salut' } },
+            'Variant 2-3': { es: { title: 'adios' } },
+          },
+          ...running,
+        }),
+      ],
+    },
+  },
+}
+
+const DEFAULTS = Object.fromEntries(Object.keys(STORES).map((name) => [name, { title: '' }]))
+
+let h: Harness
+beforeEach(async () => {
+  h = await harness()
+  for (const [name, store] of Object.entries(STORES)) seedOld(h, 'old/', name, store.spec)
+  await h.write('defaults.json', JSON.stringify(DEFAULTS))
+})
+afterEach(() => h.cleanup())
+
+const imp = (...extra: string[]) =>
+  h.run('import', ...FROM, ...TO, '--defaults', 'defaults.json', ...extra)
+const puts = () => h.fake.calls.filter((call) => call.command === 'PutObject')
+
+/** How many ids the new library puts elsewhere than the old arithmetic did with `splits`. */
+async function moved(name: string, splits: unknown[]): Promise<number> {
+  const store = STORES[name] as (typeof STORES)[string]
+  const live = store.spec.experiments[0] as OldExperimentSpec
+  const arms = [live.control, ...live.variations].map((one) => toKey(one.name))
+  const chameleon = await OpenChameleon.create({
+    storage: createStorage({ bucket: FAKE_BUCKET, prefix: 'new/' }, { client: h.fake.client }),
+    logger: SILENT,
+  })
+  try {
+    const instance = chameleon.getInstance<JsonValue>(name, { default: { title: '' } })
+    let count = 0
+    for (const id of IDS) {
+      const was = oldArmIndex(id, arms.length, splits, store.seed)
+      const is = instance.getVariation(id).variation
+      if (is !== arms[was as number]) count += 1
+    }
+    return count
+  } finally {
+    await chameleon.close()
+  }
+}
+
+describe('import: every user keeps their arm', () => {
+  it('moves no id of any live experiment, across seeds, tables and arm counts', async () => {
+    const outcome = await imp('--apply')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    for (const [name, store] of Object.entries(STORES)) {
+      expect(await moved(name, store.splits), name).toBe(0)
+    }
+  })
+
+  it('would be caught moving users: counts of percentage x 100 do not reproduce the old arms', async () => {
+    await imp('--apply')
+    expect(await moved('seventeen', [0, 100])).toBe(0)
+    const document = JSON.parse(new TextDecoder().decode(h.fake.stored('new/seventeen.json'))) as {
+      experiments: { name: string; splits: number[] }[]
+    }
+    const live = document.experiments.find((one) => one.name === 'zero-first')
+    expect(live?.splits).toEqual([5001, 4999])
+    // What a plain reading of the stored table would have written.
+    ;(live as { splits: number[] }).splits = [0, 10000]
+    h.fake.seed('new/seventeen.json', new TextEncoder().encode(JSON.stringify(document)))
+    expect(await moved('seventeen', [0, 100])).toBeGreaterThan(2000)
+    // The off-by-one alone: position 5,000 was the control's, and 50 x 100 gives it away.
+    ;(live as { splits: number[] }).splits = [5000, 5000]
+    h.fake.seed('new/seventeen.json', new TextEncoder().encode(JSON.stringify(document)))
+    expect(await moved('seventeen', [0, 100])).toBeGreaterThan(0)
+  })
+
+  it('copies the stored seed, 1 when none is stored, onto every experiment of the instance', async () => {
+    await imp('--apply')
+    for (const [name, store] of Object.entries(STORES)) {
+      const document = JSON.parse(new TextDecoder().decode(h.fake.stored(`new/${name}.json`))) as {
+        experiments: { seed: number }[]
+      }
+      expect(new Set(document.experiments.map((one) => one.seed)), name).toEqual(
+        new Set([store.seed]),
+      )
+    }
+  })
+
+  it('reports the seed, the counts and the shares', async () => {
+    const outcome = await imp('--json')
+    const report = outcome.json() as {
+      instances: { oldName: string; experiments: { seed: number; shares: string }[] }[]
+    }
+    const unseeded = report.instances.find((one) => one.oldName === 'unseeded')
+    expect(unseeded?.experiments[0]).toMatchObject({
+      seed: 1,
+      counts: [5001, 4999],
+      shares: '50.01/49.99',
+    })
+  })
+})
+
+describe('import: nothing by halves', () => {
+  const broken: OldInstanceSpec = {
+    active: 'Gap-1',
+    experiments: [experiment('Gap', 1, 2, { splits: [50, 40], ...running })],
+  }
+
+  it.each([
+    ['a table that left users out', broken, 'SPLITS_NOT_CARRIED', {}],
+    [
+      'a seed that cannot be carried',
+      { ...STORES.unseeded?.spec, hashSeed: -1 } as OldInstanceSpec,
+      'SEED_NOT_CARRIED',
+      {},
+    ],
+    [
+      'a seed that is null',
+      { ...STORES.unseeded?.spec, hashSeed: null as unknown as number } as OldInstanceSpec,
+      'SEED_NOT_CARRIED',
+      {},
+    ],
+    [
+      'a live record that cannot be read',
+      {
+        active: 'Half-1',
+        experiments: [{ ...experiment('Half', 1, 1), ...running }],
+      } as OldInstanceSpec,
+      'EXPERIMENT_UNREADABLE',
+      {},
+    ],
+    [
+      'a translation the new library would not serve',
+      {
+        active: 'Tag-1',
+        experiments: [
+          experiment('Tag', 1, 2, {
+            translations: { 'Control-1': { en_US: { title: 'howdy' } } },
+            ...running,
+          }),
+        ],
+      } as OldInstanceSpec,
+      'PAYLOAD_DIFFERS',
+      {},
+    ],
+  ])('writes nothing at all for %s', async (_, spec, code) => {
+    seedOld(h, 'old/', 'bad', spec)
+    await h.write('defaults.json', JSON.stringify({ ...DEFAULTS, bad: { title: '' } }))
+    for (const flags of [[], ['--apply']]) {
+      const outcome = await imp(...flags)
+      expect(outcome.code, outcome.stdout).toBe(1)
+      expect(outcome.stdout).toContain('NOTHING CAN BE WRITTEN')
+      expect(outcome.stdout).toContain(code)
+      expect(outcome.stdout).toContain('--skip')
+    }
+    expect(puts()).toEqual([])
+  })
+
+  it('writes nothing when an index cannot be read, since it may hold a live experiment', async () => {
+    h.fake.seed('old/bad/index.json', new TextEncoder().encode('{'))
+    const outcome = await imp('--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('INDEX_UNREADABLE')
+    expect(puts()).toEqual([])
+  })
+
+  it('writes nothing while the target has another live experiment in an instance', async () => {
+    const handle = await h.manage('zero', 'new/')
+    await handle.createExperiment(
+      { name: 'mine' },
+      arm('a', { title: 'a' }),
+      [arm('b', { title: 'b' })],
+      [50, 50],
+    )
+    await handle.activateExperiment({ name: 'mine' })
+    const before = puts().length
+    const outcome = await imp('--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('ANOTHER_EXPERIMENT_LIVE')
+    expect(puts()).toHaveLength(before)
+  })
+
+  it('leaves an instance out on purpose with --skip, imports the rest and says what it left', async () => {
+    seedOld(h, 'old/', 'bad', broken)
+    seedOld(h, 'old/', 'worse', broken)
+    const outcome = await imp('--apply', '--skip', 'bad', '--skip', 'worse', '--skip', 'typo')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(outcome.stdout).toContain("left out on purpose (--skip): 'bad'")
+    expect(outcome.stdout).toContain("instance 'bad' -> 'bad': leftOut")
+    expect(outcome.stdout).toContain("does not have: 'typo'")
+    expect(h.fake.stored('new/zero.json')).toBeDefined()
+    expect(h.fake.stored('new/bad.json')).toBeUndefined()
+  })
+
+  it('reports and leaves out a stopped experiment that cannot be carried, and writes the rest', async () => {
+    seedOld(h, 'old/', 'old-table', {
+      experiments: [
+        experiment('Gap', 1, 2, { splits: [50, 40], ...closed }),
+        experiment('Ok', 2, 2),
+      ],
+    })
+    await h.write('defaults.json', JSON.stringify({ ...DEFAULTS, 'old-table': { title: '' } }))
+    const outcome = await imp('--apply')
+    expect(outcome.stdout).not.toContain('NOTHING CAN BE WRITTEN')
+    expect(outcome.stdout).toContain('SPLITS_NOT_CARRIED')
+    expect(puts()).toHaveLength(5)
+  })
+
+  it('finishes what an interrupted run began, and is a success when run again', async () => {
+    await imp('--apply')
+    const stored = h.fake.stored('new/zero.json')
+    const again = await imp('--apply')
+    expect(again.code, again.stdout).toBe(0)
+    expect(again.stdout).toContain('instances: 4 alreadyImported')
+    expect(puts()).toHaveLength(4)
+    expect(h.fake.stored('new/zero.json')).toEqual(stored)
+  })
+
+  it('counts an experiment changed in the target as a conflict, never overwriting it', async () => {
+    await imp('--apply')
+    const handle = await h.manage('zero', 'new/')
+    await handle.deactivateExperiment({ name: 'equal' })
+    const before = puts().length
+    const again = await imp('--apply')
+    expect(again.code).toBe(1)
+    expect(again.stdout).toContain('EXPERIMENT_EXISTS')
+    expect(puts()).toHaveLength(before)
+  })
+})
+
+describe('import: --check-ids', () => {
+  const ids = (list: readonly string[]) => h.write('ids.txt', `\uFEFF${list.join('\r\n')}\n\n  \n`)
+
+  interface Checked {
+    check: {
+      ids: number
+      differs: boolean
+      experiments: {
+        instance: string
+        compared: number
+        movedIds: number
+        different: unknown[]
+        known: { arm: string; locale: string }[]
+      }[]
+    }
+  }
+
+  it('proves every live experiment before anything is written, and after, without printing an id', async () => {
+    await ids(IDS)
+    for (const flags of [[], ['--apply']]) {
+      const outcome = await imp('--check-ids', 'ids.txt', ...flags, '--json')
+      expect(outcome.code, outcome.stderr).toBe(0)
+      const { check } = outcome.json() as Checked
+      expect(check.ids).toBe(IDS.length)
+      expect(check.differs).toBe(false)
+      expect(check.experiments.map((one) => [one.instance, one.movedIds])).toEqual([
+        ['high', 0],
+        ['seventeen', 0],
+        ['unseeded', 0],
+        ['zero', 0],
+      ])
+      expect(outcome.stdout).not.toContain(IDS[0])
+      expect(outcome.stdout).not.toContain('person1@')
+    }
+  })
+
+  it('lists the requests that now get a translation apart from the differences', async () => {
+    await ids(['a'])
+    const outcome = await imp('--check-ids', 'ids.txt', '--json')
+    const high = (outcome.json() as Checked).check.experiments[0]
+    expect(high?.different).toEqual([])
+    expect(high?.known).toContainEqual({ arm: 'control', locale: 'es-<a region>' })
+    const text = await imp('--check-ids', 'ids.txt')
+    expect(text.stdout).toContain('known and intended, not counted')
+    expect(text.stdout).toContain('check: passed')
+  })
+
+  it('counts the ids the stored target puts elsewhere, and exits non-zero', async () => {
+    await imp('--apply')
+    const handle = await h.manage('zero', 'new/')
+    await handle.deactivateExperiment({ name: 'equal' })
+    await ids(IDS.slice(0, 100))
+    const outcome = await imp('--check-ids', 'ids.txt', '--json')
+    expect(outcome.code).toBe(1)
+    const zero = (outcome.json() as Checked).check.experiments.find((e) => e.instance === 'zero')
+    expect(zero).toMatchObject({ compared: 100, movedIds: 100 })
+  })
+
+  it('writes nothing when the check fails: an id the new library refuses had an arm before', async () => {
+    await ids(['x'.repeat(300)])
+    const outcome = await imp('--check-ids', 'ids.txt', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('check: FAILED')
+    expect(puts()).toEqual([])
+  })
+
+  it('does not pass a file with no id in it', async () => {
+    await ids([])
+    const outcome = await imp('--check-ids', 'ids.txt')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('the file held no id')
+  })
+
+  it('refuses a file that is not there before reading either store', async () => {
+    const outcome = await imp('--check-ids', 'nowhere.txt')
+    expect(outcome.code).toBe(64)
+    expect(h.fake.calls).toEqual([])
+  })
+
+  it('is refused on another command, as --skip is', async () => {
+    for (const flag of ['--check-ids=a', '--skip=a']) {
+      const outcome = await h.run('list', flag, ...TO)
+      expect(outcome.code).toBe(64)
+      expect(outcome.stderr).toContain('only for import')
+    }
+  })
+})

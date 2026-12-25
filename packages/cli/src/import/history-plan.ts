@@ -5,12 +5,12 @@ export interface PlannedEntry {
   readonly change: 'create' | 'activate' | 'deactivate' | 'archive' | 'unarchive'
   /** ISO 8601 in UTC with milliseconds. */
   readonly at: string
-  /** True for the one entry the import itself makes: the pause of an experiment that was live. */
-  readonly byImport?: true
+  /** Set when `at` is the time of the import, because the old record holds no usable one. */
+  readonly atImportTime?: true
 }
 
-/** Where an imported experiment ends up: never live. */
-export type NewState = 'draft' | 'stopped' | 'archived'
+/** Where an imported experiment ends up: where it was. */
+export type NewState = 'draft' | 'live' | 'stopped' | 'archived'
 
 /** The history an imported experiment gets, and what could not be carried into it. */
 export interface HistoryPlan {
@@ -18,8 +18,6 @@ export interface HistoryPlan {
   readonly finalState: NewState
   /** Plain-language notes on old times the new history could not hold. */
   readonly notCarried: readonly string[]
-  /** True when the experiment was live and the import paused it. */
-  readonly pausedByImport: boolean
   /** How many of the entries carry a time from the old record rather than the import's own. */
   readonly carried: number
 }
@@ -41,7 +39,7 @@ interface Event {
 }
 
 /** The state after a change, or `undefined` when the lifecycle does not allow it from `state`. */
-function next(state: NewState | 'live', change: Change): NewState | 'live' | undefined {
+function next(state: NewState, change: Change): NewState | undefined {
   switch (change) {
     case 'activate':
       return state === 'draft' || state === 'stopped' ? 'live' : undefined
@@ -59,11 +57,11 @@ function next(state: NewState | 'live', change: Change): NewState | 'live' | und
 /**
  * Work out the history an old experiment gets. The old record keeps, per experiment, when it was
  * created, each span it was live (start and end) and each span it was archived; those become
- * `create`, `activate`/`deactivate` and `archive`/`unarchive` entries with the old times. An
- * experiment that was live when the import ran is paused by it: a `deactivate` at `now` is added, so
- * it arrives stopped. A span with no usable time, an open span that cannot be true (an experiment
- * that was not live, or not archived, cannot be in the middle of being so), or a change the
- * lifecycle would not allow at that point is left out and named in `notCarried`.
+ * `create`, `activate`/`deactivate` and `archive`/`unarchive` entries with the old times. The
+ * experiment ends in the state it was in: one the index names as live ends live, whatever its own
+ * times say, because the old library served it; one that was not live never ends live. A span with
+ * no usable time, an open span that cannot be true, or a change the lifecycle would not allow at
+ * that point is left out and named in `notCarried`.
  */
 export function planHistory(old: OldExperiment, isLive: boolean, nowIso: string): HistoryPlan {
   const notCarried: string[] = []
@@ -137,8 +135,12 @@ export function planHistory(old: OldExperiment, isLive: boolean, nowIso: string)
 
   events.sort((a, b) => a.ms - b.ms || a.order - b.order)
 
-  const entries: PlannedEntry[] = [{ change: 'create', at: created ?? nowIso }]
-  let state: NewState | 'live' = 'draft'
+  const entries: PlannedEntry[] = [
+    created === undefined
+      ? { change: 'create', at: nowIso, atImportTime: true }
+      : { change: 'create', at: created },
+  ]
+  let state: NewState = 'draft'
   for (const event of events) {
     if ((isoOf(event.ms) as string) > nowIso) {
       note(
@@ -158,23 +160,33 @@ export function planHistory(old: OldExperiment, isLive: boolean, nowIso: string)
     carried += 1
   }
 
-  if (state === 'live') {
-    entries.push({ change: 'deactivate', at: nowIso, byImport: true })
+  if (isLive && state !== 'live') {
+    const at = isoOf(old.activatedAt)
+    const last = (entries[entries.length - 1] as PlannedEntry).at
+    if (at !== undefined && at <= nowIso && at >= last) {
+      entries.push({ change: 'activate', at })
+      carried += 1
+    } else {
+      note('the time it was activated was not usable, so the import time is recorded')
+      entries.push({ change: 'activate', at: nowIso, atImportTime: true })
+    }
+    state = 'live'
+  }
+  if (!isLive && state === 'live') {
+    note('it was not live, yet its times end live, so a deactivate at the import time is recorded')
+    entries.push({ change: 'deactivate', at: nowIso, atImportTime: true })
     state = 'stopped'
   }
   if (old.inArchive && state !== 'archived') {
     const at = isoOf(old.archivedAt)
-    if (at === undefined)
+    if (at === undefined) {
       note('the time it was archived was missing, so the import time is recorded')
-    else carried += 1
-    entries.push({ change: 'archive', at: at ?? nowIso })
+      entries.push({ change: 'archive', at: nowIso, atImportTime: true })
+    } else {
+      carried += 1
+      entries.push({ change: 'archive', at })
+    }
     state = 'archived'
   }
-  return {
-    entries,
-    finalState: state as NewState,
-    notCarried,
-    pausedByImport: entries.some((entry) => entry.byImport === true),
-    carried,
-  }
+  return { entries, finalState: state, notCarried, carried }
 }

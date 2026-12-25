@@ -27,6 +27,10 @@ export interface Flags {
   readonly fromDir?: string
   readonly defaults?: string
   readonly map?: string
+  /** `import` only: old instances to leave out on purpose. */
+  readonly skip?: readonly string[]
+  /** `import` only: a file of ids to compare old and new assignment with. */
+  readonly checkIds?: string
 }
 
 /** What the command line said: the command word, the arguments after it, and the flags. */
@@ -58,6 +62,8 @@ const OPTIONS = {
   'from-dir': { type: 'string' },
   defaults: { type: 'string' },
   map: { type: 'string' },
+  skip: { type: 'string', multiple: true },
+  'check-ids': { type: 'string' },
 } as const
 
 /** The flags that take a value, which may not be empty (an empty `--prefix` or `--from-prefix` is the way to say none). */
@@ -75,6 +81,7 @@ const NEEDS_VALUE = [
   'from-dir',
   'defaults',
   'map',
+  'check-ids',
 ] as const
 
 function usageOf(error: unknown): UsageError {
@@ -97,6 +104,9 @@ export function parseArguments(argv: readonly string[]): Parsed {
   const { values, positionals } = parsed
   for (const name of NEEDS_VALUE) {
     if (values[name] === '') throw new UsageError(`option '--${name}' needs a value`)
+  }
+  if (values.skip?.some((name) => name === '') === true) {
+    throw new UsageError("option '--skip' needs a value")
   }
   const [command, ...rest] = positionals
   const flags: Flags = {
@@ -121,6 +131,8 @@ export function parseArguments(argv: readonly string[]): Parsed {
     ...(values['from-dir'] === undefined ? {} : { fromDir: values['from-dir'] }),
     ...(values.defaults === undefined ? {} : { defaults: values.defaults }),
     ...(values.map === undefined ? {} : { map: values.map }),
+    ...(values.skip === undefined ? {} : { skip: values.skip }),
+    ...(values['check-ids'] === undefined ? {} : { checkIds: values['check-ids'] }),
   }
   return { command, positionals: rest, flags }
 }

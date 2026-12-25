@@ -1,4 +1,5 @@
 import type { ArmInput, JsonValue } from 'openchameleon'
+import { oldCounts, type EqualReason } from './counts.js'
 import { planHistory, type HistoryPlan, type NewState } from './history-plan.js'
 import { uniqueKey } from './keys.js'
 import type { OldArm, OldExperiment, OldInstance } from './old-format.js'
@@ -30,7 +31,14 @@ export interface ConvertedExperiment {
   readonly newState: NewState
   readonly control: ArmInput<JsonValue>
   readonly variations: readonly ArmInput<JsonValue>[]
-  readonly splits: readonly number[]
+  /** The instance's seed; `null` when the experiment cannot be carried (see `refused`). */
+  readonly seed: number | null
+  /** Bucket counts, control first; `null` when the experiment cannot be carried. */
+  readonly counts: readonly number[] | null
+  /** Why the old assignment cannot be reproduced, when it cannot. */
+  readonly refused: { readonly code: string; readonly message: string } | undefined
+  /** The old record, for comparing what is served. */
+  readonly source: OldExperiment
   readonly arms: readonly ArmMap[]
   readonly plan: HistoryPlan
   /** The locale tags (as the old store had them) whose serving differs in the new library. */
@@ -53,65 +61,33 @@ export interface ConvertedInstance {
   readonly warnings: readonly string[]
 }
 
-/** Whole-number percentages for `arms` arms, the extra points going to the first arms. */
-export function equalSplits(arms: number): number[] {
-  const each = Math.floor(100 / arms)
-  const extra = 100 - each * arms
-  return Array.from({ length: arms }, (_, i) => each + (i < extra ? 1 : 0))
+const EQUAL_WARNINGS: Record<EqualReason, string> = {
+  noTable: 'no splits were stored: the old library ran an equal split, which is carried',
+  startsWithZero:
+    'the stored splits start with 0, so the old library did not use them: it really ran an equal split, which is carried',
+  otherLength:
+    'the stored splits are not one per arm: the old library ran an equal split, which is carried',
 }
 
-/**
- * The percentages the old library actually ran: the stored ones when they were whole numbers, one
- * per arm, summing to 100 and not starting with 0 (a first percentage of 0 made it fall back to an
- * equal split); otherwise an equal split.
- */
-function splitsOf(old: OldExperiment, armNames: readonly string[], warnings: string[]): number[] {
-  const arms = armNames.length
-  const stored = old.splits
-  const whole =
-    stored.length === arms &&
-    stored.every((value) => typeof value === 'number' && Number.isInteger(value))
-  const sum = whole ? (stored as number[]).reduce((total, value) => total + value, 0) : 0
-  const outOfRange = whole && sum === 100 && (stored as number[]).some((v) => v < 0 || v > 100)
-  const valid = whole && sum === 100 && !outOfRange && stored[0] !== 0
-  if (valid) return stored as number[]
-  const equal = equalSplits(arms)
-  if (outOfRange) {
-    warnings.push(
-      `the stored splits have a percentage outside 0 to 100, which the old library accepted: ${oldServing(stored as number[], armNames)}. The new splits are the equal split ${equal.join('/')}, which changes that`,
-    )
-  } else {
-    warnings.push(
-      stored.length === 0
-        ? 'no splits were stored: the old library ran an equal split, so the new splits are written out'
-        : 'the stored splits were not usable and the old library ran an equal split, so the new splits are written out',
-    )
-    if (100 % arms !== 0) {
-      warnings.push(
-        `an equal split of ${arms} arms is not exact in whole percentages: ${equal.join('/')}, the extra points going to the first arms`,
-      )
-    }
-  }
-  return equal
-}
+type Assignment = Pick<ConvertedExperiment, 'seed' | 'counts' | 'refused'>
 
-/** What the old bucketing did with splits it should have refused: the share of users each arm got. */
-function oldServing(splits: readonly number[], armNames: readonly string[]): string {
-  const counts = splits.map(() => 0)
-  let none = 0
-  for (let bucket = 0; bucket < 10000; bucket += 1) {
-    let size = 0
-    let found = -1
-    for (let i = 0; i < splits.length && found === -1; i += 1) {
-      size += 10000 * ((splits[i] as number) * 0.01)
-      if (bucket <= size) found = i
-    }
-    if (found === -1) none += 1
-    else counts[found] = (counts[found] as number) + 1
+/** The seed and counts that reproduce the old assignment, or why none do. */
+function assignmentOf(old: OldExperiment, seed: number | null, warnings: string[]): Assignment {
+  const refuse = (code: string, message: string): Assignment => ({
+    seed: null,
+    counts: null,
+    refused: { code, message },
+  })
+  if (seed === null) {
+    return refuse(
+      'SEED_NOT_CARRIED',
+      'the stored hashSeed is not a whole number from 0 to 4,294,967,295',
+    )
   }
-  const shares = counts.map((n, i) => `${armNames[i]} ${n / 100}%`)
-  if (none > 0) shares.push(`the default ${none / 100}%`)
-  return `it gave users ${shares.join(', ')}`
+  const result = oldCounts(1 + old.variations.length, old.splits)
+  if (!result.ok) return refuse('SPLITS_NOT_CARRIED', result.message)
+  if (result.equal !== undefined) warnings.push(EQUAL_WARNINGS[result.equal])
+  return { seed, counts: result.counts, refused: undefined }
 }
 
 /** A label without control characters, or `undefined` when nothing is left. */
@@ -179,6 +155,7 @@ function stateOf(old: OldExperiment, activeKey: string | null): OldState {
 function convertExperiment(
   old: OldExperiment,
   activeKey: string | null,
+  seed: number | null,
   takenExperiments: Set<string>,
   nowIso: string,
 ): ConvertedExperiment {
@@ -225,17 +202,9 @@ function convertExperiment(
   const isLive = activeKey === old.key && !old.inArchive
   const plan = planHistory(old, isLive, nowIso)
   const neverLive = !plan.entries.some((entry) => entry.change === 'activate')
-  if (plan.finalState === 'stopped' && neverLive && !plan.pausedByImport) {
+  if (plan.finalState === 'stopped' && neverLive) {
     warnings.push(
       'it was never live, but it was archived and unarchived, and an unarchived experiment is stopped: it arrives stopped, not as a draft',
-    )
-  }
-  if (isLive && !plan.pausedByImport) {
-    warnings.push('the instance index named it live, but its own times show it stopped')
-  }
-  if (isLive && plan.pausedByImport) {
-    warnings.push(
-      'it was live: it arrives stopped, so nobody is drawn into it until it is activated',
     )
   }
 
@@ -251,11 +220,8 @@ function convertExperiment(
     newState: plan.finalState,
     control,
     variations,
-    splits: splitsOf(
-      old,
-      arms.map((entry) => entry.newName),
-      warnings,
-    ),
+    ...assignmentOf(old, seed, warnings),
+    source: old,
     arms,
     plan,
     localeChanges: [...new Set(converted.flatMap((entry) => entry.changed))].sort(),
@@ -292,7 +258,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
       continue
     }
     seen.add(experiment.key)
-    experiments.push(convertExperiment(experiment, old.activeKey, taken, nowIso))
+    experiments.push(convertExperiment(experiment, old.activeKey, old.seed, taken, nowIso))
   }
   const changed = [...new Set(experiments.flatMap((experiment) => experiment.localeChanges))].sort()
   if (changed.length > 0) {

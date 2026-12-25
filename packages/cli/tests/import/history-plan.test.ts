@@ -15,6 +15,7 @@ function old(over: Partial<OldExperiment> = {}): OldExperiment {
     variations: [{ ...arm, name: 'b', key: 'b-1' }],
     splits: [],
     translations: {},
+    served: {},
     createdAt: T.created,
     activatedAt: undefined,
     archivedAt: undefined,
@@ -69,17 +70,26 @@ describe('planning the history of an imported experiment', () => {
     expect(plan.carried).toBe(5)
   })
 
-  it('pauses an experiment that was live: a deactivate at the import time, made by the import', () => {
+  it('leaves a live experiment live, with its activation time and no entry of the import', () => {
     const plan = planHistory(old({ activations: [{ start: T.activated, end: null }] }), true, NOW)
     expect(changes(plan)).toEqual([
       'create@2021-01-05T10:00:00.123Z',
       'activate@2021-01-06T09:30:00.000Z',
-      `deactivate@${NOW}`,
     ])
-    expect(plan.entries[2]?.byImport).toBe(true)
-    expect(plan.pausedByImport).toBe(true)
-    expect(plan.finalState).toBe('stopped')
+    expect(plan.finalState).toBe('live')
     expect(plan.carried).toBe(2)
+    expect(plan.entries.some((entry) => entry.atImportTime)).toBe(false)
+  })
+
+  it('makes an experiment the index names live, live, when its own times show it stopped', () => {
+    const plan = planHistory(
+      old({ activations: [{ start: T.activated, end: T.deactivated }] }),
+      true,
+      NOW,
+    )
+    expect(plan.finalState).toBe('live')
+    expect(plan.entries.at(-1)).toEqual({ change: 'activate', at: NOW, atImportTime: true })
+    expect(plan.notCarried.join(' ')).toContain('activated was not usable')
   })
 
   it('reads a single activation time when the old record has no map of spans', () => {
@@ -87,7 +97,6 @@ describe('planning the history of an imported experiment', () => {
     expect(changes(plan)).toEqual([
       'create@2021-01-05T10:00:00.123Z',
       'activate@2021-01-06T09:30:00.000Z',
-      `deactivate@${NOW}`,
     ])
   })
 
@@ -167,12 +176,19 @@ describe('planning the history of an imported experiment', () => {
     expect(plan.finalState).toBe('stopped')
   })
 
-  it('does not carry a change later than the import time, so no deactivate lands before an activate', () => {
+  it('records the import time for an activation dated later than it, and leaves it live', () => {
     const later = Date.parse(NOW) + 86_400_000
     const plan = planHistory(old({ activations: [{ start: later, end: null }] }), true, NOW)
-    expect(changes(plan)).toEqual(['create@2021-01-05T10:00:00.123Z'])
-    expect(plan.pausedByImport).toBe(false)
+    expect(changes(plan)).toEqual(['create@2021-01-05T10:00:00.123Z', `activate@${NOW}`])
+    expect(plan.finalState).toBe('live')
     expect(plan.notCarried.join(' ')).toContain('is later than the import time')
+  })
+
+  it('never leaves an experiment live that was not: the deactivate is later than the import', () => {
+    const later = Date.parse(NOW) + 86_400_000
+    const plan = planHistory(old({ activations: [{ start: T.activated, end: later }] }), false, NOW)
+    expect(plan.finalState).toBe('stopped')
+    expect(plan.entries.at(-1)).toEqual({ change: 'deactivate', at: NOW, atImportTime: true })
   })
 
   it('records the import time for a creation time later than it, and says so', () => {

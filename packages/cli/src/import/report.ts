@@ -1,10 +1,31 @@
 import { jsonText, safe } from '../text.js'
 import type { ArmMap, OldState } from './convert.js'
 import type { NewState } from './history-plan.js'
+import type { Check, CheckedExperiment, PayloadDifference } from './verify.js'
 
 /** What happened to an experiment (or, for an instance, to its document). */
 export type Status =
-  'ready' | 'created' | 'nothing' | 'skipped' | 'exists' | 'failed' | 'notAttempted'
+  | 'ready'
+  | 'created'
+  | 'alreadyImported'
+  | 'nothing'
+  | 'skipped'
+  | 'leftOut'
+  | 'exists'
+  | 'failed'
+  | 'notAttempted'
+
+/** A live experiment that cannot be carried exactly: while there is one, nothing is written. */
+export interface Blocker {
+  /** The old instance (folder) name, which `--skip` takes. */
+  readonly instance: string
+  /** The old `name-id`; `null` when the instance's index could not be read at all. */
+  readonly experiment: string | null
+  readonly code: string
+  readonly message: string
+  /** What to do about it. */
+  readonly action: string
+}
 
 /** A reason an item was not imported: a stable code and a sentence that never holds payload text. */
 export interface Reason {
@@ -31,6 +52,10 @@ export interface ReportExperiment {
   /** How many history entries carry a time from the old record. */
   readonly timesCarried: number
   readonly arms: readonly ArmMap[]
+  /** The seed, counts and shares carried; `null` when the experiment cannot be carried. */
+  readonly seed: number | null
+  readonly counts: readonly number[] | null
+  readonly shares: string | null
 }
 
 export interface ReportInstance {
@@ -53,6 +78,9 @@ export interface Report {
     | { readonly kind: 'bucket'; readonly bucket: string; readonly prefix: string }
     | { readonly kind: 'folder'; readonly path: string }
   readonly instances: readonly ReportInstance[]
+  readonly blockers: readonly Blocker[]
+  /** Present with `--check-ids`. */
+  readonly check?: Check
   readonly notes: readonly string[]
   readonly totals: {
     readonly instances: Readonly<Record<string, number>>
@@ -78,9 +106,11 @@ export function totalsOf(instances: readonly ReportInstance[]): Report['totals']
 const ORDER: readonly Status[] = [
   'created',
   'ready',
+  'alreadyImported',
   'nothing',
   'exists',
   'skipped',
+  'leftOut',
   'failed',
   'notAttempted',
 ]
@@ -112,12 +142,58 @@ function experimentLines(experiment: ReportExperiment): string[] {
         ? ` (${experiment.oldState})`
         : ` (was ${experiment.oldState}, arrives ${experiment.newState})`
   const lines = [`  experiment ${name}${states}: ${experiment.status}`]
+  if (experiment.counts !== null) {
+    lines.push(
+      `    carried: seed ${experiment.seed}, counts ${experiment.counts.join('/')} (${experiment.shares} %)`,
+    )
+  }
   if (experiment.reason !== undefined) {
     lines.push(`    reason: ${safe(experiment.reason.message)} (${safe(experiment.reason.code)})`)
   }
   for (const warning of experiment.warnings) lines.push(`    warning: ${safe(warning)}`)
   for (const note of experiment.notCarried) lines.push(`    not carried: ${safe(note)}`)
   return lines
+}
+
+const places = (differences: readonly PayloadDifference[]): string =>
+  differences
+    .map((one) => `arm ${safe(one.arm)} ${one.locale === null ? 'base' : safe(one.locale)}`)
+    .join(', ')
+
+function checkedLines(one: CheckedExperiment): string[] {
+  const lines = [
+    `  ${quoted(one.instance)} ${quoted(one.experiment)}: ${one.compared} ids compared, ${one.movedIds} in another arm, ${one.different.length} payload${one.different.length === 1 ? '' : 's'} different`,
+  ]
+  if (one.different.length > 0) lines.push(`    different: ${places(one.different)}`)
+  if (one.known.length > 0) {
+    lines.push(`    known and intended, not counted (now translated): ${places(one.known)}`)
+  }
+  return lines
+}
+
+function checkLines(check: Check): string[] {
+  const total = check.experiments.reduce((sum, one) => sum + one.movedIds, 0)
+  const payloads = check.experiments.reduce((sum, one) => sum + one.different.length, 0)
+  return [
+    '',
+    `check: ${check.ids} ids, ${check.experiments.length} live experiment${check.experiments.length === 1 ? '' : 's'}`,
+    ...check.experiments.flatMap(checkedLines),
+    check.ids === 0
+      ? 'check: FAILED, the file held no id'
+      : `check: ${check.differs ? 'FAILED' : 'passed'}, ${total} assignments and ${payloads} payloads differ`,
+  ]
+}
+
+function blockerLines(blockers: readonly Blocker[]): string[] {
+  if (blockers.length === 0) return []
+  return [
+    '',
+    'NOTHING CAN BE WRITTEN: these live experiments cannot be carried exactly',
+    ...blockers.flatMap((one) => [
+      `  ${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}: ${safe(one.message)} (${safe(one.code)})`,
+      `    do: ${safe(one.action)}`,
+    ]),
+  ]
 }
 
 /**
@@ -153,6 +229,8 @@ export function reportText(report: Report): string {
     for (const experiment of instance.experiments) lines.push(...experimentLines(experiment))
   }
   lines.push(
+    ...(report.check === undefined ? [] : checkLines(report.check)),
+    ...blockerLines(report.blockers),
     '',
     `instances: ${describe(report.totals.instances)}`,
     `experiments: ${describe(report.totals.experiments)}`,
@@ -174,7 +252,13 @@ interface MapRow {
   readonly newExperiment: string
   readonly newArm: string
   readonly status: Status
+  /** Filled on experiment rows: what reproduces the old assignment. */
+  readonly seed: string
+  readonly counts: string
+  readonly shares: string
 }
+
+const NO_ASSIGNMENT = { seed: '', counts: '', shares: '' }
 
 const COLUMNS = [
   'kind',
@@ -188,6 +272,9 @@ const COLUMNS = [
   'new_experiment',
   'new_arm',
   'status',
+  'seed',
+  'counts',
+  'shares',
 ] as const
 
 function rowsOf(report: Report): MapRow[] {
@@ -208,6 +295,7 @@ function rowsOf(report: Report): MapRow[] {
       newExperiment: '',
       newArm: '',
       status: instance.status,
+      ...NO_ASSIGNMENT,
     })
     for (const experiment of instance.experiments) {
       const experimentColumns = {
@@ -224,6 +312,9 @@ function rowsOf(report: Report): MapRow[] {
         oldVariationName: '',
         oldComposite: experiment.oldKey,
         newArm: '',
+        seed: experiment.seed === null ? '' : String(experiment.seed),
+        counts: experiment.counts?.join('/') ?? '',
+        shares: experiment.shares ?? '',
       })
       for (const arm of experiment.arms) {
         rows.push({
@@ -233,6 +324,7 @@ function rowsOf(report: Report): MapRow[] {
           oldVariationName: arm.oldName,
           oldComposite: arm.oldKey,
           newArm: arm.newName,
+          ...NO_ASSIGNMENT,
         })
       }
     }
@@ -253,6 +345,9 @@ export function mapJson(report: Report): string {
         oldName: experiment.oldName,
         newName: experiment.newName,
         status: experiment.status,
+        seed: experiment.seed,
+        counts: experiment.counts,
+        shares: experiment.shares,
         arms: experiment.arms.map((arm) => ({
           oldComposite: arm.oldKey,
           oldId: arm.oldId,
@@ -292,6 +387,9 @@ export function mapCsv(report: Report): string {
         row.newExperiment,
         row.newArm,
         row.status,
+        row.seed,
+        row.counts,
+        row.shares,
       ]
         .map(cell)
         .join(','),

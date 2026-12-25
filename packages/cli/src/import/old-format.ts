@@ -31,6 +31,8 @@ export interface OldExperiment {
   readonly translations: Readonly<
     Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
   >
+  /** Arm key to locale to what the old library served for that locale (`null`: nothing). */
+  readonly served: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>
   readonly createdAt: number | undefined
   readonly activatedAt: number | undefined
   readonly archivedAt: number | undefined
@@ -55,6 +57,11 @@ export interface OldInstance {
   readonly hasTemplate: boolean
   /** True when every leaf of the template is blank (`''`, `0`, `false`, `null`, `[]` or `{}`). */
   readonly templateIsBlank: boolean
+  /**
+   * The seed the old library hashed with: the stored `hashSeed`, or 1 when none is stored. `null`
+   * when the stored value is not a whole number from 0 to 4,294,967,295, so it cannot be copied.
+   */
+  readonly seed: number | null
   readonly experiments: readonly OldExperiment[]
   readonly unreadable: readonly UnreadableExperiment[]
 }
@@ -113,6 +120,28 @@ function translationsOf(map: unknown): OldExperiment['translations'] {
   return out
 }
 
+/** The old library served `translatedVariationsMap[arm][locale].data`, and nothing for a falsy one. */
+function servedOf(map: unknown): OldExperiment['served'] {
+  const out: Record<string, Record<string, JsonValue>> = {}
+  if (!isTree(map)) return out
+  for (const [armKey, byLocale] of Object.entries(map)) {
+    if (!isTree(byLocale)) continue
+    const locales: Record<string, JsonValue> = {}
+    for (const [locale, arm] of Object.entries(byLocale)) {
+      if (isTree(arm)) locales[locale] = (arm.data || null) as JsonValue
+    }
+    out[armKey] = locales
+  }
+  return out
+}
+
+function seedOf(index: Tree): number | null {
+  if (!Object.hasOwn(index, 'hashSeed')) return 1
+  const seed = index.hashSeed
+  if (typeof seed !== 'number' || !Number.isInteger(seed)) return null
+  return seed >= 0 && seed <= 0xffffffff ? seed + 0 : null
+}
+
 const UNREADABLE =
   'the record does not have the old format: it needs a name, an id, a control and variations'
 
@@ -145,6 +174,7 @@ function experimentOf(
     variations: variations as OldArm[],
     splits: Array.isArray(value.splits) ? (value.splits as unknown[]) : [],
     translations: translationsOf(value.translationsMap),
+    served: servedOf(value.translatedVariationsMap),
     createdAt: msOf(value.createdAt),
     activatedAt: msOf(value.activatedAt),
     archivedAt: msOf(value.archivedAt),
@@ -193,6 +223,7 @@ export function readOldInstance(folder: string, index: unknown, archive: unknown
     activeKey: typeof index.activeExperiment === 'string' ? index.activeExperiment : null,
     hasTemplate: index.template !== undefined && index.template !== null,
     templateIsBlank: index.template !== undefined && leavesAreBlank(index.template),
+    seed: seedOf(index),
     experiments,
     unreadable,
   }

@@ -37,6 +37,8 @@ export function usageText(commands: readonly Command[]): string {
     '  --defaults <file>      import: instance name to the value the app served when getVariation returned null',
     '  --map <path>           import: write the old-to-new names to <path>.json and <path>.csv',
     '  --apply                import: create the documents (without it, a dry run)',
+    '  --skip <old instance>  import: leave that instance out on purpose (repeatable)',
+    '  --check-ids <file>     import: one id per line; compare the old arm and payloads with the new ones',
     '  -h, --help             print this help',
     '  -v, --version          print the version',
     '',
