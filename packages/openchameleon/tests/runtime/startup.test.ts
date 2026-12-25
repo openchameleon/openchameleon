@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { StartupError } from '@/core/errors.js'
 import { Runtime } from '@/runtime/runtime.js'
-import { bytesOf, controlledAdapter, doc, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import {
+  bytesOf,
+  controlledAdapter,
+  doc,
+  FakeClock,
+  startHarness,
+  OLD_FORMAT_ADVICE,
+} from '../helpers/runtime-kit.js'
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
   const error = await promise.then(
@@ -47,6 +54,16 @@ describe('create() rejects with a StartupError when the store cannot be used', (
       await a.put('paywall', bytesOf('{"formatVersion":3,"experiments":[]}'))
     })
     expect(await codeOf(start)).toBe('UNKNOWN_FORMAT_VERSION')
+  })
+
+  it('tells the owner of a document from an earlier release to keep it, never to delete it', async () => {
+    const start = startHarness(async (a) => {
+      await a.put('paywall', bytesOf('{"formatVersion":1,"experiments":[]}'))
+    })
+    await expect(start).rejects.toMatchObject({
+      code: 'UNKNOWN_FORMAT_VERSION',
+      message: `the document of instance 'paywall' has a format version that ${OLD_FORMAT_ADVICE}`,
+    })
   })
 
   it('INVALID_DOCUMENT for bytes that are not JSON, a broken rule, or an oversize document', async () => {

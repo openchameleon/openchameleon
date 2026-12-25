@@ -123,7 +123,7 @@ paywall     paywall-2026     Paywall test, 2026
 
 `list` lists the bucket once, then reads each instance's document. A `-` means the instance has no
 live experiment. A document that cannot be used (invalid, or in another format version than this one
-reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 160
+reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 320
 characters), the other instances are still listed, and the exit code is the most severe of the
 failing rows: the highest, so 4 (store unusable) beats 3, 2 and 1.
 

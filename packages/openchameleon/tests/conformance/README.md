@@ -11,7 +11,7 @@ that does not may not claim compatibility.
 **Scope.** The id, the seed, the hash, the bucket and the arm. Not covered: exposure records, storage
 and the public API of any library.
 
-**Status.** Version 2 of the vectors (`specVersion` 2) for assignment algorithm 2, published with release 0.3.0.
+**Status.** Version 2 of the vectors (`specVersion` 2) for assignment algorithm 2, used from release 0.3.0 on.
 Only this library runs them so far; ports to other languages are expected to run the same file.
 
 **How the expected values were made.** The values in `cases` are computed by this library's own code.

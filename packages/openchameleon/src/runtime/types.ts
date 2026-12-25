@@ -252,7 +252,10 @@ export interface ExperimentChanges<T> {
   readonly variations?: readonly ArmInput<T>[]
   /** Replace the label; allowed in every state. */
   readonly label?: string
-  /** Whole-number percentages, control first; only a never-live draft may change them. */
+  /**
+   * Whole-number percentages, control first; only a never-live draft may change them. The `splits` of
+   * a result, handed back exactly, change nothing in any state.
+   */
   readonly splits?: readonly number[]
 }
 

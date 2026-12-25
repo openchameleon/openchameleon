@@ -66,7 +66,7 @@ src/
   prints every row, then exits with the most severe code of the failing rows: the highest, so 4
   (store unusable) beats 3, 2 and 1. The table keeps its three columns: a failing row shows
   `! CODE` in the second column, and a block headed `could not be read:` beneath the table gives each
-  message, cut at 160 characters. A listing answer that is not a listing (a 200 page from a wrong
+  message, cut at 320 characters. A listing answer that is not a listing (a 200 page from a wrong
   endpoint) is the S3 adapter's `failed`: exit 4, no table.
 - **`show <instance> [experiment]`**: refuses a bad `--state` (`UsageError`, before any read) and a name given with a filter, then refuses a bad name (`INVALID_NAME`), reads the document once through `pin()`
   and opens the handle on that copy (which maps every store and document problem to a

@@ -164,6 +164,10 @@ export function controlledAdapter(flaws: MemoryAdapterFlaws = {}): ControlledAda
   return adapter
 }
 
+/** What a user is told to do with a document an earlier release wrote. It must never say to delete. */
+export const OLD_FORMAT_ADVICE =
+  "is older than this library reads: an earlier release wrote the document, so move it out of the store's folder and keep it, and create its experiments again (or import them again if they came from aws-chameleon)"
+
 const SEED = 2903771455
 let tick = 0
 const meta = (): { at: string } => ({

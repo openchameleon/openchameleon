@@ -6,7 +6,7 @@ import { applyChange, replayHistory } from './history.js'
 import type { ExperimentState, ExperimentView, HistoryEntry } from './history.js'
 import { ALGORITHM_VERSION } from './assign.js'
 import type { JsonValue } from './json.js'
-import { percentagesToCounts } from './splits.js'
+import { countsToPercentages, percentagesToCounts } from './splits.js'
 
 /** Who made a change and when. The caller supplies both; nothing here reads a clock. */
 export interface ChangeMeta {
@@ -46,7 +46,7 @@ export interface UpdateInput {
   readonly control?: StoredArm
   readonly variations?: readonly StoredArm[]
   readonly label?: string
-  /** Whole-number percentages, control first. */
+  /** Whole-number percentages, control first; or exactly the stored split, which changes nothing. */
   readonly splits?: readonly number[]
 }
 
@@ -322,6 +322,10 @@ function refusedLive(): ValidationError {
   )
 }
 
+function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
+  return Array.isArray(a) && a.length === b.length && b.every((n, i) => a[i] === n)
+}
+
 /**
  * Change an experiment. `control` and `variations` fix payloads and overlays (variations matched by
  * name) and raise the revision. A draft that has never been live, and was not created with
@@ -350,8 +354,11 @@ export function updateExperiment(
   let variations = experiment.variations
   let splits = experiment.splits
   if (changes.splits !== undefined) {
-    splits = percentagesToCounts(changes.splits)
-    if (!reshape && !splits.every((count, i) => count === experiment.splits[i])) throw refusedLive()
+    // The splits a result shows need not be whole percentages (50.01). Handed back, they change nothing.
+    splits = sameNumbers(changes.splits, countsToPercentages(experiment.splits))
+      ? experiment.splits
+      : percentagesToCounts(changes.splits)
+    if (!reshape && !sameNumbers(splits, experiment.splits)) throw refusedLive()
   }
   if (changes.control !== undefined) {
     if (!reshape && changes.control.name !== experiment.control.name) throw refusedLive()
@@ -381,11 +388,7 @@ export function updateExperiment(
   const stored = [experiment.control, ...experiment.variations]
   const proposed = [control, ...variations]
   const contentChanged = reshape
-    ? !sameArms(stored, proposed, true) ||
-      !(
-        splits.length === experiment.splits.length &&
-        splits.every((c, i) => c === experiment.splits[i])
-      )
+    ? !sameArms(stored, proposed, true) || !sameNumbers(splits, experiment.splits)
     : !sameArms(stored, proposed, false)
   const labelChanged = changes.label !== undefined && changes.label !== experiment.label
   if (!contentChanged && !labelChanged) return document

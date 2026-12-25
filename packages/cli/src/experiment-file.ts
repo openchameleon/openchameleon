@@ -72,7 +72,11 @@ export function checkExperimentFile(value: unknown): ExperimentFile {
   const { variations, splits } = value
   if (!Array.isArray(variations)) refuse("'variations' is required and must be an array")
   // With continueFrom the library refuses any split given; without it one is required.
-  if (!Array.isArray(splits) && (splits !== undefined || continueFrom === undefined)) {
+  if (continueFrom !== undefined) {
+    if (splits !== undefined && !Array.isArray(splits)) {
+      refuse("leave 'splits' out: with continueFrom it comes from the earlier experiment")
+    }
+  } else if (!Array.isArray(splits)) {
     refuse("'splits' is required and must be an array of percentages")
   }
   return {

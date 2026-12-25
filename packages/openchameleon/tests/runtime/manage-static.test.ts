@@ -4,7 +4,7 @@ import type { StartupErrorCode } from '@/core/errors.js'
 import { OpenChameleon } from '@/api/open-chameleon.js'
 import type { Logger } from '@/runtime/types.js'
 import { serializeDocument } from '@/core/document.js'
-import { arm, bytesOf, controlledAdapter, doc } from '../helpers/runtime-kit.js'
+import { arm, bytesOf, controlledAdapter, doc, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
 import type { ControlledAdapter } from '../helpers/runtime-kit.js'
 import { control, slideshow } from '../helpers/management-kit.js'
 
@@ -127,6 +127,16 @@ describe('OpenChameleon.manage(name, { storage, logger })', () => {
     expect(await startupCode(OpenChameleon.manage('paywall', { storage: adapter }))).toBe(
       'UNKNOWN_FORMAT_VERSION',
     )
+  })
+
+  it('says what to do with a document from an earlier release', async () => {
+    const adapter = await store(async (a) =>
+      a.put('paywall', bytesOf('{"formatVersion":1,"experiments":[]}')),
+    )
+    await expect(OpenChameleon.manage('paywall', { storage: adapter })).rejects.toMatchObject({
+      code: 'UNKNOWN_FORMAT_VERSION',
+      message: `the document of instance 'paywall' has a format version that ${OLD_FORMAT_ADVICE}`,
+    })
   })
 
   it('rejects with INVALID_DOCUMENT for a document that fails a check', async () => {

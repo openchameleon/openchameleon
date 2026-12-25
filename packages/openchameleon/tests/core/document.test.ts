@@ -10,6 +10,7 @@ import {
 import type { DocumentProblem, DocumentRule, StoredDocument } from '@/core/document.js'
 import { ValidationError } from '@/core/errors.js'
 import { isTextWithoutControls } from '@/core/names.js'
+import { OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
 
 const MARKER = 'zq9-unique-marker-4471'
 
@@ -657,15 +658,13 @@ describe('seed and algorithmVersion', () => {
 })
 
 describe('a document written by an earlier release', () => {
-  it('is refused by its format version, saying to create or import again', () => {
+  it('is refused by its format version, saying to keep it and create or import again', () => {
     const result = parseDocument(encode('{"formatVersion":1,"experiments":[]}'))
     expect(result).toMatchObject({
       ok: false,
       problem: { rule: 'formatVersion', path: 'formatVersion' },
     })
-    expect(!result.ok && result.problem.message).toMatch(
-      /earlier release.*create or import its experiments again/,
-    )
+    expect(!result.ok && result.problem.message).toBe(OLD_FORMAT_ADVICE)
   })
 
   it('is reported by its format even when the rest breaks this format', () => {

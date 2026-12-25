@@ -78,8 +78,8 @@ export interface ManagementDeps {
   readonly seed?: () => number
 }
 
-// Every value equally likely. A seed is never derived from another one: seeds that differ in one bit
-// put short ids in measurably linked arms.
+// Every value equally likely. A seed is never derived from another one: some pairs of seeds one bit
+// apart put short ids in measurably linked buckets.
 const randomSeed = (): number => randomInt(0, 2 ** 32)
 
 function storageFailed(message: string, cause?: unknown): StorageError {

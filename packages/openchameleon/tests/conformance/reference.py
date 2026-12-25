@@ -156,16 +156,62 @@ def main(argv):
     if len(argv) != 2:
         print("usage: reference.py <assignment-vectors.json>")
         return 1
-    with open(argv[1], "r", encoding="utf-8") as handle:
-        data = json.load(handle)
+    problems = self_check()
+    if not problems:
+        with open(argv[1], "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        problems = check_vectors(data)
 
-    if data.get("specVersion") != 2 or data.get("algorithmVersion") != 2:
-        print("reference.py knows specVersion 2 and algorithmVersion 2 only")
+    if problems:
+        print("\n".join(problems))
         return 1
+    print(
+        f"reference.py: {len(data['cases'])} cases, {len(data['invalid'])} invalid ids, "
+        f"{len(data['invalidUtf16'])} invalid UTF-16 ids and {len(data['invalidUtf8'])} invalid UTF-8 byte strings "
+        "all agree"
+    )
+    return 0
+
+
+def self_check():
+    """This program must itself refuse a file of another version and a seed out of range.
+
+    Each made-up file is right in every other way. The seed 2^32 hashes like the seed 0, so only the
+    range check can refuse it.
+    """
+    digest = murmur3_x86_32(b"a", 0)
+    case = {
+        "id": "a",
+        "seed": 0,
+        "arms": ["only"],
+        "splits": [N_BUCKETS],
+        "digest": digest,
+        "bucket": (digest * N_BUCKETS) >> 32,
+        "variation": "only",
+    }
+    good = {
+        "specVersion": 2,
+        "algorithmVersion": 2,
+        "cases": [case],
+        "invalid": [{"id": ""}],
+        "invalidUtf16": [{"codeUnits": [0xD800]}],
+        "invalidUtf8": [{"hex": "ff"}],
+    }
+    made_up = (
+        ("a file of specVersion 1", {**good, "specVersion": 1}),
+        ("a seed of 2^32", {**good, "cases": [{**case, "seed": MAX_SEED + 1}]}),
+    )
+    return [f"self-check: accepted {name}" for name, bad in made_up if not check_vectors(bad)]
+
+
+def check_vectors(data):
+    """One line per disagreement with the file's contents; none when it all agrees."""
+    problems = []
+    if data.get("specVersion") != 2 or data.get("algorithmVersion") != 2:
+        return ["reference.py knows specVersion 2 and algorithmVersion 2 only"]
     for section in ("cases", "invalid", "invalidUtf16", "invalidUtf8"):
         if not data.get(section):
-            print(f"reference.py: the section {section!r} is missing or empty")
-            return 1
+            return [f"reference.py: the section {section!r} is missing or empty"]
 
     cases = data["cases"]
     for index, case in enumerate(cases):
@@ -218,15 +264,7 @@ def main(argv):
                 f"invalidUtf8[{index}] bytes {item['hex']!r}: expected refused, got accepted"
             )
 
-    if problems:
-        print("\n".join(problems))
-        return 1
-    print(
-        f"reference.py: {len(cases)} cases, {len(invalid)} invalid ids, "
-        f"{len(invalid_utf16)} invalid UTF-16 ids and {len(invalid_utf8)} invalid UTF-8 byte strings "
-        "all agree"
-    )
-    return 0
+    return problems
 
 
 if __name__ == "__main__":

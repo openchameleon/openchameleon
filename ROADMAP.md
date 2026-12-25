@@ -58,7 +58,7 @@ The second release, the three packages again at one version, adds:
 
 ## 0.3.0
 
-The third release changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
+The next release, built on `main`, changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
 itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
 experiment's seed and stored split. It is a breaking release: see the changelog.
 
