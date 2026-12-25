@@ -31,9 +31,10 @@ It also holds:
   and the [specification of assignment](guide/assignment.md) with its conformance vectors.
 - **An import command in the CLI** (`openchameleon import`, built). It reads an `aws-chameleon` bucket
   and never changes or deletes an object it reads, converts each instance to an OpenChameleon document, validates it and prints a report; with `--map` it also writes a map of
-  the old ids to the new names. A dry run is the default; applying it creates the new documents, refuses to overwrite and
-  leaves every imported experiment paused (an archived one arrives archived), with the old creation, activation and archive times carried into its history where
-  the format allows. The library itself still reads no old data.
+  the old ids to the new names. A dry run is the default; applying it creates the new documents and refuses to overwrite.
+  Every user keeps their arm: a live experiment arrives live with the old seed and exact bucket counts, or nothing is
+  written at all; `--check-ids` compares old and new for your own ids. The old creation, activation and archive times are
+  carried into each history where the format allows. The library itself still reads no old data.
 - **A startup option.** `OpenChameleon.create({ startup: 'serve-defaults' })` lets an application boot when the store is
   unreachable: every instance serves its default, no exposure is recorded until the first good read, and the refresh keeps
   retrying. Failing fast stays the default. It is built on `main`; see

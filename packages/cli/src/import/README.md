@@ -2,7 +2,7 @@
 
 The code behind `openchameleon import`: it reads an `aws-chameleon` bucket, converts its experiments, builds the
 new documents with the library and, when asked, writes them. The command itself is `src/commands/import.ts`; this
-folder is everything it uses.
+folder is everything it uses. Its one promise: **no user changes arm**, or nothing is written.
 
 Status: built; living. It is a one-time command that reads the old layout so a team does not retype its experiments.
 The library itself never reads old data, and nothing here is reachable from it.
@@ -29,19 +29,36 @@ The library itself never reads old data, and nothing here is reachable from it.
    └─ --from-dir ───► sourceOfDirectory (regular files only, never a symlink) ───────────────────────┤  OldSource
                                                                                                       │  { list, read }  no write
  readOldStore(source) ◄───────────────────────────────────────────────────────────────────────────────┘
-   │  <folder>/index.json (+ archive.json) ─► readOldInstance ─► OldInstance { experiments, unreadable, template facts }
+   │  <folder>/index.json (+ archive.json) ─► readOldInstance ─► OldInstance { seed, experiments, unreadable }
    ▼
- for each instance, in folder order:
-   uniqueKey(folder) ─► new instance name
-   convertInstance ─► ConvertedExperiment[]   (names, arms, splits, overlays, planHistory)
-   no default in --defaults? ──► skipped, NO_DEFAULT (the experiments are listed with their intended names)
-   buildAndWrite:
-     readExisting(target, name) ─► the document the target holds, if any
-     buildDocument ──► the library on a throwaway store ──► bytes   (see "How a document is built")
-     --apply? ─► target.write(key, bytes, existing version | create-only) ─► conflict: build again (3 times)
+ PLAN, for every instance, before any write (--skip leaves one out):
+   convertInstance ─► names, arms, overlays, planHistory, oldCounts + the instance seed
+   buildDocument ───► the library on a throwaway store; seed, counts and times put in; opened again
+   checkPayloads ───► (live) every arm, base and stored locales: old served payload = new?
+   ─► blockers: a live experiment that cannot be carried
+ CHECK (--check-ids): checkIds ─► old arithmetic (old-assign) against the real getVariation, id by id
+   │
+ --apply, no blocker, check passed?
+   ├─ no  ─► nothing written
+   └─ yes ─► target.write(key, bytes, version | create-only) per instance ─► conflict: plan again (3 times)
+             then, with --check-ids, check again against the stored documents
    ▼
  Report ─► reportText / --json ;  --map ─► mapJson + mapCsv (never overwrites)
 ```
+
+## How the old library assigned
+
+Read in the extracted `aws-chameleon@2.0.4` source, and compared by running its own bucketing function:
+
+```text
+ position = floor(murmur3_x86_32(UTF-8 id, hashSeed) / 2^32 * 10000)
+ table used when splits[0] is truthy and there is one entry per arm, else an equal split
+ the first arm (control first) whose running bound is >= position        (inclusive)
+```
+
+No stored `hashSeed` means 1 (the function's default). An id that is not a string hashes as the empty string, so
+every number got one arm. A locale was served from `translatedVariationsMap[arm][locale]`, matched as exact text; a
+falsy payload was served as nothing, so the app used its default.
 
 ## The old layout, as read from the published 2.0.4 code
 
@@ -64,24 +81,26 @@ Verified in the extracted `aws-chameleon@2.0.4` source (public npm code, read on
 
 An experiment is live when the index's `activeExperiment` names it, archived when it is filed in `archive.json`, and
 otherwise a draft (never activated) or stopped. `getVariation` served from the index, never from the variation files.
-A first split of `0` made the old bucketing fall back to an equal split (its test is on the truthiness of
-`splits[0]`), and so did a split list that did not match the arm count. Moving an experiment never preserves who
-was in which arm: the old assignment used an instance seed, the new one a random seed per experiment.
 
 ## The files
 
-| File              | Does                                                                                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source.ts`       | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file) and `OldFileTooLarge`                                    |
-| `s3-source.ts`    | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, with its failure kinds mapped to `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` and `STORAGE_FAILED`     |
-| `read-old.ts`     | `readOldStore`: finds the `<folder>/index.json` files, reads and parses them and `archive.json`, and notes what could not be read                                         |
-| `old-format.ts`   | `readOldInstance`: the parsed old files as `OldInstance`, defensively (every field checked, a record that is not the old format becomes `unreadable` with a fixed reason) |
-| `keys.ts`         | `toKey` and `uniqueKey`: the one key rule                                                                                                                                 |
-| `translations.ts` | `parsePath` and `pathsToOverlay`: an old path map to an overlay                                                                                                           |
-| `history-plan.ts` | `planHistory`: the entries and times an imported experiment's history gets, and what was not carried                                                                      |
-| `convert.ts`      | `convertInstance`: names, arms, splits, overlays and history for every experiment of an instance                                                                          |
-| `build.ts`        | `buildDocument`: the library on a throwaway store, the old times put in, the bytes opened again with the library                                                          |
-| `report.ts`       | the report types, `reportText`, `mapJson`, `mapCsv`                                                                                                                       |
+| File              | Does                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `source.ts`       | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file)   |
+| `s3-source.ts`    | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes      |
+| `read-old.ts`     | `readOldStore`: finds the `<folder>/index.json` files, reads them and `archive.json`, notes what could not be read |
+| `old-format.ts`   | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked        |
+| `keys.ts`         | `toKey` and `uniqueKey`: the one key rule                                                                          |
+| `translations.ts` | `parsePath` and `pathsToOverlay`: an old path map to an overlay                                                    |
+| `history-plan.ts` | `planHistory`: the entries and times of an imported experiment's history, and what was not carried                 |
+| `counts.ts`       | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                      |
+| `convert.ts`      | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance             |
+| `equal-splits.ts` | the placeholder percentages `createExperiment` is given before the old counts replace them                         |
+| `build.ts`        | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again with the library  |
+| `old-assign.ts`   | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library      |
+| `verify.ts`       | `checkPayloads` and `checkIds`: old against the real `getVariation`, on a copy of the document                     |
+| `silent.ts`       | a logger that says nothing, for libraries opened on throwaway copies                                               |
+| `report.ts`       | the report types, `reportText`, `mapJson`, `mapCsv`                                                                |
 
 ## Key rules and conversion rules
 
@@ -91,11 +110,17 @@ was in which arm: the old assignment used an instance seed, the new one a random
 - **Collisions (`uniqueKey`).** The first name to ask keeps the plain key; later ones get `-2`, `-3`... (the plain key
   is cut to leave room, so a key never passes 64 characters). Instances ask in folder order, experiments in the order of
   their old `name-id` strings, arms in their old order, so one bucket always gives one answer.
-- **Splits.** Kept when they are whole numbers, one per arm, summing to 100, and the first is not `0`; otherwise the
-  equal split (`floor(100 / n)` each, the extra points to the first arms) with a warning. Splits that are whole
-  numbers summing to 100 but with a percentage below 0 or above 100 (such as `[150, -50]`, which the old library
-  accepted and served by its running total) get the equal split too, and the warning says how the old library
-  actually served them (simulated with its own bucketing arithmetic).
+- **Seed.** The instance's `hashSeed`, copied to every experiment; 1 when absent; refused when it is not a whole
+  number from 0 to 4,294,967,295. It is read, never recomputed from the name.
+- **Counts.** `oldCounts` follows the old floating-point running bound: an arm's run ends at
+  `min(9999, floor(bound)) + 1`, never before the previous end, and its count is the difference.
+
+```text
+ [50,50]    bounds 5000, 10000     ends 5001, 10000         counts 5001/4999
+ [33,33,34] bounds 3300, 6600, ... ends 3301, 6601, 10000   counts 3301/3300/3399
+ [50,40]    bounds 5000, 9000      ends 5001, 9001          999 positions had no arm: refused
+```
+
 - **Overlays.** Objects down to the first array stay objects, the first array is taken whole from a clone of the payload
   with the translations applied. A path is walked through own properties only, never `__proto__`, `constructor` or
   `prototype`. A path that does not resolve, a value that is not text or an array of text, and a tag that is not a
@@ -106,57 +131,54 @@ was in which arm: the old assignment used an instance seed, the new one a random
   (`es-MX` gets the `es` overlay). The library is not changed for this; `convertInstance` adds a note per instance
   listing the tags that are not canonical or have no region.
 - **History.** `create` at `createdAt`; per live span `activate`/`deactivate`; per archived span `archive`/`unarchive`;
-  events sorted by time (ties in the order they were added), each checked against the lifecycle's state table and
-  dropped with a note when it does not fit; a span left open on an experiment that is not live (or not archived) is
-  dropped; an experiment still live ends with a `deactivate` at the import time, made by the import; one filed in
-  `archive.json` ends archived. A change dated after the import time is not carried (it would put a deactivate before
-  an activate), and a creation time after it is replaced by the import time. A draft that was archived and
-  unarchived arrives stopped, which the lifecycle makes of an unarchived experiment, and says so. Times the format cannot hold (not a finite number, before 1970, after year 9999) are
-  not carried.
+  events sorted by time (ties in the order added), each checked against the lifecycle's state table and dropped with a
+  note when it does not fit; a span left open on an experiment that is not live (or not archived) is dropped. The one
+  the index names live ends **live**: when its times do not say so, an `activate` at `activatedAt`, or at the import
+  time, is added. One that was not live never ends live. One filed in `archive.json` ends archived. A change dated after
+  the import is not carried. A draft that was archived and unarchived arrives stopped, which the lifecycle makes of an
+  unarchived experiment, and says so. Times the format cannot hold (not a finite number, before 1970, after year 9999)
+  are not carried.
+- **Nothing by halves.** A blocker is a live experiment that cannot be carried: seed, table, unreadable record or index,
+  no default, a refusal by the library, a payload that would differ, a different experiment under its name, or another
+  live experiment in the target instance. With one, nothing is written. A stopped, draft or archived experiment that
+  cannot be carried is reported and left out.
+- **Safe to run again.** An experiment the target holds exactly as planned (times that are the import's own aside) is
+  `alreadyImported`.
 
 ## How a document is built
 
 ```text
- existing bytes (from the target)?  ──► OpenChameleon.manage(...) on a scratch copy: invalid = the instance is skipped;
-                                        its experiment names are the ones that may not be used again
+ existing bytes (from the target)?  ──► OpenChameleon.manage(...) on a scratch copy: invalid = the instance is skipped
  fresh scratch store ──► OpenChameleon.create({ storage }) ──► getInstance(name, { default })
-   for each converted experiment (in order):
-     name taken?                      ──► outcome 'exists'
-     createExperiment(...)            ──► the library checks names, splits, locales, size, and every payload
-                                          (overlays merged) against the default; a refusal = outcome 'skipped' + its code
-     activate / deactivate / archive / unarchive per the plan   (the library refuses nothing it should not)
- read the scratch document ──► replace each history entry's `at` with the planned time (entry for entry; a mismatch
-                               of count or kind is a defect and throws)
- existing? ──► append the new experiments after the existing ones
- OpenChameleon.manage(...) on the finished bytes ──► must open, and each new experiment must read back in its
-                                                      planned state with the planned creation time
+   createExperiment(...) for each, the live one first   ──► names, locales, size, payloads against the default
+   activate / deactivate / archive / unarchive, the live one last
+ read the scratch document ──► put in: seed, counts, each history entry's `at`
+ per experiment: absent from the target ─► append ; identical ─► alreadyImported ; different ─► exists
+ OpenChameleon.manage(...) on the finished bytes ──► must open, and each new experiment must read back as planned
 ```
 
-The new experiments are built apart from the existing document so that a live experiment the target already has cannot
-block the activations that make the imported history, and appended afterwards; the library then opens the whole
-thing. No library API was added or changed for this.
+The library's public calls cannot say a seed, counts or a past time, so they are put into the document and the
+library opens the finished bytes, applying every rule again. No way to choose a seed was added to the library.
 
 ## What it stores and where
 
-Nothing on its own. It reads the old store (the `--from-*` flags), the `--defaults` file and the target's existing
-documents, writes `<prefix><instance>.json` objects to the target only with `--apply`, and `<path>.json` and
-`<path>.csv` to the local disk only with `--map`: both are created empty with the exclusive flag before anything is
-read, so an existing file is never overwritten and a missing folder fails before any store call; a run that ends
-without a report removes them again. The import never changes or deletes an object it reads from the old store: `OldSource` has no write, `s3Reader` sends
-only list and get, and a test checks the calls the fake client saw. It writes only through the target store, which can
-be the same bucket as the old one under another prefix: the keys it writes are `<prefix><instance>.json`, a shape the
-old layout never used, and each is written create-only or against the version just read.
+Nothing on its own. It reads the old store, the `--defaults` file, the `--check-ids` file (streamed; no id is kept or
+printed) and the target's documents, writes `<prefix><instance>.json` to the target only with `--apply`, and
+`<path>.json` and `<path>.csv` to the local disk only with `--map`: both are created empty with the exclusive flag
+before anything is read, so an existing file is never overwritten, and a run that ends without a report removes them.
+The old store is never changed: `OldSource` has no write and a test checks the calls the client saw.
 
 ## A worked example
 
 An old instance `paywall` holds `Paywall Test (2020)` (id 1587, live, arms `Control` 1588 and `Big Button` 1589, an `es`
-translation of the control, `splits: [50, 50]`) and `--defaults` gives `paywall` a default.
+translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults` gives `paywall` a default.
 
 ```text
  key rule:   'Paywall Test (2020)' ─► 'paywall-test-2020'   label 'Paywall Test (2020)'   arms 'control', 'big-button'
+ seed:       17          counts 5001/4999  (50.01/49.99 %)
  overlays:   control.locales.es = { headline: { title: ... }, cta: [ ... ] }   big-button.locales.es = {}
- history:    create@old createdAt, activate@old activatedAt, deactivate@import time (by the import)   ─► state stopped
- map row:    "experiment","paywall","1587","Paywall Test (2020)","","","Paywall Test (2020)-1587","paywall","paywall-test-2020","","ready"
+ history:    create@old createdAt, activate@old activatedAt                                        ─► state live
+ check:      100000 ids, 0 in another arm, 0 payloads different; known: arm control es-<a region>
 ```
 
 ## Errors a user can see
@@ -175,7 +197,10 @@ translation of the control, `splits: [50, 50]`) and `--defaults` gives `paywall`
 | the target refuses a write                                                                           | the report with `failed` and `notAttempted`; `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` (4), `DOCUMENT_TOO_LARGE` (1)                                             | 4 or 1             |
 | a write that keeps losing to another writer                                                          | the report with `CONFLICT`                                                                                                                                                          | 2                  |
 | anything skipped, refused or failed under `--apply`                                                  | the report's statuses; the run itself completed                                                                                                                                     | 1                  |
-| per item (report only)                                                                               | `NO_DEFAULT`, `INVALID_PAYLOAD`, `INDEX_UNREADABLE`, `EXPERIMENT_UNREADABLE`, `EXPERIMENT_EXISTS`, the library's `INVALID_DOCUMENT`, `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE`... | 0 (dry run)        |
+| a live experiment that cannot be carried (dry run or not)                                            | the report's `blockers`, each with what to do; nothing written                                                                                                                      | 1                  |
+| `--check-ids` differs or holds no id                                                                 | the report's `check`; nothing written by that run                                                                                                                                   | 1                  |
+| `--check-ids` file not there                                                                         | `USAGE`, before anything is read                                                                                                                                                    | 64                 |
+| per item (report only)                                                                               | `NO_DEFAULT`, `INVALID_PAYLOAD`, `INDEX_UNREADABLE`, `EXPERIMENT_UNREADABLE`, `EXPERIMENT_EXISTS`, the library's `INVALID_DOCUMENT`, `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE`... | 0 or 1             |
 | a store problem reading the target, or a defect, partway through                                     | the report with that instance `failed` and the rest `notAttempted`; the map is still written                                                                                        | 4 (1 for a defect) |
 | a defect (the history the library wrote is not the planned one, the finished bytes do not read back) | `UNEXPECTED`                                                                                                                                                                        | 1                  |
 
@@ -186,7 +211,9 @@ None. The command runs when a person or a job runs it. A script should treat exi
 
 ## Tests
 
-`tests/import/*.test.ts` (one file per piece: the key rule, the translations, the history plan, the two sources) and
-`tests/commands/import.test.ts` (the command through the mocked S3 client with fixtures written in the 2.0.4 format:
-the command line, a dry run, every conversion, `--apply`, the source never written, a local copy, the map, text made
-safe). `packages/s3/tests/s3-reader.test.ts` covers the reader.
+`tests/import/*.test.ts` (one file per piece; `counts.test.ts` compares the counts with an independent copy of the old
+loop for every 2- and 3-arm table and equal splits of 2 to 100 arms), `tests/commands/import.test.ts` (the command
+through the mocked S3 client with fixtures written in the 2.0.4 format) and `tests/commands/import-keeps-users.test.ts`
+(old-format stores imported, then thousands of ids compared between the old arithmetic and the real `getVariation`,
+with a control that must find differences; blockers; `--skip`; reruns; `--check-ids`).
+`packages/s3/tests/s3-reader.test.ts` covers the reader.

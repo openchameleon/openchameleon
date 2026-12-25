@@ -10,7 +10,13 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`import --check-ids <file>`** compares, for every live experiment and every id in the file, the arm and the payloads `aws-chameleon` gave with the ones the new library serves, and exits 1 when anything differs. **`import --skip <old instance>`** leaves an instance out on purpose.
+
 ### Changed
+
+- **Breaking: `import` keeps every user in their arm.** A live experiment arrives **live** (it used to arrive stopped), with the old `hashSeed` (1 when none was stored) and the exact bucket counts of the old bounds (50/50 becomes 50.01/49.99). While any live experiment cannot be carried exactly, `--apply` writes nothing and the command exits 1. Running it again reports `alreadyImported` and succeeds. Percentages outside 0 to 100 that sum to 100 are carried instead of being replaced by an equal split, and a table that does not sum to 100 is no longer imported. Ids your code passed to `aws-chameleon` as numbers all got one arm, which cannot be carried. See [Importing](https://github.com/openchameleon/openchameleon/blob/main/packages/cli/README.md#importing-an-aws-chameleon-bucket).
 
 - **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2, with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
 - **Breaking: documents written by 0.2.0 are refused.** The document format is now 2. A 0.2.0 document is refused with `UNKNOWN_FORMAT_VERSION`: move or delete it, then create or import its experiments again. A server still on 0.2.0 refuses a new document as newer than it reads, so upgrade every reader together.

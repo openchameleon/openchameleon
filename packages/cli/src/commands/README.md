@@ -143,15 +143,24 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
   with the current version), to `STORAGE_FAILED`, and a store that does not honour conditional writes
   (or an adapter that declares it cannot) to `CONDITIONAL_WRITES_UNSUPPORTED`.
 - **`import`** (details in `src/import/README.md`) reads an old `aws-chameleon` bucket (`--from-bucket`, or a local
-  copy with `--from-dir`) and converts it. The command checks its flags before anything is read (exactly one of
-  the two sources; `--map` must not already exist), reads the `--defaults` file, reads the old store through a
-  read-only `OldSource`, and for each instance in folder order converts it, reads the document the target holds,
-  builds the new experiments with the library on a throwaway store and, with `--apply`, writes the bytes with
-  `target.write(key, bytes, version)` (create-only when the target has no document). It prints a report that never
-  holds a payload, writes the map files, and returns the report as `json` with an exit code: 0 for a dry run that
-  ran or a complete apply, 1 when an apply skipped, refused or failed something, 2 for a write that kept
-  conflicting, 4 for a store problem. A store problem on the old store or on reading the target aborts the run
-  (an exception, exit 4); a refused write is reported, the instances after it become `notAttempted`.
+  copy with `--from-dir`) and converts it so that no user changes arm. The command checks its flags before anything is
+  read (exactly one of the two sources; `--check-ids` must be a file; `--map` must not already exist), reads the
+  `--defaults` file and the old store through a read-only `OldSource`, then works out **every** instance before the
+  first write: conversion, the document the target holds, the new document built with the library, and whether a live
+  experiment blocks. With `--apply` and no blocker (and a passing `--check-ids`) it writes each document with
+  `target.write(key, bytes, version)` (create-only when the target has none). It prints a report that never holds a
+  payload or an id, writes the map files, and returns the report as `json` with an exit code: 0 when nothing live is
+  blocked and, under `--apply`, everything is created, already imported or left out with `--skip`; 1 for a blocker, a
+  failed check or an apply that skipped, refused or failed something; 2 for a write that kept conflicting; 4 for a
+  store problem. A store problem on the old store aborts the run (exit 4); one reading the target stops it before any
+  write; a refused write is reported and the instances after it become `notAttempted`.
+
+```text
+ plan all instances ─► blockers? ─► check ids ─► differs? ─► write one document at a time ─► check again
+                          │ yes                      │ yes
+                          └──────── nothing written, exit 1 ┘
+```
+
 - **There is no `delete-instance`**, and no command deletes a file: it is an unknown command (64).
 
 ## Adding a command
