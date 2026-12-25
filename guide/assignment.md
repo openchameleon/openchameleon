@@ -184,7 +184,7 @@ npm package.
 
 The file has 386 `cases` (measured: counted in the file), each with an `id`, a `seed`, the `arms`, the `splits`, the expected
 `digest`, `bucket` and `variation`; ten `invalid` ids; two `invalidUtf16` ids given as UTF-16 code units; and seventeen
-`invalidUtf8` ids given as hex bytes. The cases cover ids used exactly as given, integer ids, every key length modulo four, ids of
+`invalidUtf8` ids given as hex bytes. The cases cover ids used exactly as given, integer ids, every id length modulo four, ids of
 exactly 256 bytes, digests above and below 2^31, the bucket on each side of every range edge,
 the seeds 0, 1, 17, 299, 2^31 and 4,294,967,295, and split tables that whole percentages cannot express. A port passes when it reproduces
 every digest, bucket and variation and refuses every invalid id; there is no partial pass. An implementation that does not pass

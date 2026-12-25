@@ -98,7 +98,7 @@ The same seed with the integer `123` (or the string `"123"`, which is the same i
 What the cases cover: the worked examples; ids used exactly as given (padding, case, colons, a tab, a
 newline, a carriage return, a no-break space, a NUL in the middle of the text, an upper-case non-ASCII
 letter, the precomposed and the decomposed form of the same letter, which hash differently, CJK, a
-four-byte emoji, an id that looks like a hex key, and one that is a seed's digits); integer ids written as JSON numbers; key lengths in every residue
+four-byte emoji, an id that looks like a hex key, and one that is a seed's digits); integer ids written as JSON numbers; id lengths in every residue
 modulo four bytes, and ids of exactly 256 bytes; digests above and below 2^31; for several split
 tables, including counts that are not whole percentages (`[5001, 4999]`, `[3334, 3333, 3333]`, `[101, 9899]`,
 `[10000, 0]`), the bucket on each side of every range edge (including a 0% control and a 0% middle arm), with
