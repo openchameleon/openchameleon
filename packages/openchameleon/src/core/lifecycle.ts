@@ -46,7 +46,7 @@ export interface UpdateInput {
   readonly control?: StoredArm
   readonly variations?: readonly StoredArm[]
   readonly label?: string
-  /** Whole-number percentages, control first. */
+  /** Whole-number percentages, control first; or exactly the stored split, which changes nothing. */
   readonly splits?: readonly number[]
 }
 
@@ -323,6 +323,18 @@ function refusedLive(): ValidationError {
 }
 
 /**
+ * True when `given` is exactly the stored counts as a result shows them, `count / 100`. Those need
+ * not be whole (50.01), and handing them back changes nothing.
+ */
+function isShownSplits(given: readonly number[], counts: readonly number[]): boolean {
+  return (
+    Array.isArray(given) &&
+    given.length === counts.length &&
+    counts.every((count, i) => given[i] === count / 100)
+  )
+}
+
+/**
  * Change an experiment. `control` and `variations` fix payloads and overlays (variations matched by
  * name) and raise the revision. A draft that has never been live, and was not created with
  * `continueFrom`, may also change its split table and arms: when it gives `splits`, `variations`
@@ -350,7 +362,9 @@ export function updateExperiment(
   let variations = experiment.variations
   let splits = experiment.splits
   if (changes.splits !== undefined) {
-    splits = percentagesToCounts(changes.splits)
+    splits = isShownSplits(changes.splits, experiment.splits)
+      ? experiment.splits
+      : percentagesToCounts(changes.splits)
     if (!reshape && !splits.every((count, i) => count === experiment.splits[i])) throw refusedLive()
   }
   if (changes.control !== undefined) {

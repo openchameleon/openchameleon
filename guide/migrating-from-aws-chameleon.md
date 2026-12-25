@@ -388,7 +388,7 @@ export const live = (): boolean => lastLoadedAt !== undefined
 What the option does, verified in the runtime:
 
 - It absorbs only a failure of the store itself: `STORE_UNREACHABLE` and `STORE_ACCESS_DENIED`. A document that
-  is invalid or written by a newer major version, and invalid options, still reject `create()`, so a bad
+  is invalid or in another format version, and invalid options, still reject `create()`, so a bad
   document is never served around.
 - The first read of the store is given five seconds (a fixed bound, not an option). A store that hangs makes
   `create()` resolve within five seconds on defaults, and a healthy store that is slower than that on its first

@@ -12,9 +12,18 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Changed
 
-- **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2, with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
-- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2. A 0.2.0 document is refused with `UNKNOWN_FORMAT_VERSION`: move or delete it, then create or import its experiments again. A server still on 0.2.0 refuses a new document as newer than it reads, so upgrade every reader together.
+- **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2 (`algorithmVersion` 2 in exposure events), with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
+- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2, so `create()` rejects with `UNKNOWN_FORMAT_VERSION`, also with `startup: 'serve-defaults'`, until each 0.2.0 document is moved out of the store's folder.
 - **Breaking: `continueFrom` takes no splits.** It copies the earlier experiment's seed and stored split, including one that whole percentages cannot express (such as 50.01 and 49.99). Pass `undefined` for `splits` (leave it out of the CLI's experiment file); giving splits as well is refused with `CONTINUE_FROM_MISMATCH`.
+- `updateExperiment` accepts a result's `splits` handed back exactly, as unchanged.
+
+### Upgrading from 0.2.0
+
+1. Finish your running experiments.
+2. Save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which includes the payloads) or a copy of the file, and keep it.
+3. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
+4. Move each 0.2.0 document out of the store's folder.
+5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, so if one ran on 0.2.0, create a new name with `continueFrom` the imported one and activate that. `continueFrom` cannot reach an experiment in a 0.2.0 document.
 
 ## [0.2.0] — 2026-12-08
 

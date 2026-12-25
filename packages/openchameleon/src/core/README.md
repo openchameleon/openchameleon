@@ -40,7 +40,7 @@ src/core/
 ├── assign.ts   assign: from an id and an experiment to an arm, unassigned or invalid
 ├── names.ts    the name grammar, label and locale-tag checks
 ├── json.ts     freezeJson and stringifyJson: iterative checked copy and compact writer for JSON
-├── document.ts document format 1: parseDocument, serializeDocument, the document types
+├── document.ts document format 2: parseDocument, serializeDocument, the document types
 ├── history.ts  the history entries, the transition table, replayHistory, replayDocument
 ├── lifecycle.ts the changes: createExperiment, activateExperiment, updateExperiment, ...
 ├── shape.ts    matchesShape: does a payload have the shape of the instance's default
@@ -134,8 +134,8 @@ Worked example (derived: computed by this code). Seed 2903771455:
 
 | id          | digest (unsigned)         | bucket |
 | ----------- | ------------------------- | ------ |
-| `"user-42"` | 2128225779 (`0x7eda35f3`) | 4955   |
-| `123`       | 2046922256 (`0x7a019a10`) | 4765   |
+| `"user-42"` | 2128225779 (`0x7eda25f3`) | 4955   |
+| `123`       | 2046922256 (`0x7a018e10`) | 4765   |
 
 A digest of 2^31 or more is read as unsigned, never as a negative number. The number `123` and the
 string `"123"` are the same id and land in the same bucket. The product `digest × 10,000` is below
@@ -166,9 +166,11 @@ throws a `RangeError` otherwise; `isSeed` is that check, shared with the documen
 draws seeds and checks them when it reads a document, so a bad one reaching the hash is a bug in the
 library, not something a caller handles.
 
-A seed must be random and is never counted or derived from another: two seeds that differ in one bit
-give assignments that are measurably linked on short ids, so a sequence of seeds would tie
-experiments together.
+A seed must be random and is never counted or derived from another: some pairs of seeds one bit apart
+give assignments that are measurably linked on short ids (3 of the 32 pairs around one seed, in a
+ten-by-ten table of buckets over a million ids; none of 32 random pairs), so a sequence of seeds could
+tie experiments together. The [assignment specification](../../../../guide/assignment.md#the-seed)
+has the measurement.
 
 ### Checked against
 

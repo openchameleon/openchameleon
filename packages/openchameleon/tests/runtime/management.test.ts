@@ -73,6 +73,45 @@ describe.each(HANDLE_KINDS)('the management calls on $label', ({ make }) => {
     expect((await stored(h.adapter))?.experiments[1]?.splits).toEqual([5001, 4999])
   })
 
+  it.each([
+    [
+      [5001, 4999],
+      [50.01, 49.99],
+    ],
+    [
+      [3334, 3333, 3333],
+      [33.34, 33.33, 33.33],
+    ],
+  ])(
+    'updateExperiment takes back the splits a result shows for counts %j as unchanged',
+    async (counts, shown) => {
+      const variations = [slideshow, { name: 'third', data: slideshow.data }].slice(
+        0,
+        counts.length - 1,
+      )
+      const before = doc({ name: 'old' })
+      const h = await startHarness(async (adapter) =>
+        adapter.put('paywall', {
+          ...before,
+          experiments: [{ ...before.experiments[0]!, variations, splits: counts }],
+        }),
+      )
+      const handle = await make(h)
+      const ref = { name: 'old' }
+      const same = await handle.updateExperiment(ref, { splits: shown })
+      expect(same).toMatchObject({ splits: shown, revision: 1 })
+
+      const data = { layout: 'grid', trialDays: 7 }
+      const fixed = await handle.updateExperiment(ref, {
+        variations: [{ name: 'slideshow', data }, ...variations.slice(1)],
+        splits: shown,
+      })
+      expect(fixed).toMatchObject({ splits: shown, revision: 2 })
+      expect(fixed.variations[0]?.data).toEqual(data)
+      expect((await stored(h.adapter))?.experiments[0]?.splits).toEqual(counts)
+    },
+  )
+
   it('createExperiment stores locale overlays and returns them unmerged', async () => {
     const h = await emptyHarness()
     const handle = await make(h)

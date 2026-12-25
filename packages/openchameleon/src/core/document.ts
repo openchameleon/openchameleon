@@ -311,7 +311,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
 function otherFormat(version: number): string | null {
   if (version > FORMAT_VERSION) return 'is newer than this library reads: upgrade openchameleon'
   if (version < FORMAT_VERSION) {
-    return 'is older than this library reads: an earlier release wrote the document, so move or delete it and create or import its experiments again'
+    return "is older than this library reads: an earlier release wrote the document, so move it out of the store's folder and keep it, and create its experiments again (or import them again if they came from aws-chameleon)"
   }
   return null
 }

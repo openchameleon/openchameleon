@@ -13,6 +13,7 @@
 ## Table of contents
 
 - [The algorithm in one picture](#the-algorithm-in-one-picture)
+- [Why every experiment has its own seed](#why-every-experiment-has-its-own-seed)
 - [The seed](#the-seed)
 - [The hash](#the-hash)
 - [The id rule](#the-id-rule)
@@ -54,6 +55,30 @@ library's hash):
  "user-6565"                              2147872130    5000    treatment  1598969967    3722    control
 ```
 
+## Why every experiment has its own seed
+
+The seed is a random number that decides how users are shuffled. If two experiments shared one, every user
+would sit in the same place in both: everyone who got the new paywall would also get the new onboarding, and
+you could not tell which one changed the result.
+
+```text
+                  experiment A (seed 17)      experiment B (seed 2903771455)
+ "alice"          bucket 8092   treatment     bucket 2634   control
+ "user-6565"      bucket 5000   treatment     bucket 3722   control
+```
+
+Buckets run from 0 to 9999, and in a 50/50 split the first 5,000 are the control.
+
+When you want users to stay where they are, use `continueFrom`:
+
+```text
+ paywall-v1   seed 17, 50/50
+     | continueFrom copies the seed and the split
+     v
+ paywall-v2   seed 17, 50/50       "alice": bucket 8092 in both, the same arm
+ paywall-new  a fresh random seed  "alice": placed again
+```
+
 ## The seed
 
 Every experiment has its own seed: a whole number from 0 to 4,294,967,295, the starting state of the hash. It is drawn when the
@@ -68,19 +93,32 @@ is above 4,294,967,295 is refused when it is read; nothing is rounded, wrapped o
 - A new experiment that continues an earlier one, by naming it with `continueFrom`, copies the earlier experiment's seed and its
   stored counts on purpose, so everyone keeps their arm.
 
-**Why the seed goes into the hash itself.** MurmurHash3 takes a seed as its second argument, so the id's bytes are hashed as
-they are: nothing is glued to them, there is no separator to get wrong, no string is built per request and a port calls its hash
-with the two arguments it already takes.
+**The seed is the hash function's own starting value.** MurmurHash3 takes two arguments: the bytes to hash, and
+a seed, which is the value its calculation starts from. Pass the experiment's seed as that second argument and
+the id's UTF-8 bytes as the first. Nothing is added to the id.
 
-**Why the seed must be random, never counted or derived.** Seeds that are close to each other do not give independent
-experiments. Two seeds that differ in one bit are measurably linked on short ids: over the integer ids `1` to `1000000`, sorted
-into ten equal groups of buckets under seeds 2903771455 and 756287807 (which differ only in the top bit), the chi-square
-statistic for independence is 441, where 126 is the value independent assignments exceed once in a thousand (measured). Random
-seeds make such a pair a matter of chance instead of a rule. So a seed is never `previous + 1`, never a hash of the experiment's
-name and never a constant.
+**Why the seed must be random, never counted or derived.** Some seeds that are close to each other do not give
+independent experiments. Measured over the integer ids `1` to `1000000`, sorted into a ten-by-ten table of
+buckets, against 126, the chi-square value independent assignments exceed once in a thousand: of the 32 pairs
+made of seed 2903771455 and each seed one bit from it, 3 are past 126, the top bit highest at 441; of 32 pairs
+of random seeds, none is. A 50/50 split does not show it: in each of the 32 one-bit pairs, 24.94% to 25.05% of
+the ids are in the first arm of both, against the 25% expected. So a seed is never `previous + 1`, never a hash
+of the experiment's name and never a constant.
 
 A seed is not a secret. It has 32 bits and the algorithm is public, so someone who sees enough ids with their arms can search for
 it. Nothing relies on hiding it.
+
+The seed is unsigned. A library that takes a signed 32-bit seed gets the same 32 bits: subtract 4,294,967,296
+from a seed of 2,147,483,648 or more.
+
+A port that only assigns reads these values from each entry of `experiments` in the stored document:
+
+| Value         | Where                                                                               |
+| ------------- | ----------------------------------------------------------------------------------- |
+| the seed      | `experiments[].seed`                                                                |
+| the counts    | `experiments[].splits`, the control first                                           |
+| the arm names | `experiments[].control.name`, then each `experiments[].variations[].name`, in order |
+| the algorithm | `experiments[].algorithmVersion`, which must be 2                                   |
 
 A port that only assigns reads the seed from the stored document and never draws one. A port that creates experiments draws it
 from a cryptographic generator, over the whole range.
@@ -106,7 +144,8 @@ The id is the stable identifier of one unit: a user, an account, a device or a s
   leading byte-order mark are all ordinary characters of the id, which is hashed by length, never by a function that stops at a
   NUL.
 - **A safe integer** (from -(2^53 - 1) to 2^53 - 1) is converted to its base-10 digits (`123` becomes `"123"`), so a service with
-  integer ids and one with string ids agree. Any other number (a fraction, an infinity, `NaN`, an integer a double cannot hold
+  integer ids and one with string ids agree. A float that holds a whole number (`123.0`) counts as that integer.
+  Any other number (a fraction, an infinity, `NaN`, an integer a double cannot hold
   exactly) is invalid. The text of a negative zero is `0`.
 - **Anything else** (a boolean, `null`, an object, an array, `undefined`) is invalid.
 - **An empty string** is invalid. There is no default bucket.

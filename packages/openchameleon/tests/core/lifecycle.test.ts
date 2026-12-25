@@ -430,6 +430,23 @@ describe('updateExperiment: what a revision may change', () => {
     expect(updateExperiment(doc, 'paywall-2026', { splits: [50, 50] }, meta())).toBe(doc)
   })
 
+  it.each([
+    ['one value off', [50.02, 49.98]],
+    ['one value matching', [50.01, 50]],
+    ['an extra arm', [50.01, 49.99, 0]],
+    ['a hole', new Array<number>(2)],
+    ['text', ['50.01', '49.99'] as unknown as number[]],
+  ])('refuses splits that are not exactly the stored ones (%s)', (_name, splits) => {
+    const base = made()
+    const uneven: StoredDocument = {
+      ...base,
+      experiments: [{ ...base.experiments[0]!, splits: [5001, 4999] }],
+    }
+    expect(codeOf(() => updateExperiment(uneven, 'paywall-2026', { splits }, meta()))).toBe(
+      'INVALID_SPLIT_TABLE',
+    )
+  })
+
   it('compares payloads by value, key order ignored, and arrays in order', () => {
     expect(jsonEqual({ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 })).toBe(true)
     expect(jsonEqual([1, 2], [2, 1])).toBe(false)

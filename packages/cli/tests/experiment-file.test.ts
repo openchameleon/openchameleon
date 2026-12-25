@@ -69,7 +69,12 @@ describe('the experiment file shape', () => {
     [
       'splits that are not an array, even with continueFrom',
       { ...valid, splits: 50, continueFrom: 'old' },
-      "'splits' is required and must be an array",
+      "leave 'splits' out: with continueFrom it comes from the earlier experiment",
+    ],
+    [
+      'null splits with continueFrom',
+      { ...valid, splits: null, continueFrom: 'old' },
+      "leave 'splits' out: with continueFrom it comes from the earlier experiment",
     ],
     [
       'splits that are not an array',
