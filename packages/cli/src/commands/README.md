@@ -81,7 +81,7 @@ src/
   bytes and cuts the document's `experiments` list to the names that matched; without either it is
   the document untouched.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
-  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms, splits and unit is
+  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms and unit, and a stand-in split, is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
   the one thing it cannot know, and the result says so. No config file, no real store.
 

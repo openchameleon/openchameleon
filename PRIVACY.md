@@ -60,8 +60,8 @@ machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`
 ## What is stored, and where
 
 - **Experiment documents** in the store you choose: the instance's experiments, their variations and payloads, bucket splits and
-  settings, and a history of changes, written by you or by the command line, plus a random per-experiment salt the library
-  generates (`randomBytes(16)` in `packages/openchameleon/src/runtime/management.ts`). A document holds no user id: its fields are
+  settings, and a history of changes, written by you or by the command line, plus a random per-experiment seed the library
+  generates (`randomInt` in `packages/openchameleon/src/runtime/management.ts`). A document holds no user id: its fields are
   those of `StoredExperiment` and `HistoryEntry` in `packages/openchameleon/src/core/document.ts` and `history.ts`, and
   assignment reads an id but never writes one (`packages/openchameleon/src/runtime/serve.ts`). Two fields are free text you
   supply, so keep personal data out of them: the payloads, and the optional `operator` on a history entry (who made the

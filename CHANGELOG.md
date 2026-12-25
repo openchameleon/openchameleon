@@ -10,6 +10,12 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2, with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
+- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2. A 0.2.0 document is refused with `UNKNOWN_FORMAT_VERSION`: move or delete it, then create or import its experiments again. A server still on 0.2.0 refuses a new document as newer than it reads, so upgrade every reader together.
+- **Breaking: `continueFrom` takes no splits.** It copies the earlier experiment's seed and stored split, including one that whole percentages cannot express (such as 50.01 and 49.99). Pass `undefined` for `splits` (leave it out of the CLI's experiment file); giving splits as well is refused with `CONTINUE_FROM_MISMATCH`.
+
 ## [0.2.0] — 2026-12-08
 
 ### Added

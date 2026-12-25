@@ -2,20 +2,19 @@
 
 > **Purpose:** the specification of OpenChameleon's assignment, written so that someone can port it to another language and prove
 > the port agrees with this library.
-> **Scope:** the key, the hash, the salt, the id rule, the split table and the bucket rule, and the conformance vectors that check
+> **Scope:** the hash, the seed, the id rule, the split table and the bucket rule, and the conformance vectors that check
 > a port. Not covered: exposure records, storage and the API of any library.
-> **Status:** release 0.2.0. Every statement here was read in the code of `packages/openchameleon/src/core/` or in the
-> conformance folder, and the vectors were run against it. The algorithm is version 1. A change that can move any id to a
-> different arm is a new algorithm version with its own vectors, never an edit to version 1.
+> **Status:** release 0.3.0. Every statement here was read in the code of `packages/openchameleon/src/core/` or in the
+> conformance folder, and the vectors were run against it. The algorithm is version 2. A change that can move any id to a
+> different arm is a new algorithm version with its own vectors, never an edit to version 2.
 > **How to read the claims:** "verified in code" means read in the source on `main`; a figure is labelled measured, derived or
 > expected.
 
 ## Table of contents
 
 - [The algorithm in one picture](#the-algorithm-in-one-picture)
-- [The key](#the-key)
+- [The seed](#the-seed)
 - [The hash](#the-hash)
-- [The salt](#the-salt)
 - [The id rule](#the-id-rule)
 - [The split table and the bucket](#the-split-table-and-the-bucket)
 - [A port, step by step](#a-port-step-by-step)
@@ -29,55 +28,74 @@ vector case (measured by running the vectors):
 
 ```
  id            "user-42"                       a string is used exactly as given
+ seed          2903771455                      the experiment's own, stored with it
    │
-   ▼  key = salt + ":" + id
- key           "0123456789abcdef0123456789abcdef:user-42"
+   ▼  MurmurHash3 x86 32-bit over the UTF-8 bytes of the id, started from the seed, read as unsigned
+ digest        2128225779
    │
-   ▼  MurmurHash3 x86 32-bit, seed 0, over the UTF-8 bytes of the key, read as unsigned
- digest        982143694
-   │
-   ▼  digest mod 10,000
- bucket        3694
+   ▼  floor(digest × 10,000 / 2^32)
+ bucket        4955
    │
    ▼  splits [5000, 5000]  ->  [0, 5000) control, [5000, 10000) treatment
  variation     control
 ```
 
-Assignment is a pure function: no I/O, no clock, no randomness and no stored state. The same id, salt and split table give the
+Assignment is a pure function: no I/O, no clock, no randomness and no stored state. The same id, seed and split table give the
 same variation in every process, on every machine, in every language that passes the vectors.
 
-## The key
+The same id lands elsewhere under another seed, which is what keeps experiments independent (measured: computed with the
+library's hash):
 
-The key is the salt, a colon (`:`, U+003A), then the id, exactly as given, as one string. The salt never contains a colon, so the
-key can be read back in only one way even when the id contains one. Nothing is added: no experiment name, no instance name, no
-version tag and no length prefix.
+```
+ id                                       seed 17                          seed 2903771455
+                                          digest        bucket  50/50      digest        bucket  50/50
+ "alice"                                  3475542790    8092    treatment  1131351749    2634    control
+ "7c9e6679-7425-40de-944b-e07fc1f90ae7"   692517310     1612    control    1528890027    3559    control
+ "user-6565"                              2147872130    5000    treatment  1598969967    3722    control
+```
+
+## The seed
+
+Every experiment has its own seed: a whole number from 0 to 4,294,967,295, the starting state of the hash. It is drawn when the
+experiment is created (verified in code: `randomInt` from `node:crypto`, every value equally likely) and stored in the
+experiment's document as `seed`. A document whose seed is missing, is not a number, is a fraction, is negative (`-0` included) or
+is above 4,294,967,295 is refused when it is read; nothing is rounded, wrapped or converted.
+
+- The seed never changes for the life of the experiment, so revising a payload moves nobody.
+- A new experiment draws a fresh random seed, so users are drawn independently of every other experiment. There is no
+  caller-supplied seed and no instance-wide seed. Two experiments draw the same seed with probability 1 in 4,294,967,296
+  (derived).
+- A new experiment that continues an earlier one, by naming it with `continueFrom`, copies the earlier experiment's seed and its
+  stored counts on purpose, so everyone keeps their arm.
+
+**Why the seed goes into the hash itself.** MurmurHash3 takes a seed as its second argument, so the id's bytes are hashed as
+they are: nothing is glued to them, there is no separator to get wrong, no string is built per request and a port calls its hash
+with the two arguments it already takes.
+
+**Why the seed must be random, never counted or derived.** Seeds that are close to each other do not give independent
+experiments. Two seeds that differ in one bit are measurably linked on short ids: over the integer ids `1` to `1000000`, sorted
+into ten equal groups of buckets under seeds 2903771455 and 756287807 (which differ only in the top bit), the chi-square
+statistic for independence is 441, where 126 is the value independent assignments exceed once in a thousand (measured). Random
+seeds make such a pair a matter of chance instead of a rule. So a seed is never `previous + 1`, never a hash of the experiment's
+name and never a constant.
+
+A seed is not a secret. It has 32 bits and the algorithm is public, so someone who sees enough ids with their arms can search for
+it. Nothing relies on hiding it.
+
+A port that only assigns reads the seed from the stored document and never draws one. A port that creates experiments draws it
+from a cryptographic generator, over the whole range.
 
 ## The hash
 
-MurmurHash3, x86 variant, 32-bit output, seed 0, over the bytes of the key encoded as UTF-8. The digest is read as an unsigned
-32-bit integer (0 to 4,294,967,295). It is synchronous, needs no dependency and is short to port; the reference implementation is
-in [`hash.ts`](../packages/openchameleon/src/core/hash.ts) and a standalone Python version, written from the algorithm text and not
-from the TypeScript, is in
+MurmurHash3, x86 variant, 32-bit output, with the experiment's seed, over the bytes of the id encoded as UTF-8. The digest is read
+as an unsigned 32-bit integer (0 to 4,294,967,295). It is synchronous, needs no dependency and is short to port; the reference
+implementation is in [`hash.ts`](../packages/openchameleon/src/core/hash.ts) and a standalone Python version, written from the
+algorithm text and not from the TypeScript, is in
 [`reference.py`](../packages/openchameleon/tests/conformance/reference.py).
 
 A port should check its hash first against public MurmurHash3 x86 32-bit values before it runs the vectors: the empty input with
 seed 0 gives 0, the empty input with seed 1 gives `0x514E28B7`, `"test"` with seed 0 gives `0xBA6BD213` and `"Hello, world!"` with
 seed 0 gives `0xC0363E43` (verified: `reference.py` checks these first).
-
-## The salt
-
-Every experiment has its own salt: 128 random bits written as 32 lowercase hexadecimal characters (`[0-9a-f]{32}`). It is drawn
-when the experiment is created (verified in code: 16 random bytes from the platform's cryptographic generator, written as hex) and
-stored in the experiment's document. A document whose salt is not exactly that shape is refused when it is read.
-
-- The salt never changes for the life of the experiment, so revising a payload moves nobody.
-- A new experiment draws a fresh salt, so users are drawn independently of every other experiment. There is no caller-supplied
-  seed and no instance-wide seed.
-- A new experiment that continues an earlier one, by naming it with `continueFrom`, copies the earlier experiment's salt on
-  purpose, so everyone keeps their arm; a salt is never given by hand together with `continueFrom`.
-
-A port that only assigns reads the salt from the stored document and never draws one. A port that creates experiments draws it
-the same way.
 
 ## The id rule
 
@@ -85,8 +103,8 @@ The id is the stable identifier of one unit: a user, an account, a device or a s
 
 - **A string** is hashed as it is: no trimming, no case folding and no Unicode normalization. `"é"` as one code point and as `e`
   plus a combining accent are two different ids and hash differently. A NUL in the middle, a tab, a newline, a no-break space and a
-  leading byte-order mark are all ordinary characters of the id, and the key is built and hashed by length, never by a function
-  that stops at a NUL.
+  leading byte-order mark are all ordinary characters of the id, which is hashed by length, never by a function that stops at a
+  NUL.
 - **A safe integer** (from -(2^53 - 1) to 2^53 - 1) is converted to its base-10 digits (`123` becomes `"123"`), so a service with
   integer ids and one with string ids agree. Any other number (a fraction, an infinity, `NaN`, an integer a double cannot hold
   exactly) is invalid. The text of a negative zero is `0`.
@@ -110,15 +128,25 @@ own code before it is an id.
 
 ## The split table and the bucket
 
-There are 10,000 buckets, numbered 0 to 9,999: `bucket = digest mod 10,000`.
+There are 10,000 buckets, numbered 0 to 9,999: `bucket = floor(digest × 10,000 / 2^32)`. The digests are cut into 10,000 runs of
+almost equal length, in order, so the bucket is decided by the digest's high bits. In integer arithmetic it is
+`(digest × 10000) >> 32` with a 64-bit product; in double-precision floating point the formula is also exact, because the product
+is below 2^46.
+
+```
+ digest   0 ........ 2^31 = 2147483648 ........ 4294967295        (derived)
+ bucket   0 ........ 5000 ..................... 9999
+```
 
 A split table is a list of arms in a fixed order, control first, each with a count of buckets. The counts are stored, one per arm,
 and sum to exactly 10,000 (an arm may have a count of 0). A caller gives whole-number percentages that sum to 100, and each becomes
-`percentage x 100` buckets. The ranges are cumulative and half-open: with counts `[3300, 3300, 3400]` the ranges are `[0, 3300)`,
+`percentage x 100` buckets. A stored count need not be a whole percentage: `[5001, 4999]` is valid, and an experiment that
+continues one holding it keeps it. In that table bucket 5000 belongs to the control, while in `[5000, 5000]` it belongs to the
+other arm (`"user-6565"` under seed 17 is such an id). The ranges are cumulative and half-open: with counts `[3300, 3300, 3400]` the ranges are `[0, 3300)`,
 `[3300, 6600)` and `[6600, 10000)`. The arm whose range holds the bucket is the variation (`start <= bucket < end`); a count of 0
 gives an empty range that no bucket falls in. The scan is in declared order and returns the first range that holds the bucket.
 
-Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 1. The library's scan can
+Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2. The library's scan can
 also answer "unassigned" (no range holds the bucket), which is never treated as control; no stored document produces it today, so
 the vectors have no such case.
 
@@ -130,11 +158,10 @@ experiment.
 Pseudocode of everything a port needs (the order is the order of the checks):
 
 ```text
-assign(id, salt, arms, counts):
+assign(id, seed, arms, counts):
     text = idToString(id)                 # the id rule above; invalid -> refuse and stop
-    key = salt + ":" + text
-    digest = murmur3_x86_32(utf8(key), seed = 0)        # unsigned
-    bucket = digest mod 10000
+    digest = murmur3_x86_32(utf8(text), seed)           # unsigned
+    bucket = (digest * 10000) >> 32                     # 64-bit product
     start = 0
     for each (arm, count) in order of (arms, counts):
         if start <= bucket < start + count: return arm
@@ -150,15 +177,16 @@ npm package.
 
 | File                                                                                             | What it is                                                                              |
 | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| [`assignment-vectors.json`](../packages/openchameleon/tests/conformance/assignment-vectors.json) | the published file: version 1 of the vectors for algorithm 1                            |
+| [`assignment-vectors.json`](../packages/openchameleon/tests/conformance/assignment-vectors.json) | the published file: version 2 of the vectors for algorithm 2                            |
 | [`reference.py`](../packages/openchameleon/tests/conformance/reference.py)                       | a standalone Python 3 implementation (standard library only) that checks the whole file |
 | [`runner.ts`](../packages/openchameleon/tests/conformance/runner.ts)                             | the same check for JavaScript implementations                                           |
 | [`README.md`](../packages/openchameleon/tests/conformance/README.md)                             | every field of the file, the steps a port runs, and the optional uniformity checks      |
 
-The file has 347 `cases` (measured: counted in the file), each with an `id`, a `salt`, the `arms`, the `splits`, the expected
+The file has 386 `cases` (measured: counted in the file), each with an `id`, a `seed`, the `arms`, the `splits`, the expected
 `digest`, `bucket` and `variation`; ten `invalid` ids; two `invalidUtf16` ids given as UTF-16 code units; and seventeen
 `invalidUtf8` ids given as hex bytes. The cases cover ids used exactly as given, integer ids, every key length modulo four, ids of
-exactly 256 bytes, digests above and below 2^31, and the bucket on each side of every range edge. A port passes when it reproduces
+exactly 256 bytes, digests above and below 2^31, the bucket on each side of every range edge,
+the seeds 0, 1, 17, 299, 2^31 and 4,294,967,295, and split tables that whole percentages cannot express. A port passes when it reproduces
 every digest, bucket and variation and refuses every invalid id; there is no partial pass. An implementation that does not pass
 may not claim to be compatible.
 

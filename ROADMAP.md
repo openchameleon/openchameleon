@@ -11,6 +11,7 @@ expected to change. An item marked planned is intended, not promised.
 
 - [The first release](#the-first-release)
 - [0.2.0](#020)
+- [0.3.0](#030)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -54,9 +55,15 @@ The second release, the three packages again at one version, adds:
 - **The [API reference](guide/api-reference.md):** one page that indexes the whole public surface, with a link to the
   package README that explains each item.
 
+## 0.3.0
+
+The third release changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
+itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
+experiment's seed and stored split. It is a breaking release: see the changelog.
+
 ## What is next
 
-After 0.2.0, in the order the work is expected to come:
+After 0.3.0, in the order the work is expected to come:
 
 - **Reference sinks for `onExposure`** (planned). The library calls `onExposure` when a user is put in a variation and shown it, so
   the team can send it to its analytics, and sends nothing itself. Reference sinks would be small, tested examples of
