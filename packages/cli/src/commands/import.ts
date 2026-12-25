@@ -395,7 +395,8 @@ const noDefault = (instance: ReadInstance['old']): Reason => {
 function unreadableLive(entry: Entry): Blocker[] {
   const { read, converted } = entry
   const found = converted.skipped.find((one) => one.oldKey === read.old.activeKey)
-  return found === undefined || converted.experiments.some((one) => one.oldKey === found.oldKey)
+  // A readable record filed elsewhere under the same name-id is not the one that was served.
+  return found === undefined || liveOf(converted)?.oldKey === found.oldKey
     ? []
     : [
         blockerOf(read.old.folder, found.oldKey, {

@@ -194,8 +194,8 @@ describe('import: every user keeps their arm', () => {
 
 describe('import: nothing by halves', () => {
   const broken: OldInstanceSpec = {
-    active: 'Gap-1',
-    experiments: [experiment('Gap', 1, 2, { splits: [50, 40], ...running })],
+    active: 'Short Table-1',
+    experiments: [experiment('Short Table', 1, 2, { splits: [50, 40], ...running })],
   }
 
   it.each([
@@ -256,6 +256,18 @@ describe('import: nothing by halves', () => {
     expect(puts()).toEqual([])
   })
 
+  it('counts an unreadable live record as blocking, even with a readable one in the archive', async () => {
+    seedOld(h, 'old/', 'bad', {
+      active: 'Half-1',
+      experiments: [experiment('Half', 1, 1, running)],
+      archived: [experiment('Half', 1, 2)],
+    })
+    await h.write('defaults.json', JSON.stringify({ ...DEFAULTS, bad: { title: '' } }))
+    const outcome = await imp('--apply')
+    expect(outcome.stdout).toContain('NOTHING CAN BE WRITTEN')
+    expect(puts()).toEqual([])
+  })
+
   it('writes nothing while the target has another live experiment in an instance', async () => {
     const handle = await h.manage('zero', 'new/')
     await handle.createExperiment(
@@ -287,7 +299,7 @@ describe('import: nothing by halves', () => {
   it('reports and leaves out a stopped experiment that cannot be carried, and writes the rest', async () => {
     seedOld(h, 'old/', 'old-table', {
       experiments: [
-        experiment('Gap', 1, 2, { splits: [50, 40], ...closed }),
+        experiment('Short Table', 1, 2, { splits: [50, 40], ...closed }),
         experiment('Ok', 2, 2),
       ],
     })
