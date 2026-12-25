@@ -153,7 +153,7 @@ store enforces the condition every write carries.
 | `CHAMELEON_REFRESH_RATE` (whole minutes, default 5) | `refreshIntervalMs` (milliseconds, default 30,000; see [section 13](#13-operations))                                                                                             |
 | credentials and region from the SDK default chain   | the same chain in SDK v3, or `region`, `endpoint` or a ready `client` passed in                                                                                                  |
 | a log line on init and on every refresh             | nothing unless something needs attention; warnings and errors go to `logger` (the console by default) with a stable `code`; the `onStart`, `onRefresh` and `onError` hooks exist |
-| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; the old seed is dropped on purpose (each experiment draws its own)                                                                             |
+| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; there is no instance seed: each experiment has its own, and the import copies the old one into what it moves                                   |
 | `{ skip_template_validation: true }`                | `getInstance(name, { default, validate })`: your own check replaces the shape check; there is no switch that turns checking off                                                  |
 
 `create()` is asynchronous: it lists the store, reads every instance's document and resolves only when the
@@ -1695,7 +1695,7 @@ Nothing here has a replacement because it never worked, was a stub, or was a fla
 - `getActiveExperimentVariations()` and the old `deleteExperiment()` returned `{}` and did nothing;
   `deleteInstance()` and `backupInstance()` were marked to do in the old README and are not in the new
   library. An instance is only its file: delete or copy it with your storage tool.
-- The per-instance seed (`hash_seed`): it correlated users across experiments (every user held the same
+- The per-instance seed (`hash_seed`; `openchameleon import` copies it into the experiments it moves): it correlated users across experiments (every user held the same
   bucket position in every experiment of an instance) and, when changed, silently re-randomised everyone.
 - The silent replacement of invalid splits by an equal split, the 10-experiment cap, the rejection of `0`,
   `false` and `""` as payloads, the bucket created at import, and the `null` that meant five different things.
