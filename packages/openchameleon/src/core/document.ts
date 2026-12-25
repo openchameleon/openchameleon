@@ -6,6 +6,7 @@ import { freezeJson, stringifyJson } from './json.js'
 import type { JsonValue } from './json.js'
 import { canonicalLocale, isNonEmptyText, isTextWithoutControls, isValidName } from './names.js'
 import { replayDocument } from './history.js'
+import { copiedValues, isEmptyOverlay } from './overlay.js'
 import type { HistoryChange, HistoryEntry } from './history.js'
 import { HISTORY_CHANGES } from './history.js'
 import { assertValidCounts } from './splits.js'
@@ -18,6 +19,12 @@ export const FORMAT_VERSION = 2
 
 /** The default `maxDocumentBytes`: 1 MiB. */
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
+
+/**
+ * The most payload values a document's locales may copy. A server keeps a merged payload per arm
+ * and locale, so a small document with many keys and many locales would otherwise take gigabytes.
+ */
+export const MAX_MERGED_VALUES = 1_000_000
 
 /** One arm: its name, its base payload and its locale overlays. */
 export interface StoredArm {
@@ -70,6 +77,7 @@ export type DocumentRule =
   | 'history'
   | 'liveExperiments'
   | 'liveLocales'
+  | 'mergedSize'
 
 /**
  * What was wrong with a document. `path` is where (`experiments[2].splits`, with indexes and the
@@ -161,6 +169,14 @@ export function armsCoverSameLocales(all: readonly StoredArm[]): boolean {
       .sort()
   const first = tags(all[0] as StoredArm).join('\n')
   return all.every((arm) => tags(arm).join('\n') === first)
+}
+
+/** Each arm's copied values times its overlays that have keys, summed over the arms. */
+function mergedValues(experiment: StoredExperiment): number {
+  return arms(experiment).reduce((sum, arm) => {
+    const overlays = Object.values(arm.locales ?? {}).filter((o) => !isEmptyOverlay(o)).length
+    return overlays === 0 ? sum : sum + copiedValues(arm.data) * overlays
+  }, 0)
 }
 
 function checkHistoryEntry(raw: JsonValue | undefined, path: string): HistoryEntry {
@@ -371,6 +387,18 @@ export function validateDocument(raw: unknown): ParseResult {
         replay.problem.message,
       )
     }
+    const merged = experiments.reduce(
+      (sum, experiment, i) =>
+        replay.views[i]?.state === 'archived' ? sum : sum + mergedValues(experiment),
+      0,
+    )
+    if (merged > MAX_MERGED_VALUES) {
+      refuse(
+        'mergedSize',
+        '',
+        `the locales would multiply the payloads into ${merged} payload values, over the limit of ${MAX_MERGED_VALUES}: use fewer locales or smaller payloads, or archive an experiment`,
+      )
+    }
     let live = -1
     replay.views.forEach((view, i) => {
       if (view.state !== 'live') return
@@ -438,6 +466,7 @@ export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}):
 
 const REFUSAL_CODES: Partial<Record<DocumentRule, ValidationErrorCode>> = {
   size: 'DOCUMENT_TOO_LARGE',
+  mergedSize: 'DOCUMENT_TOO_LARGE',
   forbiddenKey: 'INVALID_PAYLOAD',
   json: 'INVALID_PAYLOAD',
   name: 'INVALID_NAME',

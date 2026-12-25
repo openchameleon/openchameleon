@@ -957,6 +957,60 @@ describe('the rules that need a replay of the history', () => {
   })
 })
 
+describe('mergedSize: what the locales would copy, summed over every arm a server keeps', () => {
+  /** `keys` payload values per arm and `locales` non-empty overlays per arm, on the two arms. */
+  const sized = (keys: number, locales: number, overlay: Raw = { k0: 2 }): Raw =>
+    withExperiment((experiment) => {
+      const data = Object.fromEntries(Array.from({ length: keys }, (_, i) => [`k${i}`, 1]))
+      const tags = Object.fromEntries(
+        Array.from({ length: locales }, (_, i) => [`en-x-${i}`, overlay]),
+      )
+      const arms = [experiment.control, ...(experiment.variations as Raw[])] as Raw[]
+      for (const arm of arms) Object.assign(arm, { data, locales: tags })
+    })
+
+  it('accepts exactly 1,000,000 and refuses one overlay more, with both numbers', () => {
+    expect(validateDocument(sized(1000, 500)).ok).toBe(true)
+    expect(problemOf(sized(1000, 501))).toEqual({
+      rule: 'mergedSize',
+      path: '',
+      message: expect.stringContaining('1002000 payload values, over the limit of 1000000'),
+    })
+  })
+
+  it('does not count an overlay with no keys: it copies nothing', () => {
+    expect(validateDocument(sized(3000, 3000, {})).ok).toBe(true)
+  })
+
+  it('counts values reached through objects, and an array as one: it is never copied', () => {
+    const doc = withExperiment((experiment) => {
+      const control = experiment.control as Raw
+      control.data = { list: Array.from({ length: 2000 }, () => 1) }
+      control.locales = Object.fromEntries(
+        Array.from({ length: 1000 }, (_, i) => [`en-x-${i}`, { a: 1 }]),
+      )
+      for (const arm of experiment.variations as Raw[]) arm.locales = control.locales
+    })
+    expect(validateDocument(doc).ok).toBe(true)
+  })
+
+  it('does not count an archived experiment: a server does not keep it', () => {
+    const doc = sized(1000, 501)
+    const [experiment] = doc.experiments as Raw[]
+    experiment!.history = [
+      { change: 'create', at: '2026-01-01T00:00:00.000Z', revision: 1 },
+      { change: 'archive', at: '2026-01-02T00:00:00.000Z', revision: 1 },
+    ]
+    expect(validateDocument(doc).ok).toBe(true)
+  })
+
+  it('refuses it on write as DOCUMENT_TOO_LARGE', () => {
+    expect(() => serializeDocument(sized(1000, 501) as never)).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+})
+
 describe('structure', () => {
   it('refuses an experiment, control or variation that is not an object', () => {
     expectRefused({ formatVersion: 2, experiments: [5] }, 'structure', 'experiments[0]')
