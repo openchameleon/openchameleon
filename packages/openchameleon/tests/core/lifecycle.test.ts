@@ -72,6 +72,55 @@ function codeOf(run: () => unknown): ErrorCode {
   throw new Error('expected a refusal')
 }
 
+/** The document with one experiment's counts replaced, as an import writes them. */
+function withCounts(document: StoredDocument, counts: readonly number[]): StoredDocument {
+  const text = JSON.parse(new TextDecoder().decode(serializeDocument(document))) as {
+    experiments: { splits: readonly number[] }[]
+  }
+  text.experiments[0]!.splits = counts
+  const parsed = parseDocument(new TextEncoder().encode(JSON.stringify(text)))
+  if (!parsed.ok) throw new Error('the document should be valid')
+  return parsed.document
+}
+
+describe('updateExperiment, given back the splits a result shows', () => {
+  const imported = withCounts(live('paywall-2026'), [5001, 4999])
+  const continued = createExperiment(
+    imported,
+    { ...unseeded('next'), continueFrom: 'paywall-2026' },
+    meta(),
+  )
+  it.each([
+    ['a live experiment', imported, 'paywall-2026'],
+    ['a draft made with continueFrom', continued, 'next'],
+  ])('%s with counts finer than percentages keeps them', (_, document, name) => {
+    const splits = [50.01, 49.99]
+    expect(updateExperiment(document, name, { splits }, meta())).toBe(document)
+    const control = arm('control', { layout: 'classic', n: 2 })
+    const fixed = updateExperiment(document, name, { splits, control }, meta())
+    const after = fixed.experiments.find((e) => e.name === name)!
+    expect(after.splits).toEqual([5001, 4999])
+    expect(after.control.data).toEqual({ layout: 'classic', n: 2 })
+    expect(codeOf(() => updateExperiment(document, name, { splits: [50, 50] }, meta()))).toBe(
+      'LIVE_CHANGE_REFUSED',
+    )
+  })
+
+  it('a live experiment with a 0% arm refuses a table that leaves the arm out', () => {
+    const document = activateExperiment(
+      made('three', {
+        variations: [arm('b', { layout: 'b', n: 1 }), arm('c', { layout: 'c', n: 1 })],
+        splits: [50, 50, 0],
+      }),
+      'three',
+      meta(),
+    )
+    expect(codeOf(() => updateExperiment(document, 'three', { splits: [50, 50] }, meta()))).toBe(
+      'LIVE_CHANGE_REFUSED',
+    )
+  })
+})
+
 describe('viewOf', () => {
   it('throws a RangeError, a library defect, for a stored experiment whose history does not replay', () => {
     const broken = { ...made().experiments[0]!, history: [] }

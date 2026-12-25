@@ -21,8 +21,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 1. Finish your running experiments.
 2. Save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which includes the payloads) or a copy of the file, and keep it.
-3. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
-4. Move each 0.2.0 document out of the store's folder.
+3. Move each 0.2.0 document out of the store's folder. Servers still on 0.2.0 then serve their defaults; the new version would not start while one is there.
+4. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
 5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, so if one ran on 0.2.0, create a new name with `continueFrom` the imported one and activate that. `continueFrom` cannot reach an experiment in a 0.2.0 document.
 
 ## [0.2.0] — 2026-12-08

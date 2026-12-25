@@ -72,7 +72,7 @@ async function inBatches<T, R>(
 }
 
 /** The longest an error message is printed beneath the table. */
-const MAX_MESSAGE = 160
+const MAX_MESSAGE = 320
 
 /** The columns of a row. An error row shows its code in the second column; the message goes beneath. */
 export function cellsOf(row: Row): string[] {
