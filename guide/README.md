@@ -31,7 +31,7 @@ change in a minor release before 1.0. Every `ts` block in these guides is compil
 
 ## Port or check the assignment
 
-- [**How an id becomes a variation**](assignment.md): the key, the hash, the salt, the id rule, the split table and the bucket,
+- [**How an id becomes a variation**](assignment.md): the hash, the seed, the id rule, the split table and the bucket,
   specified for someone porting assignment to another language, and where the conformance vectors live and how to run them.
 
 ## Reference

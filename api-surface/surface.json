@@ -159,7 +159,7 @@
     "openchameleon ManagementHandle": "interface ManagementHandle<T = JsonValue>",
     "openchameleon ManagementHandle.activateExperiment": "activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>;",
     "openchameleon ManagementHandle.archiveExperiment": "archiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>;",
-    "openchameleon ManagementHandle.createExperiment": "createExperiment(spec: ExperimentSpec, control: ArmInput<T>, variations: readonly ArmInput<T>[], splits: readonly number[], options?: CreateExperimentOptions): Promise<Experiment<T>>;",
+    "openchameleon ManagementHandle.createExperiment": "createExperiment(spec: ExperimentSpec, control: ArmInput<T>, variations: readonly ArmInput<T>[], splits: readonly number[] | undefined, options?: CreateExperimentOptions): Promise<Experiment<T>>;",
     "openchameleon ManagementHandle.deactivateExperiment": "deactivateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>;",
     "openchameleon ManagementHandle.deleteExperiment": "deleteExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>>;",
     "openchameleon ManagementHandle.getActiveExperiment": "getActiveExperiment(): Experiment<T> | null;",

@@ -164,7 +164,11 @@ export function controlledAdapter(flaws: MemoryAdapterFlaws = {}): ControlledAda
   return adapter
 }
 
-const SALT = '9f86d081884c7d659a2feaa0c55ad015'
+/** What a user is told to do with a document an earlier release wrote. It must never say to delete. */
+export const OLD_FORMAT_ADVICE =
+  "is older than this library reads: an earlier release wrote the document, so move it out of the store's folder and keep it, and create its experiments again (or import them again if they came from aws-chameleon)"
+
+const SEED = 2903771455
 let tick = 0
 const meta = (): { at: string } => ({
   at: new Date(Date.UTC(2026, 0, 1) + ++tick * 1000).toISOString(),
@@ -187,7 +191,7 @@ export function doc(spec: DocSpec = {}): StoredDocument {
     EMPTY_DOCUMENT,
     {
       name,
-      salt: SALT,
+      seed: SEED,
       control: spec.control ?? arm('control', { layout: 'classic', trialDays: 7 }),
       variations: spec.variations ?? [arm('slideshow', { layout: 'slideshow', trialDays: 7 })],
       splits: [50, 50],

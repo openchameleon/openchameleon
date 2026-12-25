@@ -17,9 +17,9 @@ import type { Harness } from '../helpers/runtime-kit.js'
 const defaults = { layout: 'classic', trialDays: 7 }
 const classic = { layout: 'classic', trialDays: 7 }
 const slideshow = { layout: 'slideshow', trialDays: 7 }
-const SALT = '9f86d081884c7d659a2feaa0c55ad015'
-const SALT_B = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
-const SALT_C = '00112233445566778899aabbccddeeff'
+const SEED = 2903771455
+const SEED_B = 17
+const SEED_C = 299
 const LIVE = 'paywall-2026'
 const STOPPED = 'old-test'
 const DRAFT = 'next-test'
@@ -41,21 +41,21 @@ interface Spec {
 function document(spec: Spec = {}): StoredDocument {
   const control = spec.control ?? arm('control', classic)
   const variations = spec.variations ?? [arm('slideshow', slideshow)]
-  const input = (name: string, salt: string) => ({
+  const input = (name: string, seed: number) => ({
     name,
-    salt,
+    seed,
     control,
     variations,
     splits: [50, 50],
   })
   let d: StoredDocument = EMPTY_DOCUMENT
   if (spec.only !== true) {
-    d = createExperiment(d, input(STOPPED, SALT_B), meta())
+    d = createExperiment(d, input(STOPPED, SEED_B), meta())
     d = activateExperiment(d, STOPPED, meta())
     d = deactivateExperiment(d, STOPPED, meta())
-    d = createExperiment(d, input(DRAFT, SALT_C), meta())
+    d = createExperiment(d, input(DRAFT, SEED_C), meta())
   }
-  d = createExperiment(d, input(LIVE, SALT), meta())
+  d = createExperiment(d, input(LIVE, SEED), meta())
   if (spec.noLive !== true) d = activateExperiment(d, LIVE, meta())
   return d
 }
@@ -68,7 +68,7 @@ async function paywall(spec: Spec = {}, options: Parameters<typeof startHarness>
 
 const table = countsToRanges(['control', 'slideshow'], [5000, 5000])
 const armOf = (id: string): string | undefined => {
-  const result = assign(id, { salt: SALT, algorithmVersion: 1, table })
+  const result = assign(id, { seed: SEED, algorithmVersion: 2, table })
   return result.kind === 'assigned' ? result.variation : undefined
 }
 const idIn = (name: string): string => {

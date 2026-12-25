@@ -8,10 +8,10 @@ every tool. These vectors are the compatibility test: an implementation that rep
 them is taken to agree with this library on how an id becomes a bucket and an arm. An implementation
 that does not may not claim compatibility.
 
-**Scope.** The id, the salt, the hash, the bucket and the arm. Not covered: exposure records, storage
+**Scope.** The id, the seed, the hash, the bucket and the arm. Not covered: exposure records, storage
 and the public API of any library.
 
-**Status.** Version 1 of the vectors (`specVersion` 1) for assignment algorithm 1. First published with the first public release, 0.1.0.
+**Status.** Version 2 of the vectors (`specVersion` 2) for assignment algorithm 2, used from release 0.3.0 on.
 Only this library runs them so far; ports to other languages are expected to run the same file.
 
 **How the expected values were made.** The values in `cases` are computed by this library's own code.
@@ -54,60 +54,59 @@ non-ASCII character, and a final newline. The file is excluded from the formatte
 
 ```
  id                    "user-42"           (a string is used exactly as given;
-   │                                        a safe integer becomes its decimal digits)
-   ▼  key = salt + ":" + id
- key                   "0123456789abcdef0123456789abcdef:user-42"
+ seed                  2903771455           a safe integer becomes its decimal digits)
    │
-   ▼  MurmurHash3 x86 32-bit, seed 0, over the key's UTF-8 bytes, read as unsigned
- digest                982143694
+   ▼  MurmurHash3 x86 32-bit over the id's UTF-8 bytes, started from the seed, read as unsigned
+ digest                2128225779
    │
-   ▼  digest mod 10,000
- bucket                3694
+   ▼  floor(digest × 10,000 / 2^32), which is (digest × 10,000) >> 32 in 64-bit integers
+ bucket                4955
    │
    ▼  splits [5000, 5000] -> ranges [0, 5000) and [5000, 10000), first the control
- arm                   control            (bucket 3694 is in [0, 5000))
+ arm                   control            (bucket 4955 is in [0, 5000))
 ```
 
-The same salt with the integer `123` (or the string `"123"`, which is the same id) gives digest
-2212750634, bucket 634, arm `control`.
+The same seed with the integer `123` (or the string `"123"`, which is the same id) gives digest
+2046922256, bucket 4765, arm `control`.
 
 ## The file, field by field
 
-| Field                      | Meaning                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `specVersion`              | The version of this file. Any change to the published vectors raises it (see Versions).                                                                                        |
-| `algorithmVersion`         | The assignment algorithm the vectors describe. A different algorithm is a different number, and new vectors.                                                                   |
-| `algorithm`                | The algorithm in words: the key (`salt`, `":"`, id), the hash (MurmurHash3 x86 32-bit, seed 0, over the key's UTF-8 bytes, read as unsigned), 10,000 buckets and the id rules. |
-| `uniformity`               | The inputs, formulas and critical values of the optional statistical checks (see below).                                                                                       |
-| `cases`                    | The expected results, below.                                                                                                                                                   |
-| `cases[].id`               | The id, as a JSON string or a JSON integer. Every number is written as a plain integer literal: no decimal point, no exponent.                                                 |
-| `cases[].salt`             | 32 lowercase hex characters.                                                                                                                                                   |
-| `cases[].arms`             | The arm names, control first.                                                                                                                                                  |
-| `cases[].splits`           | Whole buckets per arm, in the same order, summing to 10,000. A count of 0 is a 0% arm: its range is empty and no bucket falls in it.                                           |
-| `cases[].digest`           | The unsigned 32-bit hash. It lets a port tell a hash error from a modulo or range error.                                                                                       |
-| `cases[].bucket`           | `digest mod 10000`.                                                                                                                                                            |
-| `cases[].variation`        | The arm the bucket falls in. Every bucket falls in an arm: there is no unassigned case in version 1.                                                                           |
-| `invalid`                  | Ids that must never be bucketed. An implementation must refuse each one.                                                                                                       |
-| `invalid[].id`             | A JSON value: `""`, `1.5`, 2^53, -2^53, `true`, `null`, an object, an array, a 257-byte string and 129 two-byte characters (258 bytes).                                        |
-| `invalid[].why`            | A short human reason. There are no reason codes: how a library reports a refusal is its own choice.                                                                            |
-| `invalidUtf16`             | Ids given as UTF-16 code units, which must also be refused. See "Lone surrogates".                                                                                             |
-| `invalidUtf16[].codeUnits` | The id's UTF-16 code units, as integers: `[55296]` is a lone high surrogate and `[97, 56320]` is "a" then a lone low surrogate.                                                |
-| `invalidUtf16[].why`       | A short human reason, as for `invalid`.                                                                                                                                        |
-| `invalidUtf8`              | Ids given as bytes that are not well-formed UTF-8, which must also be refused. See "Bytes that are not well-formed UTF-8".                                                     |
-| `invalidUtf8[].hex`        | The id's bytes as lower-case hex pairs separated by single spaces: `"ed a0 80"` is the three bytes `ed`, `a0`, `80`.                                                           |
-| `invalidUtf8[].why`        | A short human reason, as for `invalid`.                                                                                                                                        |
+| Field                      | Meaning                                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specVersion`              | The version of this file. Any change to the published vectors raises it (see Versions).                                                                                                        |
+| `algorithmVersion`         | The assignment algorithm the vectors describe. A different algorithm is a different number, and new vectors.                                                                                   |
+| `algorithm`                | The algorithm in words: the hash (MurmurHash3 x86 32-bit over the id's UTF-8 bytes, seeded with the experiment's seed, read as unsigned), 10,000 buckets, the bucket formula and the id rules. |
+| `uniformity`               | The inputs, formulas and critical values of the optional statistical checks (see below).                                                                                                       |
+| `cases`                    | The expected results, below.                                                                                                                                                                   |
+| `cases[].id`               | The id, as a JSON string or a JSON integer. Every number is written as a plain integer literal: no decimal point, no exponent.                                                                 |
+| `cases[].seed`             | The experiment's seed, a whole number from 0 to 4,294,967,295, written as a plain integer literal.                                                                                             |
+| `cases[].arms`             | The arm names, control first.                                                                                                                                                                  |
+| `cases[].splits`           | Whole buckets per arm, in the same order, summing to 10,000. A count of 0 is a 0% arm: its range is empty and no bucket falls in it.                                                           |
+| `cases[].digest`           | The unsigned 32-bit hash. It lets a port tell a hash error from a bucket or range error.                                                                                                       |
+| `cases[].bucket`           | `floor(digest × 10000 / 2^32)`.                                                                                                                                                                |
+| `cases[].variation`        | The arm the bucket falls in. Every bucket falls in an arm: there is no unassigned case in version 2.                                                                                           |
+| `invalid`                  | Ids that must never be bucketed. An implementation must refuse each one.                                                                                                                       |
+| `invalid[].id`             | A JSON value: `""`, `1.5`, 2^53, -2^53, `true`, `null`, an object, an array, a 257-byte string and 129 two-byte characters (258 bytes).                                                        |
+| `invalid[].why`            | A short human reason. There are no reason codes: how a library reports a refusal is its own choice.                                                                                            |
+| `invalidUtf16`             | Ids given as UTF-16 code units, which must also be refused. See "Lone surrogates".                                                                                                             |
+| `invalidUtf16[].codeUnits` | The id's UTF-16 code units, as integers: `[55296]` is a lone high surrogate and `[97, 56320]` is "a" then a lone low surrogate.                                                                |
+| `invalidUtf16[].why`       | A short human reason, as for `invalid`.                                                                                                                                                        |
+| `invalidUtf8`              | Ids given as bytes that are not well-formed UTF-8, which must also be refused. See "Bytes that are not well-formed UTF-8".                                                                     |
+| `invalidUtf8[].hex`        | The id's bytes as lower-case hex pairs separated by single spaces: `"ed a0 80"` is the three bytes `ed`, `a0`, `80`.                                                                           |
+| `invalidUtf8[].why`        | A short human reason, as for `invalid`.                                                                                                                                                        |
 
 What the cases cover: the worked examples; ids used exactly as given (padding, case, colons, a tab, a
 newline, a carriage return, a no-break space, a NUL in the middle of the text, an upper-case non-ASCII
 letter, the precomposed and the decomposed form of the same letter, which hash differently, CJK, a
-four-byte emoji, an id that equals a salt); integer ids written as JSON numbers; key lengths in every residue
+four-byte emoji, an id that looks like a hex key, and one that is a seed's digits); integer ids written as JSON numbers; id lengths in every residue
 modulo four bytes, and ids of exactly 256 bytes; digests above and below 2^31; for several split
-tables, the bucket on each side of every range edge (including a 0% control and a 0% middle arm), with
-the ids that were found by searching `edge-0`, `edge-1`, ... recorded in the file; and a bulk set over
-five salts, including all zeros and all `f`.
+tables, including counts that are not whole percentages (`[5001, 4999]`, `[3334, 3333, 3333]`, `[101, 9899]`,
+`[10000, 0]`), the bucket on each side of every range edge (including a 0% control and a 0% middle arm), with
+the ids that were found by searching `edge-0`, `edge-1`, ... recorded in the file; the seeds 0, 1, 17, 299, 2^31 and 4,294,967,295, each with a
+UUID, `alice` and `user-6565`; and a bulk set over five seeds, including 0 and 4,294,967,295.
 
 One case has the id `-0`, written as that JSON literal in the file's text. An implementation treats it
-as the id `0` and expects the digest, bucket and arm of `0` with the same salt and splits. JSON text can
+as the id `0` and expects the digest, bucket and arm of `0` with the same seed and splits. JSON text can
 tell `-0` from `0`: a port whose parser reads it as a float and formats that float as `"-0"` hashes the
 wrong string, and this case catches it.
 
@@ -120,12 +119,12 @@ wrong string, and this case catches it.
       a number is judged by its value: a port whose JSON parser yields a floating-point number must
       still treat `123` as the integer 123 and `123.0` style text must never reach the hash.
       A string is never trimmed, case-folded or normalized, and may hold a NUL, so a port must not
-      hand the key to a function that stops at the first NUL byte.
-   2. Build the key: `salt`, then the character `:`, then that string.
-   3. Encode the key as UTF-8 and hash the bytes with MurmurHash3 x86 32-bit, seed 0. Read the result
-      as an unsigned integer. It must equal `digest`.
-   4. `digest mod 10000` must equal `bucket`.
-   5. Turn `splits` into half-open ranges by a running total: with `[3300, 3300, 3400]` the ranges are
+      hand the id to a function that stops at the first NUL byte.
+   2. Encode that string as UTF-8 and hash the bytes with MurmurHash3 x86 32-bit, passing the case's
+      `seed` as the hash seed. Read the result as an unsigned integer. It must equal `digest`.
+   3. `(digest * 10000) >> 32`, computed with a 64-bit product (or `floor(digest * 10000 / 2^32)` in
+      double precision, which is exact), must equal `bucket`.
+   4. Turn `splits` into half-open ranges by a running total: with `[3300, 3300, 3400]` the ranges are
       `[0, 3300)`, `[3300, 6600)` and `[6600, 10000)`. The arm whose range holds the bucket, taken from
       `arms` in the same position, must equal `variation`.
 3. For each entry of `invalid`, your implementation must refuse the id (an error value, an exception,
@@ -137,9 +136,9 @@ wrong string, and this case catches it.
 5. Optional: run the statistical checks of the uniformity block (see below). They are not part of
    passing.
 
-Worked example, first case: id `"user-42"`, salt `0123456789abcdef0123456789abcdef`, arms
-`["control", "treatment"]`, splits `[5000, 5000]`. Key `0123456789abcdef0123456789abcdef:user-42`;
-digest 982143694; bucket 3694; the range `[0, 5000)` holds it, so the arm is `control`.
+Worked example, first case: id `"user-42"`, seed 2903771455, arms `["control", "treatment"]`,
+splits `[5000, 5000]`. MurmurHash3 of the seven bytes of `user-42` from that seed is 2128225779;
+`(2128225779 × 10000) >> 32` is 4955; the range `[0, 5000)` holds it, so the arm is `control`.
 
 The id rules a port needs for `invalid`: a string must not be empty, must not hold a lone UTF-16
 surrogate and, in a language whose strings are bytes, must be well-formed UTF-8 (neither has a
@@ -226,33 +225,33 @@ What each runner does with them:
 ## The uniformity tolerance
 
 **The statistical checks are not part of a compatibility claim.** The vectors are the compatibility
-test: they are chosen to catch the mistakes a port makes in the key, the byte encoding, the hash, the
-modulo and the scan, and an implementation that passes them is taken to implement the same algorithm,
+test: they are chosen to catch the mistakes a port makes in the seed, the byte encoding, the hash, the
+scaling and the scan, and an implementation that passes them is taken to implement the same algorithm,
 whose distribution this bound describes. The bound is published so that anyone can check the algorithm
 itself, and so that a port can check its own distribution by a second, optional route. Passing the
 cases is enough.
 
 The `uniformity` block of the file holds every input of the checks as data:
 
-- `saltA` is `0123456789abcdef0123456789abcdef` and `saltB` is `fedcba9876543210fedcba9876543210`.
+- `seedA` is 2903771455 and `seedB` is 1180442671.
 - `stringIds` are `user-0` to `user-99999` and `integerIds` are the integers 1 to 100,000: each is
   `{ pattern?, first, last, count }` (100,000 ids each), the pattern `user-<n>` being given for strings.
-- `goodnessOfFit.checks` lists four checks: salt A over the string ids with the splits `[5000, 5000]`,
-  `[3300, 3300, 3400]` and `[1000, 9000]`, and salt A over the integer ids with `[5000, 5000]`.
-- `independence.checks` lists two checks over the string ids, salt A against salt B: splits
+- `goodnessOfFit.checks` lists four checks: seed A over the string ids with the splits `[5000, 5000]`,
+  `[3300, 3300, 3400]` and `[1000, 9000]`, and seed A over the integer ids with `[5000, 5000]`.
+- `independence.checks` lists two checks over the string ids, seed A against seed B: splits
   `[5000, 5000]` (a 2 by 2 table) and `[3300, 3300, 3400]` (3 by 3).
 - `significance` is 0.001, and `criticalValues` gives the Pearson chi-square critical value at that
   significance by degrees of freedom.
 
 Arms are taken in the order of the splits, control first; their names do not matter to the statistic.
 
-**Goodness of fit.** Assign every id with the check's salt and splits, and count `observed[i]`, the ids
+**Goodness of fit.** Assign every id with the check's seed and splits, and count `observed[i]`, the ids
 in arm `i`. With `N` ids, `expected[i] = N * splits[i] / 10000`. The statistic is the sum over arms of
 `(observed[i] - expected[i])^2 / expected[i]`, with `arms - 1` degrees of freedom. An arm with a count
 of 0 would have expected 0 and must be left out; none of the published checks has one.
 
-**Independence.** Assign every id under both salts with the same splits. Build a `k` by `k` table whose
-cell `(i, j)` counts the ids in arm `i` under the first salt and arm `j` under the second. With
+**Independence.** Assign every id under both seeds with the same splits. Build a `k` by `k` table whose
+cell `(i, j)` counts the ids in arm `i` under the first seed and arm `j` under the second. With
 `N` ids, `expected(i, j) = rowTotal(i) * columnTotal(j) / N`. The statistic is the sum over all cells of
 `(observed - expected)^2 / expected`, with `(k - 1)^2` degrees of freedom.
 
@@ -260,12 +259,12 @@ A check passes when its statistic is below the critical value for its degrees of
 
 | Check                                       | Degrees of freedom | Critical value | Measured |
 | ------------------------------------------- | ------------------ | -------------- | -------- |
-| goodness of fit, 5000/5000, string ids      | 1                  | 10.828         | 0.034    |
-| goodness of fit, 3300/3300/3400, string ids | 2                  | 13.816         | 0.947    |
-| goodness of fit, 1000/9000, string ids      | 1                  | 10.828         | 0.009    |
-| goodness of fit, 5000/5000, integer ids     | 1                  | 10.828         | 0.064    |
-| independence, salt A against salt B, 2 by 2 | 1                  | 10.828         | 0.512    |
-| independence, salt A against salt B, 3 by 3 | 4                  | 18.467         | 1.916    |
+| goodness of fit, 5000/5000, string ids      | 1                  | 10.828         | 0.117    |
+| goodness of fit, 3300/3300/3400, string ids | 2                  | 13.816         | 1.031    |
+| goodness of fit, 1000/9000, string ids      | 1                  | 10.828         | 0.178    |
+| goodness of fit, 5000/5000, integer ids     | 1                  | 10.828         | 2.480    |
+| independence, seed A against seed B, 2 by 2 | 1                  | 10.828         | 0.224    |
+| independence, seed A against seed B, 3 by 3 | 4                  | 18.467         | 3.569    |
 
 The measured column is what this library gave when the file was published. The id sets are fixed, so
 a statistic is a constant, never a random draw: it either always passes or always fails, and a failing
@@ -273,7 +272,7 @@ check is a finding about the algorithm, not a reason to pick other ids. This rep
 test recomputes every check from the file's own `uniformity` block and requires each to stay below its
 critical value, so the block cannot drift from what the tests prove.
 
-Goodness of fit says the arms get their share. Independence says two experiments with different salts
+Goodness of fit says the arms get their share. Independence says two experiments with different random seeds
 choose arms without correlation.
 
 ## Regenerating the file
@@ -307,8 +306,8 @@ by the independent implementation before the change can merge.
 `conformance.test.ts` checks the file and the code in six ways:
 
 1. **One-place changes fail.** It runs the runner against copies of the implementation, each changed in
-   one place, and requires at least one mismatch for each: seed 1 instead of 0, the digest with its
-   lowest bit flipped, `|` for the `:` separator, the digest read as signed, a number hashed as `"123.0"`
+   one place, and requires at least one mismatch for each: seed 0 instead of the experiment's, the seed
+   written as text before the id, the digest taken modulo 10,000, its top bit flipped, the digest read as signed, a number hashed as `"123.0"`
    text, and the range scan inclusive at the end. An implementation that accepts an id it must refuse,
    and one that repairs a lone surrogate instead of refusing it, fail too.
 2. **The file is well-formed.** Every string in it, keys included, is well-formed Unicode and the text is

@@ -11,9 +11,9 @@ invalid), checks that the UTF-8 bytes of every string id in `cases` pass that sa
 never refused), and exits 0 with one summary line or 1 with one line per mismatch.
 
 The algorithm:
-  key     = salt + ":" + id            (the id as a string; a safe integer becomes its decimal digits)
-  digest  = MurmurHash3 x86 32-bit, seed 0, over the UTF-8 bytes of key, as an unsigned integer
-  bucket  = digest mod 10000
+  digest  = MurmurHash3 x86 32-bit over the UTF-8 bytes of the id as a string (a safe integer becomes
+            its decimal digits), seeded with the experiment's seed (0 to 4294967295), unsigned
+  bucket  = (digest * 10000) >> 32     (integer arithmetic)
   arm     = the arm whose half-open range holds the bucket; ranges are running totals of splits
 
 The hash is checked first against public MurmurHash3 x86 32-bit values (the reference implementation
@@ -30,6 +30,7 @@ MASK = 0xFFFFFFFF
 N_BUCKETS = 10000
 MAX_ID_BYTES = 256
 MAX_SAFE = 2**53 - 1
+MAX_SEED = 2**32 - 1
 
 
 def rotl(value, bits):
@@ -155,16 +156,62 @@ def main(argv):
     if len(argv) != 2:
         print("usage: reference.py <assignment-vectors.json>")
         return 1
-    with open(argv[1], "r", encoding="utf-8") as handle:
-        data = json.load(handle)
+    problems = self_check()
+    if not problems:
+        with open(argv[1], "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        problems = check_vectors(data)
 
-    if data.get("specVersion") != 1 or data.get("algorithmVersion") != 1:
-        print("reference.py knows specVersion 1 and algorithmVersion 1 only")
+    if problems:
+        print("\n".join(problems))
         return 1
+    print(
+        f"reference.py: {len(data['cases'])} cases, {len(data['invalid'])} invalid ids, "
+        f"{len(data['invalidUtf16'])} invalid UTF-16 ids and {len(data['invalidUtf8'])} invalid UTF-8 byte strings "
+        "all agree"
+    )
+    return 0
+
+
+def self_check():
+    """This program must itself refuse a file of another version and a seed out of range.
+
+    Each made-up file is right in every other way. The seed 2^32 hashes like the seed 0, so only the
+    range check can refuse it.
+    """
+    digest = murmur3_x86_32(b"a", 0)
+    case = {
+        "id": "a",
+        "seed": 0,
+        "arms": ["only"],
+        "splits": [N_BUCKETS],
+        "digest": digest,
+        "bucket": (digest * N_BUCKETS) >> 32,
+        "variation": "only",
+    }
+    good = {
+        "specVersion": 2,
+        "algorithmVersion": 2,
+        "cases": [case],
+        "invalid": [{"id": ""}],
+        "invalidUtf16": [{"codeUnits": [0xD800]}],
+        "invalidUtf8": [{"hex": "ff"}],
+    }
+    made_up = (
+        ("a file of specVersion 1", {**good, "specVersion": 1}),
+        ("a seed of 2^32", {**good, "cases": [{**case, "seed": MAX_SEED + 1}]}),
+    )
+    return [f"self-check: accepted {name}" for name, bad in made_up if not check_vectors(bad)]
+
+
+def check_vectors(data):
+    """One line per disagreement with the file's contents; none when it all agrees."""
+    problems = []
+    if data.get("specVersion") != 2 or data.get("algorithmVersion") != 2:
+        return ["reference.py knows specVersion 2 and algorithmVersion 2 only"]
     for section in ("cases", "invalid", "invalidUtf16", "invalidUtf8"):
         if not data.get(section):
-            print(f"reference.py: the section {section!r} is missing or empty")
-            return 1
+            return [f"reference.py: the section {section!r} is missing or empty"]
 
     cases = data["cases"]
     for index, case in enumerate(cases):
@@ -174,8 +221,12 @@ def main(argv):
             continue
         if isinstance(case["id"], str) and bytes_are_refused(case["id"].encode("utf-8")):
             problems.append(f"cases[{index}] id {case['id']!r}: its UTF-8 bytes are refused by the byte rule")
-        digest = murmur3_x86_32((case["salt"] + ":" + text).encode("utf-8"), 0)
-        bucket = digest % N_BUCKETS
+        seed = case["seed"]
+        if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+            problems.append(f"cases[{index}] id {case['id']!r}: seed {seed!r} is not a whole number in range")
+            continue
+        digest = murmur3_x86_32(text.encode("utf-8"), seed)
+        bucket = (digest * N_BUCKETS) >> 32
         arm = arm_for(case["arms"], case["splits"], bucket)
         if sum(case["splits"]) != N_BUCKETS or len(case["arms"]) != len(case["splits"]):
             problems.append(f"cases[{index}] id {case['id']!r}: splits do not cover 10000 buckets")
@@ -213,15 +264,7 @@ def main(argv):
                 f"invalidUtf8[{index}] bytes {item['hex']!r}: expected refused, got accepted"
             )
 
-    if problems:
-        print("\n".join(problems))
-        return 1
-    print(
-        f"reference.py: {len(cases)} cases, {len(invalid)} invalid ids, "
-        f"{len(invalid_utf16)} invalid UTF-16 ids and {len(invalid_utf8)} invalid UTF-8 byte strings "
-        "all agree"
-    )
-    return 0
+    return problems
 
 
 if __name__ == "__main__":

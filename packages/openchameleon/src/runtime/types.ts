@@ -191,7 +191,10 @@ export interface Experiment<T> {
   readonly revision: number
   /** The earlier experiment this one continues, when it was created with `continueFrom`. */
   readonly continueFrom?: string
-  /** Whole-number percentages, control first, as `createExperiment` took them. */
+  /**
+   * Each arm's share in percent, control first. Whole numbers as `createExperiment` takes them; an
+   * experiment may hold finer counts (50.01 and 49.99), which are shown exactly.
+   */
   readonly splits: readonly number[]
   readonly control: ExperimentArm<T>
   readonly variations: readonly ExperimentArm<T>[]
@@ -237,7 +240,7 @@ export interface WriteOptions {
 
 /** The last argument of `createExperiment`. */
 export interface CreateExperimentOptions extends WriteOptions {
-  /** The name of an earlier experiment on the instance whose salt this one takes, so every user keeps their arm. */
+  /** The name of an earlier experiment on the instance whose seed and split this one takes, so every user keeps their arm. */
   readonly continueFrom?: string
 }
 
@@ -249,7 +252,10 @@ export interface ExperimentChanges<T> {
   readonly variations?: readonly ArmInput<T>[]
   /** Replace the label; allowed in every state. */
   readonly label?: string
-  /** Whole-number percentages, control first; only a never-live draft may change them. */
+  /**
+   * Whole-number percentages, control first; only a never-live draft may change them. The `splits` of
+   * a result, handed back exactly, change nothing in any state.
+   */
   readonly splits?: readonly number[]
 }
 
@@ -276,12 +282,15 @@ export interface ExperimentsRead<T> {
  */
 export interface ManagementHandle<T = JsonValue> {
   readonly name: string
-  /** Add a draft at revision 1; the first one on an instance creates its document. */
+  /**
+   * Add a draft at revision 1; the first one on an instance creates its document. `splits` are
+   * whole-number percentages, or `undefined` with `continueFrom`.
+   */
   createExperiment(
     spec: ExperimentSpec,
     control: ArmInput<T>,
     variations: readonly ArmInput<T>[],
-    splits: readonly number[],
+    splits: readonly number[] | undefined,
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>>
   /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label alone. */

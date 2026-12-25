@@ -100,7 +100,7 @@ describe('failure drill: the store goes down', () => {
 
 describe('failure drill: a corrupt document', () => {
   const corrupt = bytesOf(
-    `{"formatVersion":1,"experiments":[{"name":"x","__proto__":"${SECRET}"}]}`,
+    `{"formatVersion":2,"experiments":[{"name":"x","__proto__":"${SECRET}"}]}`,
   )
 
   it('refuses it, keeps serving the last good copy and logs DOCUMENT_REFUSED without the bytes', async () => {

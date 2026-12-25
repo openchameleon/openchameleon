@@ -13,6 +13,7 @@
 ## Table of contents
 
 - [How the pieces fit](#how-the-pieces-fit)
+  - [Why every experiment has its own seed](#why-every-experiment-has-its-own-seed)
 - [Quickstart](#quickstart)
   - [1. Create the bucket](#1-create-the-bucket)
   - [2. Point the CLI at it and run init](#2-point-the-cli-at-it-and-run-init)
@@ -61,6 +62,30 @@
   the shape every stored payload must have.
 - The library sends nothing anywhere except to the bucket you configured and to the functions you
   pass in.
+
+### Why every experiment has its own seed
+
+The seed is a random number that decides how users are shuffled. If two experiments shared one, every user
+would sit in the same place in both: everyone who got the new paywall would also get the new onboarding, and
+you could not tell which one changed the result.
+
+```text
+                  experiment A (seed 17)      experiment B (seed 2903771455)
+ "alice"          bucket 8092   treatment     bucket 2634   control
+ "user-6565"      bucket 5000   treatment     bucket 3722   control
+```
+
+Buckets run from 0 to 9999, and in a 50/50 split the first 5,000 are the control.
+
+When you want users to stay where they are, use `continueFrom`:
+
+```text
+ paywall-v1   seed 17, 50/50
+     | continueFrom copies the seed and the split
+     v
+ paywall-v2   seed 17, 50/50       "alice": bucket 8092 in both, the same arm
+ paywall-new  a fresh random seed  "alice": placed again
+```
 
 ## Quickstart
 
@@ -270,7 +295,7 @@ bucket unreachable, timing out or refusing the read) at startup no longer stops 
 resolves, every `getVariation` answers the default you gave `getInstance`, and no exposure is recorded.
 The refresh keeps retrying on its schedule, and the first pass that reads every file switches to the
 stored experiments and calls `onStart`. The usual alerts tell the team: `REFRESH_FAILED` at once,
-`CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval), `CONFIG_RECOVERED` at the switch. An invalid or newer file, or
+`CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval), `CONFIG_RECOVERED` at the switch. An invalid file or one of another format version, or
 a bad option, still rejects. The first read gets 5 seconds: if the bucket hangs, `create()` resolves within 5 s on defaults (without the option it waits the full 90 seconds at the default interval before rejecting), and a first read slower than 5 s also boots on defaults and goes live at the next refresh. Only an app whose users can safely see the default while the store is down
 should choose it; the default stays fail-fast.
 
@@ -935,8 +960,8 @@ npx openchameleon swap paywall paywall-2026 paywall-2026-ship --env production -
 
 A script or CI job has no terminal to ask, so it passes `--yes` to `swap`, as to `activate`; without it the command refuses and writes nothing.
 
-Do not use `continueFrom` here: it requires the same arm names and the same split as the earlier
-experiment, and a 0/100 split is not. The new experiment draws arms of its own, but with every bucket
+Do not use `continueFrom` here: it copies the earlier experiment's split and takes none of its own, so
+it cannot give one arm every user. The new experiment draws a seed of its own, but with every bucket
 on `slideshow` everyone gets it. Users are exposed under the new experiment, so your analysis should
 ignore it. Make the winner the code default later, when you next deploy.
 
@@ -979,12 +1004,12 @@ move the arm: the arm follows the id you passed to `getVariation`.
 
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
 
-| Code                     | Usual cause                                                                                                                                                    |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), no network, a timeout                                                                            |
-| `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set |
-| `UNKNOWN_FORMAT_VERSION` | a stored file written by a newer version of OpenChameleon: upgrade the server                                                                                  |
-| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                          |
+| Code                     | Usual cause                                                                                                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), no network, a timeout                                                                                                                                                         |
+| `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                              |
+| `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) |
+| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                       |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
