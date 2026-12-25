@@ -122,7 +122,7 @@ describe('OpenChameleon.manage(name, { storage, logger })', () => {
 
   it('rejects with UNKNOWN_FORMAT_VERSION for a document of a newer format', async () => {
     const adapter = await store(async (a) =>
-      a.put('paywall', bytesOf('{"formatVersion":2,"experiments":[]}')),
+      a.put('paywall', bytesOf('{"formatVersion":3,"experiments":[]}')),
     )
     expect(await startupCode(OpenChameleon.manage('paywall', { storage: adapter }))).toBe(
       'UNKNOWN_FORMAT_VERSION',

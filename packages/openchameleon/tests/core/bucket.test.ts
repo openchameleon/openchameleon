@@ -1,10 +1,10 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { MAX_ID_BYTES, assignmentKey, bucketFor, normalizeId } from '@/core/bucket.js'
+import { MAX_ID_BYTES, MAX_SEED, bucketFor, normalizeId } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS } from '@/core/splits.js'
 
-const SALT = '0123456789abcdef0123456789abcdef'
+const SEED = 17
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length
 
 // Independent of the library's own scan: encodeURIComponent throws on a lone surrogate.
@@ -20,8 +20,7 @@ const wellFormed = (text: string): boolean => {
 // One fixed seed so every run, and every machine, explores the same cases.
 const FC = { seed: 20261125, numRuns: 300 }
 
-const saltArb = fc.stringMatching(/^[0-9a-f]{32}$/)
-// Any code unit, including lone surrogates, so the strings below are not all well-formed.
+const seedArb = fc.integer({ min: 0, max: MAX_SEED })
 const anyUnitsString = fc
   .array(fc.integer({ min: 0, max: 0xffff }), { maxLength: 40 })
   .map((units) => String.fromCharCode(...units))
@@ -84,62 +83,64 @@ describe('normalizeId', () => {
   })
 })
 
-describe('assignmentKey', () => {
-  it('is the salt, a colon, then the id byte for byte', () => {
-    expect(assignmentKey(SALT, 'user:1')).toBe(`${SALT}:user:1`)
+describe('bucketFor', () => {
+  it('is the hash of the id, seeded, scaled into 10,000: floor(hash * 10000 / 2^32)', () => {
+    const hash = murmur3_32(new TextEncoder().encode('user-42'), SEED)
+    expect(bucketFor(SEED, 'user-42')).toBe(Number((BigInt(hash) * 10_000n) >> 32n))
   })
 
-  it.each(['', 'abc', SALT.toUpperCase(), SALT + '0', SALT.slice(1), 'g'.repeat(32), `${SALT}\n`])(
-    'throws a RangeError for the bad salt %j',
-    (salt) => {
-      expect(() => assignmentKey(salt, 'x')).toThrow(RangeError)
+  it.each([
+    ['7c9e6679-7425-40de-944b-e07fc1f90ae7', 17, 692517310, 1612],
+    ['7c9e6679-7425-40de-944b-e07fc1f90ae7', 2903771455, 1528890027, 3559],
+    ['alice', 17, 3475542790, 8092],
+    ['alice', 2903771455, 1131351749, 2634],
+    ['user-6565', 17, 2147872130, 5000],
+  ])('gives the known answer for %j under seed %d', (id, seed, hash, bucket) => {
+    expect(murmur3_32(new TextEncoder().encode(id), seed)).toBe(hash)
+    expect(bucketFor(seed, id)).toBe(bucket)
+  })
+
+  it('agrees with 64-bit integer arithmetic for the largest digest', () => {
+    const top = 0xffffffff
+    expect(Math.floor((top * N_BUCKETS) / 2 ** 32)).toBe(
+      Number((BigInt(top) * BigInt(N_BUCKETS)) >> 32n),
+    )
+  })
+
+  it.each([0, 1, 2 ** 31, MAX_SEED])('accepts the seed %d', (seed) => {
+    expect(() => bucketFor(seed, 'x')).not.toThrow()
+  })
+
+  it.each([undefined, -1, -0, 1.5, MAX_SEED + 1, NaN, Infinity, '17'])(
+    'throws a RangeError for the bad seed %s',
+    (seed) => {
+      expect(() => bucketFor(seed as number, 'x')).toThrow(RangeError)
     },
   )
-})
-
-describe('bucketFor', () => {
-  it('is the hash of the key mod 10,000', () => {
-    const key = new TextEncoder().encode(`${SALT}:user-42`)
-    expect(bucketFor(SALT, 'user-42')).toBe(murmur3_32(key, 0) % 10_000)
-  })
-
-  it('reads the digest as unsigned (a digest of 2^31 or more stays positive)', () => {
-    // Searching a few ids finds one whose digest has the top bit set; its bucket must be in range.
-    let seen = false
-    for (let i = 0; i < 200 && !seen; i += 1) {
-      const digest = murmur3_32(new TextEncoder().encode(`${SALT}:${i}`), 0)
-      if (digest >= 2 ** 31) {
-        seen = true
-        expect(bucketFor(SALT, String(i))).toBe(digest % 10_000)
-      }
-    }
-    expect(seen).toBe(true)
-  })
 
   it('gives the same bucket for 123 and "123"', () => {
     const result = normalizeId(123)
-    expect(result.ok && bucketFor(SALT, result.id)).toBe(bucketFor(SALT, '123'))
+    expect(result.ok && bucketFor(SEED, result.id)).toBe(bucketFor(SEED, '123'))
   })
 })
 
 describe('properties', () => {
   it('reproduces the worked example in the core README', () => {
-    const salt = '0123456789abcdef0123456789abcdef'
-    expect(bucketFor(salt, 'user-42')).toBe(3694)
-    expect(bucketFor(salt, '123')).toBe(634)
+    expect(bucketFor(17, 'alice')).toBe(8092)
+    expect(bucketFor(2903771455, 'alice')).toBe(2634)
   })
 
-  it('guards purity: the same salt and id give the same bucket every time', () => {
+  it('guards purity: the same seed and id give the same bucket every time', () => {
     fc.assert(
-      fc.property(saltArb, wellFormedId, (salt, id) => bucketFor(salt, id) === bucketFor(salt, id)),
+      fc.property(seedArb, wellFormedId, (seed, id) => bucketFor(seed, id) === bucketFor(seed, id)),
       FC,
     )
   })
 
   it('the bucket is an integer in [0, 10000)', () => {
     fc.assert(
-      fc.property(saltArb, wellFormedId, (salt, id) => {
-        const b = bucketFor(salt, id)
+      fc.property(seedArb, wellFormedId, (seed, id) => {
+        const b = bucketFor(seed, id)
         return Number.isInteger(b) && b >= 0 && b < N_BUCKETS
       }),
       FC,
@@ -149,15 +150,15 @@ describe('properties', () => {
   it('a safe integer and its decimal string give the same bucket', () => {
     fc.assert(
       fc.property(
-        saltArb,
+        seedArb,
         fc.integer({ min: Number.MIN_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER }),
-        (salt, n) => {
+        (seed, n) => {
           const fromNumber = normalizeId(n)
           const fromString = normalizeId(String(n))
           return (
             fromNumber.ok &&
             fromString.ok &&
-            bucketFor(salt, fromNumber.id) === bucketFor(salt, fromString.id)
+            bucketFor(seed, fromNumber.id) === bucketFor(seed, fromString.id)
           )
         },
       ),
@@ -219,19 +220,11 @@ describe('properties', () => {
     )
   })
 
-  it('never alters a string id: the key holds it byte for byte', () => {
+  it('never alters a string id', () => {
     fc.assert(
-      fc.property(saltArb, fc.oneof(wellFormedId, anyCharId), (salt, id) => {
+      fc.property(fc.oneof(wellFormedId, anyCharId), (id) => {
         const r = normalizeId(id)
-        if (!r.ok || r.id !== id) return false
-        const keyBytes = new TextEncoder().encode(assignmentKey(salt, r.id))
-        const idBytes = new TextEncoder().encode(id)
-        const tail = keyBytes.subarray(33)
-        return (
-          keyBytes[32] === 0x3a &&
-          tail.length === idBytes.length &&
-          tail.every((b, i) => b === idBytes[i])
-        )
+        return r.ok && r.id === id
       }),
       FC,
     )

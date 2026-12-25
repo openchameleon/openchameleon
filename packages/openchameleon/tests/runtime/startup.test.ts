@@ -44,7 +44,7 @@ describe('create() rejects with a StartupError when the store cannot be used', (
 
   it('UNKNOWN_FORMAT_VERSION for a document with a newer major format', async () => {
     const start = startHarness(async (a) => {
-      await a.put('paywall', bytesOf('{"formatVersion":2,"experiments":[]}'))
+      await a.put('paywall', bytesOf('{"formatVersion":3,"experiments":[]}'))
     })
     expect(await codeOf(start)).toBe('UNKNOWN_FORMAT_VERSION')
   })
@@ -52,8 +52,8 @@ describe('create() rejects with a StartupError when the store cannot be used', (
   it('INVALID_DOCUMENT for bytes that are not JSON, a broken rule, or an oversize document', async () => {
     const broken = [
       bytesOf('{not json'),
-      bytesOf('{"formatVersion":1,"experiments":[{"name":"Bad Name"}]}'),
-      bytesOf('{"formatVersion":1,"experiments":[{"__proto__":{}}]}'),
+      bytesOf('{"formatVersion":2,"experiments":[{"name":"Bad Name"}]}'),
+      bytesOf('{"formatVersion":2,"experiments":[{"__proto__":{}}]}'),
     ]
     for (const bytes of broken) {
       expect(await codeOf(startHarness(async (a) => a.put('paywall', bytes)))).toBe(
@@ -74,7 +74,7 @@ describe('create() rejects with a StartupError when the store cannot be used', (
 
   it('names the instance but never the document in the message', async () => {
     const error = await startHarness(async (a) =>
-      a.put('paywall', bytesOf('{"formatVersion":1,"experiments":[{"__proto__":"SECRET-VALUE"}]}')),
+      a.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":"SECRET-VALUE"}]}')),
     ).catch((e: unknown) => e as Error)
     expect((error as Error).message).toContain("'paywall'")
     expect((error as Error).message).not.toContain('SECRET-VALUE')

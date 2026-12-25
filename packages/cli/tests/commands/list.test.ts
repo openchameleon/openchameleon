@@ -177,7 +177,7 @@ describe('list keeps its table to its columns when a row fails', () => {
   it('prints the code in the table and the message beneath it', async () => {
     await seed('good', { name: 'live-experiment', label: 'A label' })
     h.fake.seed('bad.json', new TextEncoder().encode('nonsense'))
-    h.fake.seed('worse.json', new TextEncoder().encode('{"formatVersion":1,"experiments":"no"}'))
+    h.fake.seed('worse.json', new TextEncoder().encode('{"formatVersion":2,"experiments":"no"}'))
     const out = await h.run('list')
     expect(out.code).toBe(4)
     const [header, ...rows] = out.stdout.split('\n')

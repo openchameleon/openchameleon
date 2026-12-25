@@ -367,12 +367,26 @@ describe('every error a management call can raise, one test each', () => {
           { name: 'next' },
           control,
           [{ name: 'other-arm', data: DEFAULT }],
-          [50, 50],
+          undefined,
           { continueFrom: 'paywall-2026' },
         ),
       'CONTINUE_FROM_MISMATCH',
       ValidationError,
     )
+  })
+
+  it('CONTINUE_FROM_MISMATCH: splits given with continueFrom', async () => {
+    const h = await withDoc()
+    const error = await refused(
+      h,
+      () =>
+        admin(h).createExperiment({ name: 'next' }, control, [slideshow], [50, 50], {
+          continueFrom: 'paywall-2026',
+        }),
+      'CONTINUE_FROM_MISMATCH',
+      ValidationError,
+    )
+    expect(error.message).toContain('leave the splits out')
   })
 
   it('CONTINUE_FROM_MISMATCH: continueFrom_refuses_a_unit_mismatch through the management handle', async () => {
@@ -384,7 +398,7 @@ describe('every error a management call can raise, one test each', () => {
           { name: 'next', unit: 'session' },
           control,
           [slideshow],
-          [50, 50],
+          undefined,
           {
             continueFrom: 'paywall-2026',
           },
@@ -457,7 +471,7 @@ describe('every error a management call can raise, one test each', () => {
     await refused(
       h,
       () =>
-        admin(h).createExperiment({ name: 'next' }, control, [slideshow], [50, 50], {
+        admin(h).createExperiment({ name: 'next' }, control, [slideshow], undefined, {
           continueFrom: 'nothing-here',
         }),
       'NOT_FOUND',
@@ -523,7 +537,7 @@ describe('every error a management call can raise, one test each', () => {
 
   it('STORAGE_FAILED: the stored document is invalid, so it is never written over', async () => {
     const h = await withDoc()
-    await h.adapter.put('paywall', bytesOf('{"formatVersion":1,"experiments":"nope"}'))
+    await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":"nope"}'))
     const error = await refused(
       h,
       () => admin(h).activateExperiment({ name: 'paywall-2026' }),
@@ -535,7 +549,7 @@ describe('every error a management call can raise, one test each', () => {
 
   it('STORAGE_FAILED: the stored document has a format version newer than this library reads', async () => {
     const h = await withDoc()
-    await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[]}'))
+    await h.adapter.put('paywall', bytesOf('{"formatVersion":3,"experiments":[]}'))
     const error = await refused(
       h,
       () => admin(h).activateExperiment({ name: 'paywall-2026' }),

@@ -2,10 +2,10 @@
  * MurmurHash3, x86 variant, 32-bit output, over a byte array.
  *
  * Synchronous and pure: the same bytes and seed always give the same digest, in every runtime. The
- * digest is returned as an unsigned 32-bit integer. The library always passes seed 0; the parameter
- * exists so the published reference vectors, which use other seeds, can be checked.
+ * digest is returned as an unsigned 32-bit integer. The seed is always passed: the library hashes
+ * each id with its experiment's seed.
  */
-export function murmur3_32(bytes: Uint8Array, seed = 0): number {
+export function murmur3_32(bytes: Uint8Array, seed: number): number {
   const c1 = 0xcc9e2d51
   const c2 = 0x1b873593
   const length = bytes.length

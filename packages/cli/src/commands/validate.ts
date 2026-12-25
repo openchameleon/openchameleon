@@ -9,7 +9,7 @@ const SCRATCH_INSTANCE = 'validate'
 
 /**
  * Run the library's create on a throwaway store. A `continueFrom` is checked against an earlier
- * experiment made from the same arms, splits and unit, because the real earlier one lives in an
+ * experiment made from the same arms and unit, because the real earlier one lives in an
  * instance this command is not given.
  */
 async function dryRun(file: ExperimentFile): Promise<void> {
@@ -26,7 +26,8 @@ async function dryRun(file: ExperimentFile): Promise<void> {
       { name: continueFrom, ...(file.unit === undefined ? {} : { unit: file.unit }) },
       file.control,
       file.variations,
-      file.splits,
+      // Any valid split: the real one is the earlier experiment's, which the file does not hold.
+      [100, ...file.variations.map(() => 0)],
     )
   }
   await handle.createExperiment(
@@ -55,7 +56,7 @@ export const validate: Command = {
       ...(file.continueFrom === undefined
         ? []
         : [
-            `that the arm names, splits and unit match '${safe(file.continueFrom)}' (create compares them with the instance)`,
+            `that the arm names and unit match '${safe(file.continueFrom)}' (create compares them with the instance)`,
           ]),
     ]
     return {

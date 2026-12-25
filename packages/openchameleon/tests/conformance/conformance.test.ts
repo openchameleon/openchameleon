@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, assign } from '@/core/assign.js'
-import { assignmentKey, normalizeId } from '@/core/bucket.js'
+import { normalizeId } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
 import { armCounts, goodnessOfFit, independence } from '../helpers/chi-square.js'
@@ -21,9 +21,10 @@ const fileText = readFileSync(FILE_URL, 'utf8')
 const file = JSON.parse(fileText) as VectorsFile
 
 interface Variant {
-  seed?: number
+  ignoreSeed?: boolean
+  seedInKey?: boolean
+  modulo?: boolean
   xorDigest?: boolean
-  separator?: string
   signed?: boolean
   numberText?: (n: number) => string
   inclusiveEnd?: boolean
@@ -31,19 +32,19 @@ interface Variant {
 
 /**
  * The shipped path: `assign()` decides the bucket and the arm, exactly as a request does. The digest
- * is not part of its result, so it is computed from the same key to compare with the file.
+ * is not part of its result, so it is computed from the same bytes to compare with the file.
  */
 function library(): Implementation {
-  return (id, salt, arms, splits) => {
+  return (id, seed, arms, splits) => {
     const result = assign(id, {
-      salt,
+      seed,
       algorithmVersion: CORE_ALGORITHM_VERSION,
       table: countsToRanges(arms, splits),
     })
     if (result.kind === 'invalid') return 'invalid'
     const normalized = normalizeId(id)
     if (!normalized.ok) throw new Error('assign accepted an id the id rule refuses')
-    const digest = murmur3_32(encoder.encode(assignmentKey(salt, normalized.id)), 0)
+    const digest = murmur3_32(encoder.encode(normalized.id), seed)
     const variation = result.kind === 'assigned' ? result.variation : 'unassigned'
     return { digest, bucket: result.bucket, variation }
   }
@@ -54,16 +55,16 @@ function library(): Implementation {
  * deviation, so each mutant below differs from a passing implementation in exactly one place.
  */
 function implementation(variant: Variant = {}): Implementation {
-  return (id, salt, arms, splits) => {
+  return (id, seed, arms, splits) => {
     const normalized = normalizeId(id)
     if (!normalized.ok) return 'invalid'
     const text =
       typeof id === 'number' && variant.numberText ? variant.numberText(id) : normalized.id
-    const key = assignmentKey(salt, text).replace(`${salt}:`, `${salt}${variant.separator ?? ':'}`)
-    let digest = murmur3_32(encoder.encode(key), variant.seed ?? 0)
-    if (variant.xorDigest) digest = (digest ^ 1) >>> 0
+    const key = variant.seedInKey ? `${seed}:${text}` : text
+    let digest = murmur3_32(encoder.encode(key), variant.ignoreSeed ? 0 : seed)
+    if (variant.xorDigest) digest = (digest ^ 0x80000000) >>> 0
     if (variant.signed) digest = digest | 0
-    const bucket = digest % N_BUCKETS
+    const bucket = variant.modulo ? digest % N_BUCKETS : Math.floor((digest * N_BUCKETS) / 2 ** 32)
     const ranges = countsToRanges(arms, splits)
     const hit = ranges.find((r) =>
       variant.inclusiveEnd
@@ -77,9 +78,9 @@ function implementation(variant: Variant = {}): Implementation {
 describe('the conformance vectors file', () => {
   it('parses, states both versions, and keeps every table well formed', () => {
     expect(file.specVersion).toBe(SPEC_VERSION)
-    expect(file.specVersion).toBe(1)
+    expect(file.specVersion).toBe(2)
     expect(file.algorithmVersion).toBe(ALGORITHM_VERSION)
-    expect(file.algorithmVersion).toBe(1)
+    expect(file.algorithmVersion).toBe(2)
     expect(file.cases.length).toBeGreaterThan(200)
     for (const c of file.cases) {
       expect(c.arms.length).toBe(c.splits.length)
@@ -126,7 +127,7 @@ describe('the conformance vectors file', () => {
     const zero = file.cases.find(
       (c) =>
         Object.is(c.id, 0) &&
-        c.salt === negativeZero[0]?.salt &&
+        c.seed === negativeZero[0]?.seed &&
         c.splits.join() === negativeZero[0]?.splits.join(),
     )
     expect(zero).toBeDefined()
@@ -136,11 +137,24 @@ describe('the conformance vectors file', () => {
   })
 
   it('holds the worked examples', () => {
-    const find = (id: unknown) =>
-      file.cases.find((c) => c.salt === '0123456789abcdef0123456789abcdef' && c.id === id)
-    expect(find('user-42')?.bucket).toBe(3694)
-    expect(find(123)?.bucket).toBe(634)
-    expect(find('123')?.bucket).toBe(634)
+    const find = (id: unknown, seed: number, first = 5000) =>
+      file.cases.find((c) => c.seed === seed && c.id === id && c.splits[0] === first)
+    expect(find('alice', 17)).toMatchObject({ digest: 3475542790, bucket: 8092 })
+    expect(find('alice', 2903771455)).toMatchObject({ digest: 1131351749, bucket: 2634 })
+    const uuid = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    expect(find(uuid, 17)).toMatchObject({ digest: 692517310, bucket: 1612 })
+    expect(find(uuid, 2903771455)).toMatchObject({ digest: 1528890027, bucket: 3559 })
+    expect(find('user-6565', 17)).toMatchObject({ bucket: 5000, variation: 'treatment' })
+    expect(find('user-6565', 17, 5001)).toMatchObject({ digest: 2147872130, variation: 'control' })
+  })
+
+  it('covers the named seeds and the splits percentages cannot express', () => {
+    const seeds = new Set(file.cases.map((c) => c.seed))
+    for (const seed of [0, 1, 17, 299, 2 ** 31, 4294967295]) expect(seeds).toContain(seed)
+    const tables = new Set(file.cases.map((c) => c.splits.join('/')))
+    for (const table of ['5001/4999', '3334/3333/3333', '101/9899', '10000/0']) {
+      expect(tables).toContain(table)
+    }
   })
 
   it('is regenerated byte for byte by the generator', () => {
@@ -158,9 +172,10 @@ describe('our implementation against the vectors', () => {
   })
 
   const mutants: [string, Variant][] = [
-    ['seed 1 instead of 0', { seed: 1 }],
-    ['the digest XOR 1', { xorDigest: true }],
-    ['"|" for the ":" separator', { separator: '|' }],
+    ['seed 0 instead of the experiment seed', { ignoreSeed: true }],
+    ['the seed as text before the id', { seedInKey: true }],
+    ['the digest modulo 10,000 instead of scaled', { modulo: true }],
+    ['the digest with its top bit flipped', { xorDigest: true }],
     ['the digest read as signed', { signed: true }],
     ['a number hashed as "123.0" style text', { numberText: (n) => `${n}.0` }],
     ['the scan reading ranges inclusive at the end', { inclusiveEnd: true }],
@@ -170,8 +185,8 @@ describe('our implementation against the vectors', () => {
   })
 
   it('fails an implementation that accepts an id it must refuse', () => {
-    const lax: Implementation = (id, salt, arms, splits) => {
-      const real = implementation()(id, salt, arms, splits)
+    const lax: Implementation = (id, seed, arms, splits) => {
+      const real = implementation()(id, seed, arms, splits)
       return real === 'invalid' ? { digest: 0, bucket: 0, variation: 'control' } : real
     }
     expect(runVectors(file, lax).some((m) => m.section === 'invalid')).toBe(true)
@@ -179,8 +194,8 @@ describe('our implementation against the vectors', () => {
 
   it('fails an implementation that repairs a lone surrogate instead of refusing it', () => {
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
-    const repairing: Implementation = (id, salt, arms, splits) =>
-      implementation()(typeof id === 'string' ? id.replace(lone, '\ufffd') : id, salt, arms, splits)
+    const repairing: Implementation = (id, seed, arms, splits) =>
+      implementation()(typeof id === 'string' ? id.replace(lone, '\ufffd') : id, seed, arms, splits)
     const found = runVectors(file, repairing)
     expect(found.length).toBe(2)
     expect(found.every((m) => m.section === 'invalidUtf16')).toBe(true)
@@ -219,7 +234,7 @@ describe('the ids that are bytes but not well-formed UTF-8', () => {
 
 describe('the published uniformity bound', () => {
   const block = file.uniformity
-  const salts = { saltA: block.saltA, saltB: block.saltB }
+  const seeds = { seedA: block.seedA, seedB: block.seedB }
   const idSets = {
     stringIds: Array.from(
       { length: block.stringIds.count },
@@ -234,40 +249,40 @@ describe('the published uniformity bound', () => {
     splits.length === 2
       ? ['control', 'treatment']
       : ['control', ...splits.slice(1).map((_, i) => `variant-${i + 1}`)]
-  const table = (salt: string, splits: readonly number[]) => ({
-    salt,
-    algorithmVersion: 1,
+  const table = (seed: number, splits: readonly number[]) => ({
+    seed,
+    algorithmVersion: 2,
     table: countsToRanges(armsFor(splits), splits),
   })
   const critical = (df: number) => block.criticalValues[String(df)] as number
 
-  it('publishes the id sets and salts the checks below use', () => {
+  it('publishes the id sets and seeds the checks below use', () => {
     expect(block.requiredForCompatibility).toBe(false)
     expect(block.significance).toBe(0.001)
-    expect(block.saltA).not.toBe(block.saltB)
+    expect(block.seedA).not.toBe(block.seedB)
     expect(idSets.stringIds.at(-1)).toBe(`user-${block.stringIds.last}`)
     expect(idSets.integerIds.at(-1)).toBe(block.integerIds.last)
     expect(Object.keys(block.criticalValues).sort()).toEqual(['1', '2', '4'])
   })
 
   it.each(block.goodnessOfFit.checks)(
-    'goodness of fit stays below the critical value: $ids $salt $splits',
+    'goodness of fit stays below the critical value: $ids $seed $splits',
     (check) => {
       const ids = idSets[check.ids]
       const arms = armsFor(check.splits)
-      const observed = armCounts(table(salts[check.salt], check.splits), arms, ids)
+      const observed = armCounts(table(seeds[check.seed], check.splits), arms, ids)
       const statistic = goodnessOfFit(observed, check.splits)
       expect(statistic, `observed ${observed.join(',')}`).toBeLessThan(critical(arms.length - 1))
     },
   )
 
   it.each(block.independence.checks)(
-    'independence stays below the critical value: $ids $firstSalt/$secondSalt $splits',
+    'independence stays below the critical value: $ids $firstSeed/$secondSeed $splits',
     (check) => {
       const arms = armsFor(check.splits)
       const { statistic, df } = independence(
-        table(salts[check.firstSalt], check.splits),
-        table(salts[check.secondSalt], check.splits),
+        table(seeds[check.firstSeed], check.splits),
+        table(seeds[check.secondSeed], check.splits),
         arms,
         idSets[check.ids],
       )

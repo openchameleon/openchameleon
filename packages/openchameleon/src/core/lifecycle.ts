@@ -27,16 +27,19 @@ export interface CreateInput {
   /** What the ids identify; `user` when absent. */
   readonly unit?: string
   /**
-   * 32 lowercase hex characters, drawn by the caller. Required unless `continueFrom` is given, and
-   * then refused: the new experiment takes the earlier one's salt.
+   * A whole number from 0 to 4,294,967,295, drawn by the caller. Required unless `continueFrom` is
+   * given, and then refused: the new experiment takes the earlier one's seed.
    */
-  readonly salt?: string
-  /** The name of an earlier experiment on the instance, in any state, whose salt this one copies. */
+  readonly seed?: number
+  /** The name of an earlier experiment on the instance, in any state, whose seed and counts this one copies. */
   readonly continueFrom?: string
   readonly control: StoredArm
   readonly variations: readonly StoredArm[]
-  /** Whole-number percentages, control first, summing to 100. */
-  readonly splits: readonly number[]
+  /**
+   * Whole-number percentages, control first, summing to 100. Required unless `continueFrom` is
+   * given, and then left out: the counts are the earlier experiment's.
+   */
+  readonly splits?: readonly number[] | undefined
 }
 
 export interface UpdateInput {
@@ -98,12 +101,63 @@ function armNames(experiment: StoredExperiment): readonly string[] {
 }
 
 /**
+ * What a continuing experiment takes from the earlier one: its seed and stored counts, so every user
+ * keeps their arm. Refused (`CONTINUE_FROM_MISMATCH`) when splits are given, or when the unit (`user`
+ * when none is given) or the arm names, in order with the control first, differ. A seed given as
+ * well is a `RangeError`: the caller draws none.
+ */
+function carried(
+  document: StoredDocument,
+  from: string,
+  input: CreateInput,
+): { readonly seed: number; readonly splits: readonly number[] } {
+  const earlier = document.experiments[find(document, from)] as StoredExperiment
+  if (input.seed !== undefined) {
+    throw new RangeError(
+      "a continuing experiment takes the earlier one's seed, so none may be given",
+    )
+  }
+  if (input.splits !== undefined) {
+    throw new ValidationError(
+      'CONTINUE_FROM_MISMATCH',
+      'leave the splits out with continueFrom: they are taken from the earlier experiment',
+    )
+  }
+  const unit = input.unit ?? 'user'
+  if (isNonEmptyText(unit) && unit !== earlier.unit) {
+    throw new ValidationError(
+      'CONTINUE_FROM_MISMATCH',
+      `the unit must match the earlier experiment's, or the carried split means nothing: this one buckets ${JSON.stringify(unit)} and the earlier one buckets ${JSON.stringify(earlier.unit)}`,
+    )
+  }
+  const names = [input.control.name, ...input.variations.map((arm) => arm.name)]
+  const earlierNames = armNames(earlier)
+  if (names.length !== earlierNames.length || names.some((name, i) => name !== earlierNames[i])) {
+    throw new ValidationError(
+      'CONTINUE_FROM_MISMATCH',
+      'the arm names must match the earlier experiment exactly, or users would move',
+    )
+  }
+  return { seed: earlier.seed, splits: earlier.splits }
+}
+
+/** The seed and counts of an experiment that continues none. */
+function drawn(input: CreateInput): {
+  readonly seed: number
+  readonly splits: readonly number[]
+} {
+  // A missing split table is refused like any other bad one.
+  const splits = percentagesToCounts(input.splits as readonly number[])
+  if (input.seed === undefined) {
+    throw new RangeError('a seed is required when the experiment does not continue another')
+  }
+  return { seed: input.seed, splits }
+}
+
+/**
  * Add a new draft at revision 1. Refused when the name is used, in any state. With `continueFrom`
- * the draft copies the named experiment's salt, so every user keeps their arm; it is refused
- * (`CONTINUE_FROM_MISMATCH`) unless the unit (`user` when none is given), the arm names, in order
- * with the control first, and the split counts match the earlier experiment's exactly. A salt given
- * as well is a `RangeError`: the caller draws none. The earlier experiment may be in any state; one
- * that is not in the document is `NOT_FOUND`.
+ * the draft copies the named experiment's seed and counts; the earlier experiment may be in any
+ * state, and one that is not in the document is `NOT_FOUND`.
  */
 export function createExperiment(
   document: StoredDocument,
@@ -113,44 +167,14 @@ export function createExperiment(
   if (document.experiments.some((experiment) => experiment.name === input.name)) {
     throw new ValidationError('EXPERIMENT_EXISTS', 'an experiment with that name already exists')
   }
-  const splits = percentagesToCounts(input.splits)
-  let salt = input.salt
-  if (input.continueFrom !== undefined) {
-    const earlier = document.experiments[find(document, input.continueFrom)] as StoredExperiment
-    if (salt !== undefined) {
-      throw new RangeError(
-        "a continuing experiment takes the earlier one's salt, so none may be given",
-      )
-    }
-    const unit = input.unit ?? 'user'
-    if (isNonEmptyText(unit) && unit !== earlier.unit) {
-      throw new ValidationError(
-        'CONTINUE_FROM_MISMATCH',
-        `the unit must match the earlier experiment's, or the carried split means nothing: this one buckets ${JSON.stringify(unit)} and the earlier one buckets ${JSON.stringify(earlier.unit)}`,
-      )
-    }
-    const names = [input.control.name, ...input.variations.map((arm) => arm.name)]
-    const sameNames =
-      names.length === armNames(earlier).length &&
-      names.every((name, i) => name === armNames(earlier)[i])
-    const sameSplits =
-      splits.length === earlier.splits.length && splits.every((n, i) => n === earlier.splits[i])
-    if (!sameNames || !sameSplits) {
-      throw new ValidationError(
-        'CONTINUE_FROM_MISMATCH',
-        'the arm names and the split table must match the earlier experiment exactly, or users would move',
-      )
-    }
-    salt = earlier.salt
-  } else if (salt === undefined) {
-    throw new RangeError('a salt is required when the experiment does not continue another')
-  }
+  const { seed, splits } =
+    input.continueFrom === undefined ? drawn(input) : carried(document, input.continueFrom, input)
   assertLocales([input.control, ...input.variations])
   const created: StoredExperiment = {
     name: input.name,
     ...(input.label === undefined ? {} : { label: input.label }),
     unit: input.unit ?? 'user',
-    salt,
+    seed,
     algorithmVersion: ALGORITHM_VERSION,
     ...(input.continueFrom === undefined ? {} : { continueFrom: input.continueFrom }),
     splits,

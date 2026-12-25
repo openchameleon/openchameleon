@@ -55,10 +55,6 @@ describe('murmur3_32 reference vectors', () => {
     expect(murmur3_32(bytes, seed)).toBe(expected)
   })
 
-  it('defaults to seed 0', () => {
-    expect(murmur3_32(utf8('abc'))).toBe(0xb3dd93fa)
-  })
-
   // SMHasher's verification test, whose published expected value for MurmurHash3_x86_32 is
   // 0xB0F57EE3 (https://raw.githubusercontent.com/aappleby/smhasher/master/src/main.cpp, the
   // Murmur3A row; the procedure is VerificationTest in

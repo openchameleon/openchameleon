@@ -1,19 +1,19 @@
 import { ALGORITHM_VERSION } from '@/core/assign.js'
-import { assignmentKey } from '@/core/bucket.js'
+import { bucketFor } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges, resolveVariation } from '@/core/splits.js'
 
 /** The version of the vectors file itself. Any change to the published vectors raises it. */
-export const SPEC_VERSION = 1
+export const SPEC_VERSION = 2
 
 /** The assignment algorithm the vectors describe: the one the library implements. */
 export { ALGORITHM_VERSION }
 
-const SALT = '0123456789abcdef0123456789abcdef'
+const SEED = 2903771455
 const encoder = new TextEncoder()
 
-function digestOf(salt: string, id: string): number {
-  return murmur3_32(encoder.encode(assignmentKey(salt, id)), 0)
+function digestOf(seed: number, id: string): number {
+  return murmur3_32(encoder.encode(id), seed)
 }
 
 /** Arm names for a table of this many arms, control first. */
@@ -30,11 +30,15 @@ const TABLES = {
   zeroControl: [0, 10000],
   zeroMiddle: [5000, 0, 5000],
   tenEven: Array.from({ length: 10 }, () => 1000),
+  oneOverHalf: [5001, 4999],
+  fineThirds: [3334, 3333, 3333],
+  oddHundred: [101, 9899],
+  allControl: [10000, 0],
 } as const
 
 interface Case {
   id: unknown
-  salt: string
+  seed: number
   arms: string[]
   splits: number[]
   digest: number
@@ -42,14 +46,14 @@ interface Case {
   variation: string
 }
 
-function makeCase(id: string | number, salt: string, splits: readonly number[]): Case {
+function makeCase(id: string | number, seed: number, splits: readonly number[]): Case {
   const arms = armNames(splits.length)
   const text = String(id)
-  const digest = digestOf(salt, text)
-  const bucket = digest % N_BUCKETS
+  const digest = digestOf(seed, text)
+  const bucket = bucketFor(seed, text)
   const variation = resolveVariation(countsToRanges(arms, splits), bucket)
   if (variation === null) throw new Error('splits must cover every bucket')
-  return { id, salt, arms, splits: [...splits], digest, bucket, variation }
+  return { id, seed, arms, splits: [...splits], digest, bucket, variation }
 }
 
 /** The first ids of `prefix-0`, `prefix-1`, ... found for each wanted bucket. */
@@ -58,7 +62,7 @@ function firstIdPerBucket(prefix: string, wanted: ReadonlySet<number>): Map<numb
   for (let i = 0; found.size < wanted.size; i += 1) {
     if (i > 5_000_000) throw new Error('boundary search did not finish')
     const id = `${prefix}-${i}`
-    const bucket = digestOf(SALT, id) % N_BUCKETS
+    const bucket = bucketFor(SEED, id)
     if (wanted.has(bucket) && !found.has(bucket)) found.set(bucket, id)
   }
   return found
@@ -101,7 +105,8 @@ function verbatimCases(): Case[] {
     '\u{10ffff}',
     '\ud7ff',
     '\ue000',
-    SALT,
+    '0123456789abcdef0123456789abcdef',
+    String(SEED),
     0,
     -0,
     -7,
@@ -113,7 +118,7 @@ function verbatimCases(): Case[] {
     '\u00e9'.repeat(128),
   ]
   for (let size = 1; size <= 8; size += 1) ids.push('abcdefgh'.slice(0, size))
-  return ids.map((id) => makeCase(id, SALT, half))
+  return ids.map((id) => makeCase(id, SEED, half))
 }
 
 function digestSideCases(): Case[] {
@@ -121,9 +126,9 @@ function digestSideCases(): Case[] {
   const low: Case[] = []
   for (let i = 0; high.length < 6 || low.length < 6; i += 1) {
     const id = `digest-${i}`
-    const digest = digestOf(SALT, id)
-    if (digest >= 2 ** 31 && high.length < 6) high.push(makeCase(id, SALT, TABLES.half))
-    if (digest < 2 ** 31 && low.length < 6) low.push(makeCase(id, SALT, TABLES.thirds))
+    const digest = digestOf(SEED, id)
+    if (digest >= 2 ** 31 && high.length < 6) high.push(makeCase(id, SEED, TABLES.half))
+    if (digest < 2 ** 31 && low.length < 6) low.push(makeCase(id, SEED, TABLES.thirds))
   }
   return [...high, ...low]
 }
@@ -135,29 +140,44 @@ function edgeCases(): Case[] {
   const cases: Case[] = []
   for (const table of tables) {
     for (const bucket of new Set(edgeBuckets(table))) {
-      cases.push(makeCase(ids.get(bucket) as string, SALT, table))
+      cases.push(makeCase(ids.get(bucket) as string, SEED, table))
     }
   }
   return cases
 }
 
-function bulkCases(): Case[] {
-  const salts = [
-    '00000000000000000000000000000000',
-    'ffffffffffffffffffffffffffffffff',
-    SALT,
-    'a1b2c3d4e5f60718293a4b5c6d7e8f90',
-    'deadbeefdeadbeefdeadbeefdeadbeef',
+/** Seeds a port is likely to get wrong: zero, small ones, the top bit and the largest. */
+const NAMED_SEEDS = [0, 1, 17, 299, 2 ** 31, 0xffffffff, SEED]
+
+function seedCases(): Case[] {
+  const ids = ['7c9e6679-7425-40de-944b-e07fc1f90ae7', 'alice', 'user-6565']
+  return [
+    ...NAMED_SEEDS.flatMap((seed) => ids.map((id) => makeCase(id, seed, TABLES.half))),
+    // Bucket 5000: the control holds it at 5001 to 4999 and the other arm at 5000 to 5000.
+    makeCase('user-6565', 17, TABLES.oneOverHalf),
   ]
-  const tables = [TABLES.half, TABLES.thirds, TABLES.tenNinety, TABLES.oneNinetynine]
+}
+
+function bulkCases(): Case[] {
+  const seeds = [0, 0xffffffff, SEED, 2 ** 31, 0xdeadbeef]
+  const tables = [
+    TABLES.half,
+    TABLES.thirds,
+    TABLES.tenNinety,
+    TABLES.oneNinetynine,
+    TABLES.oneOverHalf,
+    TABLES.fineThirds,
+    TABLES.oddHundred,
+    TABLES.allControl,
+  ]
   const ids: string[] = []
   for (let i = 0; i < 40; i += 1) ids.push(`user-${i * 7}`)
   for (let i = 0; i < 10; i += 1)
     ids.push(`8d4f1c2e-5a6b-4c7d-8e9f-0000000000${String(i).padStart(2, '0')}`)
   const cases: Case[] = []
-  salts.forEach((salt, s) => {
+  seeds.forEach((seed, s) => {
     ids.forEach((id, i) =>
-      cases.push(makeCase(id, salt, tables[(s + i) % tables.length] as readonly number[])),
+      cases.push(makeCase(id, seed, tables[(s + i) % tables.length] as readonly number[])),
     )
   })
   return cases
@@ -250,44 +270,43 @@ function indent(text: string, spaces: number): string {
 }
 
 const ALGORITHM = {
-  key: 'salt, then ":", then the id as a string',
   hash: 'MurmurHash3 x86 32-bit',
-  seed: 0,
-  input: 'the UTF-8 bytes of the key',
+  seed: 'the experiment seed, a whole number from 0 to 4294967295',
+  input: 'the UTF-8 bytes of the id as a string',
   digest: 'the hash read as an unsigned 32-bit integer',
   buckets: N_BUCKETS,
-  bucket: 'digest mod buckets',
+  bucket: 'floor(digest * buckets / 2^32), the same as (digest * buckets) >> 32 in 64-bit integers',
   variation:
     'the arm whose half-open range [start, end) holds the bucket; ranges are running totals of splits in arm order, so a count of 0 is a range no bucket falls in',
   id: 'a string is used exactly as given; a safe integer becomes its decimal digits; anything else, an empty string, a string with a lone surrogate or bytes that are not well-formed UTF-8, or a string over 256 UTF-8 bytes is invalid',
 }
 
-const SALT_B = 'fedcba9876543210fedcba9876543210'
+const SEED_B = 1180442671
 
 const UNIFORMITY = {
   requiredForCompatibility: false,
   test: 'Pearson chi-square',
   significance: 0.001,
-  saltA: SALT,
-  saltB: SALT_B,
+  seedA: SEED,
+  seedB: SEED_B,
   stringIds: { pattern: 'user-<n>', first: 0, last: 99999, count: 100000 },
   integerIds: { first: 1, last: 100000, count: 100000 },
   goodnessOfFit: {
     description:
-      'for each row, assign every id with the salt and splits given, count the ids per arm, and compare with the shares of the split: sum over arms of (observed - expected)^2 / expected, expected = ids * splitCount / 10000, degrees of freedom = arms - 1',
+      'for each row, assign every id with the seed and splits given, count the ids per arm, and compare with the shares of the split: sum over arms of (observed - expected)^2 / expected, expected = ids * splitCount / 10000, degrees of freedom = arms - 1',
     checks: [
-      { ids: 'stringIds', salt: 'saltA', splits: [5000, 5000] },
-      { ids: 'stringIds', salt: 'saltA', splits: [3300, 3300, 3400] },
-      { ids: 'stringIds', salt: 'saltA', splits: [1000, 9000] },
-      { ids: 'integerIds', salt: 'saltA', splits: [5000, 5000] },
+      { ids: 'stringIds', seed: 'seedA', splits: [5000, 5000] },
+      { ids: 'stringIds', seed: 'seedA', splits: [3300, 3300, 3400] },
+      { ids: 'stringIds', seed: 'seedA', splits: [1000, 9000] },
+      { ids: 'integerIds', seed: 'seedA', splits: [5000, 5000] },
     ],
   },
   independence: {
     description:
-      'for each row, assign every id under both salts with the same splits, build a k by k table of the arm under the first salt (rows) against the arm under the second salt (columns), and compare with the table expected from independence: sum over cells of (observed - expected)^2 / expected, expected = row total * column total / ids, degrees of freedom = (k - 1)^2',
+      'for each row, assign every id under both seeds with the same splits, build a k by k table of the arm under the first seed (rows) against the arm under the second seed (columns), and compare with the table expected from independence: sum over cells of (observed - expected)^2 / expected, expected = row total * column total / ids, degrees of freedom = (k - 1)^2',
     checks: [
-      { ids: 'stringIds', firstSalt: 'saltA', secondSalt: 'saltB', splits: [5000, 5000] },
-      { ids: 'stringIds', firstSalt: 'saltA', secondSalt: 'saltB', splits: [3300, 3300, 3400] },
+      { ids: 'stringIds', firstSeed: 'seedA', secondSeed: 'seedB', splits: [5000, 5000] },
+      { ids: 'stringIds', firstSeed: 'seedA', secondSeed: 'seedB', splits: [3300, 3300, 3400] },
     ],
   },
   criticalValues: { '1': 10.828, '2': 13.816, '4': 18.467 },
@@ -310,7 +329,13 @@ function compactJson(value: unknown): string {
  * here: key order, indentation, one case per line, plain ASCII and a final newline.
  */
 export function generateVectorsText(): string {
-  const cases = [...verbatimCases(), ...digestSideCases(), ...edgeCases(), ...bulkCases()]
+  const cases = [
+    ...verbatimCases(),
+    ...digestSideCases(),
+    ...edgeCases(),
+    ...seedCases(),
+    ...bulkCases(),
+  ]
   const lines: string[] = ['{']
   lines.push(`  "specVersion": ${SPEC_VERSION},`)
   lines.push(`  "algorithmVersion": ${ALGORITHM_VERSION},`)

@@ -20,7 +20,7 @@ import {
 } from '@/core/lifecycle.js'
 import type { CreateInput } from '@/core/lifecycle.js'
 
-const SALT = '9f86d081884c7d659a2feaa0c55ad015'
+const SEED = 2903771455
 let clock = 0
 /** A strictly later time on every call, so histories are always in order. */
 const meta = (operator?: string) => {
@@ -35,7 +35,7 @@ const arm = (name: string, data: unknown, locales?: Record<string, unknown>): St
 function input(name: string, extra: Partial<CreateInput> = {}): CreateInput {
   return {
     name,
-    salt: SALT,
+    seed: SEED,
     control: arm('control', { layout: 'classic', n: 1 }),
     variations: [arm('slideshow', { layout: 'slideshow', n: 1 })],
     splits: [50, 50],
@@ -43,15 +43,10 @@ function input(name: string, extra: Partial<CreateInput> = {}): CreateInput {
   }
 }
 
-/** An input with no salt, as a continuing experiment is created. */
-function unsalted(name: string): CreateInput {
+/** An input with neither seed nor splits, as a continuing experiment is created. */
+function unseeded(name: string): CreateInput {
   const full = input(name)
-  return {
-    name: full.name,
-    control: full.control,
-    variations: full.variations,
-    splits: full.splits,
-  }
+  return { name: full.name, control: full.control, variations: full.variations }
 }
 
 const made = (name = 'paywall-2026', extra: Partial<CreateInput> = {}): StoredDocument =>
@@ -92,8 +87,8 @@ describe('createExperiment', () => {
       name: 'paywall-2026',
       label: 'Paywall',
       unit: 'user',
-      salt: SALT,
-      algorithmVersion: 1,
+      seed: SEED,
+      algorithmVersion: 2,
       splits: [5000, 5000],
     })
     expect(exp.history).toHaveLength(1)
@@ -274,7 +269,7 @@ describe('updateExperiment: what a revision may change', () => {
       const after = updateExperiment(make(), 'paywall-2026', fixed, meta()).experiments[0]!
       expect(after.history.at(-1)!.change).toBe('update')
       expect(viewOf(after).revision).toBe(viewOf(before).revision + 1)
-      expect(after.salt).toBe(before.salt)
+      expect(after.seed).toBe(before.seed)
       expect(after.splits).toEqual(before.splits)
       expect(after.control.data).toEqual({ layout: 'classic', n: 2 })
     }
@@ -574,27 +569,27 @@ const pair = (second: 'draft' | 'stopped' | 'archived' = 'draft'): StoredDocumen
 
 describe('continueFrom', () => {
   const earlier = (state: 'draft' | 'live' | 'stopped' | 'archived'): StoredDocument => {
-    let doc = made('paywall-2025', { salt: 'a'.repeat(32) })
+    let doc = made('paywall-2025', { seed: 7 })
     if (state !== 'draft') doc = activateExperiment(doc, 'paywall-2025', meta())
     if (state === 'stopped' || state === 'archived') {
       doc = deactivateExperiment(doc, 'paywall-2025', meta())
     }
     return state === 'archived' ? archiveExperiment(doc, 'paywall-2025', meta()) : doc
   }
-  /** A continuing experiment: no salt unless `extra` gives one. */
+  /** A continuing experiment: no seed and no splits unless `extra` gives them. */
   const next = (doc: StoredDocument, extra: Partial<CreateInput> = {}) => {
     return createExperiment(
       doc,
-      { ...unsalted('paywall-2026'), continueFrom: 'paywall-2025', ...extra },
+      { ...unseeded('paywall-2026'), continueFrom: 'paywall-2025', ...extra },
       meta(),
     )
   }
 
-  it('copies the earlier salt and records continueFrom', () => {
+  it('copies the earlier seed and counts, and records continueFrom', () => {
     const doc = next(earlier('live'))
     expect(doc.experiments[1]).toMatchObject({
       name: 'paywall-2026',
-      salt: 'a'.repeat(32),
+      seed: 7,
       continueFrom: 'paywall-2025',
     })
     expect(stateOf(doc)).toBe('draft')
@@ -612,35 +607,56 @@ describe('continueFrom', () => {
     expect(() => next(EMPTY_DOCUMENT)).toThrow(NotFoundError)
   })
 
-  it('throws a RangeError, a caller defect, for a salt given with continueFrom', () => {
-    expect(() => next(earlier('stopped'), { salt: SALT })).toThrow(RangeError)
+  it('throws a RangeError, a caller defect, for a seed given with continueFrom', () => {
+    expect(() => next(earlier('stopped'), { seed: SEED })).toThrow(RangeError)
   })
 
-  it('keeps the original salt through a continuation of a continuation', () => {
+  it('keeps the original seed through a continuation of a continuation', () => {
     const second = next(earlier('stopped'))
     const third = createExperiment(
       second,
-      { ...unsalted('paywall-2027'), continueFrom: 'paywall-2026' },
+      { ...unseeded('paywall-2027'), continueFrom: 'paywall-2026' },
       meta(),
     )
     expect(third.experiments[2]).toMatchObject({
-      salt: 'a'.repeat(32),
+      seed: 7,
       continueFrom: 'paywall-2026',
     })
   })
 
   it('refuses fewer arms than the earlier experiment with CONTINUE_FROM_MISMATCH', () => {
     const three = made('paywall-2025', {
-      salt: 'a'.repeat(32),
+      seed: 7,
       variations: [arm('slideshow', {}), arm('carousel', {})],
       splits: [34, 33, 33],
     })
-    expect(codeOf(() => next(three, { splits: [50, 50] }))).toBe('CONTINUE_FROM_MISMATCH')
+    expect(codeOf(() => next(three))).toBe('CONTINUE_FROM_MISMATCH')
   })
 
-  it('refuses a different split table with CONTINUE_FROM_MISMATCH', () => {
-    expect(codeOf(() => next(earlier('stopped'), { splits: [40, 60] }))).toBe(
-      'CONTINUE_FROM_MISMATCH',
+  it.each([
+    ['the same split', [50, 50]],
+    ['a different split', [40, 60]],
+  ])(
+    'refuses splits given with continueFrom (%s): they are taken from the earlier one',
+    (_n, splits) => {
+      expect(codeOf(() => next(earlier('stopped'), { splits }))).toBe('CONTINUE_FROM_MISMATCH')
+      expect(() => next(earlier('stopped'), { splits })).toThrow(/leave the splits out/)
+    },
+  )
+
+  it('carries counts that are not whole percentages, exactly', () => {
+    const base = earlier('stopped')
+    const uneven: StoredDocument = {
+      ...base,
+      experiments: [{ ...base.experiments[0]!, splits: [5001, 4999] }],
+    }
+    expect(next(uneven).experiments[1]?.splits).toEqual([5001, 4999])
+  })
+
+  it('requires splits without continueFrom', () => {
+    const missing = input('a', { splits: undefined })
+    expect(codeOf(() => createExperiment(EMPTY_DOCUMENT, missing, meta()))).toBe(
+      'INVALID_SPLIT_TABLE',
     )
   })
 
@@ -653,14 +669,13 @@ describe('continueFrom', () => {
       codeOf(() =>
         next(base, {
           variations: [arm('slideshow', {}), arm('extra', {})],
-          splits: [50, 25, 25],
         }),
       ),
     ).toBe('CONTINUE_FROM_MISMATCH')
     const three = createExperiment(
       EMPTY_DOCUMENT,
       input('paywall-2025', {
-        salt: SALT,
+        seed: SEED,
         variations: [arm('one', {}), arm('two', {})],
         splits: [50, 25, 25],
       }),
@@ -670,7 +685,6 @@ describe('continueFrom', () => {
       codeOf(() =>
         next(three, {
           variations: [arm('two', {}), arm('one', {})],
-          splits: [50, 25, 25],
         }),
       ),
     ).toBe('CONTINUE_FROM_MISMATCH')
@@ -679,14 +693,13 @@ describe('continueFrom', () => {
         next(three, {
           control: arm('one', {}),
           variations: [arm('control', {}), arm('two', {})],
-          splits: [50, 25, 25],
         }),
       ),
     ).toBe('CONTINUE_FROM_MISMATCH')
   })
 
   it('continueFrom_refuses_a_unit_mismatch: another unit is refused, naming both units', () => {
-    const base = made('paywall-2025', { salt: 'a'.repeat(32), unit: 'account' })
+    const base = made('paywall-2025', { seed: 7, unit: 'account' })
     expect(codeOf(() => next(base))).toBe('CONTINUE_FROM_MISMATCH')
     expect(() => next(base, { unit: 'session' })).toThrow(/"session".*"account"/)
     expect(codeOf(() => next(earlier('stopped'), { unit: 'session' }))).toBe(
@@ -695,14 +708,14 @@ describe('continueFrom', () => {
   })
 
   it('continueFrom_validates_the_unit_first: an invalid unit is INVALID_NAME, as without continueFrom', () => {
-    const base = made('paywall-2025', { salt: 'a'.repeat(32), unit: 'account' })
+    const base = made('paywall-2025', { seed: 7, unit: 'account' })
     for (const unit of ['', 'user\u0000']) {
       expect(codeOf(() => next(base, { unit }))).toBe('INVALID_NAME')
     }
   })
 
   it('continueFrom_accepts_the_same_unit, a missing unit meaning user on both sides', () => {
-    const account = made('paywall-2025', { salt: 'a'.repeat(32), unit: 'account' })
+    const account = made('paywall-2025', { seed: 7, unit: 'account' })
     expect(next(account, { unit: 'account' }).experiments[1]).toMatchObject({ unit: 'account' })
     expect(next(earlier('stopped'), { unit: 'user' }).experiments[1]).toMatchObject({
       unit: 'user',
@@ -711,7 +724,7 @@ describe('continueFrom', () => {
   })
 
   it('continueFrom_unit_is_not_re-checked_on_read: a stored mismatch still parses and serves', () => {
-    const base = made('paywall-2025', { salt: 'a'.repeat(32), unit: 'account' })
+    const base = made('paywall-2025', { seed: 7, unit: 'account' })
     const doc = next(base, { unit: 'account' })
     const bytes = serializeDocument({
       ...doc,
@@ -725,8 +738,9 @@ describe('continueFrom', () => {
     expect(doc.experiments[1]!.control.data).toEqual({ layout: 'new' })
   })
 
-  it('still needs a salt when it continues nothing', () => {
-    expect(() => createExperiment(EMPTY_DOCUMENT, unsalted('a'), meta())).toThrow(RangeError)
+  it('still needs a seed when it continues nothing', () => {
+    const noSeed = { ...unseeded('a'), splits: [50, 50] }
+    expect(() => createExperiment(EMPTY_DOCUMENT, noSeed, meta())).toThrow(RangeError)
   })
 
   it('round-trips through the document writer', () => {
@@ -822,15 +836,15 @@ describe('swapExperiment', () => {
     expect(viewOf(doc.experiments[1]!).activatedAt).toBe(at.at)
   })
 
-  it('works with a continuing experiment: users keep their arm because the salt is shared', () => {
+  it('works with a continuing experiment: users keep their arm because the seed is shared', () => {
     const base = live('paywall-2025')
     const doc = swapExperiment(
-      createExperiment(base, { ...unsalted('paywall-2026'), continueFrom: 'paywall-2025' }, meta()),
+      createExperiment(base, { ...unseeded('paywall-2026'), continueFrom: 'paywall-2025' }, meta()),
       'paywall-2025',
       'paywall-2026',
       meta(),
     )
-    expect(doc.experiments[0]!.salt).toBe(doc.experiments[1]!.salt)
+    expect(doc.experiments[0]!.seed).toBe(doc.experiments[1]!.seed)
     expect(stateOf(doc, 'paywall-2026')).toBe('live')
   })
 })

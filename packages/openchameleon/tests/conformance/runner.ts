@@ -1,7 +1,7 @@
 /** One case of the vectors file. */
 export interface VectorCase {
   readonly id: unknown
-  readonly salt: string
+  readonly seed: number
   readonly arms: readonly string[]
   readonly splits: readonly number[]
   readonly digest: number
@@ -30,15 +30,15 @@ export interface InvalidUtf8Vector {
 /** One goodness-of-fit row of the uniformity block. */
 export interface GoodnessOfFitCheck {
   readonly ids: 'stringIds' | 'integerIds'
-  readonly salt: 'saltA' | 'saltB'
+  readonly seed: 'seedA' | 'seedB'
   readonly splits: readonly number[]
 }
 
 /** One independence row of the uniformity block. */
 export interface IndependenceCheck {
   readonly ids: 'stringIds' | 'integerIds'
-  readonly firstSalt: 'saltA' | 'saltB'
-  readonly secondSalt: 'saltA' | 'saltB'
+  readonly firstSeed: 'seedA' | 'seedB'
+  readonly secondSeed: 'seedA' | 'seedB'
   readonly splits: readonly number[]
 }
 
@@ -46,8 +46,8 @@ export interface IndependenceCheck {
 export interface UniformityBlock {
   readonly requiredForCompatibility: boolean
   readonly significance: number
-  readonly saltA: string
-  readonly saltB: string
+  readonly seedA: number
+  readonly seedB: number
   readonly stringIds: {
     readonly pattern: string
     readonly first: number
@@ -79,13 +79,13 @@ export interface Placement {
 }
 
 /**
- * The implementation under test: from an id (any JSON value), a salt, the arm names (control first)
+ * The implementation under test: from an id (any JSON value), a seed, the arm names (control first)
  * and the stored bucket counts to the digest, bucket and arm, or `'invalid'` for an id that must
  * not be bucketed.
  */
 export type Implementation = (
   id: unknown,
-  salt: string,
+  seed: number,
   arms: readonly string[],
   splits: readonly number[],
 ) => Placement | 'invalid'
@@ -95,7 +95,7 @@ export interface Mismatch {
   readonly section: 'cases' | 'invalid' | 'invalidUtf16'
   readonly index: number
   readonly id: unknown
-  readonly salt: string
+  readonly seed: number
   readonly field: 'digest' | 'bucket' | 'variation' | 'refused' | 'accepted'
   readonly expected: unknown
   readonly actual: unknown
@@ -105,13 +105,13 @@ export interface Mismatch {
 export function runVectors(file: VectorsFile, implementation: Implementation): Mismatch[] {
   const mismatches: Mismatch[] = []
   file.cases.forEach((c, index) => {
-    const actual = implementation(c.id, c.salt, c.arms, c.splits)
+    const actual = implementation(c.id, c.seed, c.arms, c.splits)
     if (actual === 'invalid') {
       mismatches.push({
         section: 'cases',
         index,
         id: c.id,
-        salt: c.salt,
+        seed: c.seed,
         field: 'refused',
         expected: 'a placement',
         actual,
@@ -124,7 +124,7 @@ export function runVectors(file: VectorsFile, implementation: Implementation): M
           section: 'cases',
           index,
           id: c.id,
-          salt: c.salt,
+          seed: c.seed,
           field,
           expected: c[field],
           actual: actual[field],
@@ -132,15 +132,15 @@ export function runVectors(file: VectorsFile, implementation: Implementation): M
       }
     }
   })
-  const salt = file.cases[0]?.salt ?? '0123456789abcdef0123456789abcdef'
+  const seed = file.cases[0]?.seed ?? 0
   file.invalid.forEach((item, index) => {
-    const actual = implementation(item.id, salt, ['control', 'treatment'], [5000, 5000])
+    const actual = implementation(item.id, seed, ['control', 'treatment'], [5000, 5000])
     if (actual !== 'invalid') {
       mismatches.push({
         section: 'invalid',
         index,
         id: item.id,
-        salt,
+        seed,
         field: 'accepted',
         expected: 'invalid',
         actual,
@@ -149,13 +149,13 @@ export function runVectors(file: VectorsFile, implementation: Implementation): M
   })
   file.invalidUtf16.forEach((item, index) => {
     const id = String.fromCharCode(...item.codeUnits)
-    const actual = implementation(id, salt, ['control', 'treatment'], [5000, 5000])
+    const actual = implementation(id, seed, ['control', 'treatment'], [5000, 5000])
     if (actual !== 'invalid') {
       mismatches.push({
         section: 'invalidUtf16',
         index,
         id,
-        salt,
+        seed,
         field: 'accepted',
         expected: 'invalid',
         actual,

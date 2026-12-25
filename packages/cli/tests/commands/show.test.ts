@@ -36,7 +36,7 @@ async function seedPaywall(): Promise<void> {
     { name: 'live-one', label: 'Live\u202e one' },
     arm('control'),
     [arm('b')],
-    [50, 50],
+    undefined,
     {
       continueFrom: 'old-one',
     },
@@ -183,7 +183,7 @@ describe('show --json', () => {
     expect(h.fake.stored('app/paywall.json')).toBeDefined()
     const out = await h.run('show', 'paywall', '--json')
     expect(out.code).toBe(0)
-    expect(out.json()).toMatchObject({ formatVersion: 1 })
+    expect(out.json()).toMatchObject({ formatVersion: 2 })
   })
 })
 
@@ -217,7 +217,7 @@ describe('show fails with the documented exit code', () => {
   })
 
   it('4 when the store holds an invalid document', async () => {
-    h.fake.seed('broken.json', new TextEncoder().encode('{"formatVersion":1,"experiments":"no"}'))
+    h.fake.seed('broken.json', new TextEncoder().encode('{"formatVersion":2,"experiments":"no"}'))
     const out = await h.run('show', 'broken', '--json')
     expect(out.code).toBe(4)
     expect(out.json()).toMatchObject({ error: { code: 'INVALID_DOCUMENT', exitCode: 4 } })
@@ -510,5 +510,24 @@ describe('show --json, narrowed', () => {
     const out = await h.run('show', 'paywall', '--state', 'x', '--json')
     expect(out.code).toBe(64)
     expect(out.json()).toMatchObject({ error: { code: 'USAGE', exitCode: 64 } })
+  })
+
+  it('shows counts finer than whole percentages exactly, never rounded', () => {
+    const lines = experimentText({
+      name: 'n',
+      state: 'draft',
+      revision: 1,
+      unit: 'user',
+      splits: [50.01, 49.99],
+      control: { name: 'control', data: {} },
+      variations: [{ name: 'b', data: {} }],
+      createdAt: 't',
+      updatedAt: 't',
+      activatedAt: null,
+      deactivatedAt: null,
+      archivedAt: null,
+      history: [],
+    } as never)
+    expect(lines[2]).toBe('  splits: control 50.01% \u00b7 b 49.99%')
   })
 })

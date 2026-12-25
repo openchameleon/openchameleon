@@ -377,7 +377,7 @@ describe('import: a dry run', () => {
   it('skips an instance whose document in the target is invalid, and says so', async () => {
     h.fake.seed(
       'new/paywall.json',
-      new TextEncoder().encode('{"formatVersion":1,"experiments":"no"}'),
+      new TextEncoder().encode('{"formatVersion":2,"experiments":"no"}'),
     )
     const outcome = await imp('--defaults', 'defaults.json')
     expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): skipped")

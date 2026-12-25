@@ -16,14 +16,14 @@ let dir = ''
 let server: FakeS3Server
 
 const DOCUMENT = JSON.stringify({
-  formatVersion: 1,
+  formatVersion: 2,
   experiments: [
     {
       name: 'paywall-2026',
       label: 'Paywall test, 2026',
       unit: 'user',
-      salt: '0123456789abcdef0123456789abcdef',
-      algorithmVersion: 1,
+      seed: 17,
+      algorithmVersion: 2,
       splits: [5000, 5000],
       control: { name: 'control', data: { layout: 'classic' } },
       variations: [{ name: 'slideshow', data: { layout: 'slideshow' } }],

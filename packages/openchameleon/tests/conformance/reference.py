@@ -11,9 +11,9 @@ invalid), checks that the UTF-8 bytes of every string id in `cases` pass that sa
 never refused), and exits 0 with one summary line or 1 with one line per mismatch.
 
 The algorithm:
-  key     = salt + ":" + id            (the id as a string; a safe integer becomes its decimal digits)
-  digest  = MurmurHash3 x86 32-bit, seed 0, over the UTF-8 bytes of key, as an unsigned integer
-  bucket  = digest mod 10000
+  digest  = MurmurHash3 x86 32-bit over the UTF-8 bytes of the id as a string (a safe integer becomes
+            its decimal digits), seeded with the experiment's seed (0 to 4294967295), unsigned
+  bucket  = (digest * 10000) >> 32     (integer arithmetic)
   arm     = the arm whose half-open range holds the bucket; ranges are running totals of splits
 
 The hash is checked first against public MurmurHash3 x86 32-bit values (the reference implementation
@@ -30,6 +30,7 @@ MASK = 0xFFFFFFFF
 N_BUCKETS = 10000
 MAX_ID_BYTES = 256
 MAX_SAFE = 2**53 - 1
+MAX_SEED = 2**32 - 1
 
 
 def rotl(value, bits):
@@ -158,8 +159,8 @@ def main(argv):
     with open(argv[1], "r", encoding="utf-8") as handle:
         data = json.load(handle)
 
-    if data.get("specVersion") != 1 or data.get("algorithmVersion") != 1:
-        print("reference.py knows specVersion 1 and algorithmVersion 1 only")
+    if data.get("specVersion") != 2 or data.get("algorithmVersion") != 2:
+        print("reference.py knows specVersion 2 and algorithmVersion 2 only")
         return 1
     for section in ("cases", "invalid", "invalidUtf16", "invalidUtf8"):
         if not data.get(section):
@@ -174,8 +175,12 @@ def main(argv):
             continue
         if isinstance(case["id"], str) and bytes_are_refused(case["id"].encode("utf-8")):
             problems.append(f"cases[{index}] id {case['id']!r}: its UTF-8 bytes are refused by the byte rule")
-        digest = murmur3_x86_32((case["salt"] + ":" + text).encode("utf-8"), 0)
-        bucket = digest % N_BUCKETS
+        seed = case["seed"]
+        if type(seed) is not int or not 0 <= seed <= MAX_SEED:
+            problems.append(f"cases[{index}] id {case['id']!r}: seed {seed!r} is not a whole number in range")
+            continue
+        digest = murmur3_x86_32(text.encode("utf-8"), seed)
+        bucket = (digest * N_BUCKETS) >> 32
         arm = arm_for(case["arms"], case["splits"], bucket)
         if sum(case["splits"]) != N_BUCKETS or len(case["arms"]) != len(case["splits"]):
             problems.append(f"cases[{index}] id {case['id']!r}: splits do not cover 10000 buckets")
