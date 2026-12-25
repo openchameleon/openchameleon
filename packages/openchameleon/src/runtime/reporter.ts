@@ -1,12 +1,14 @@
 import type { Clock } from './clock.js'
 import { LOG_LEVELS } from './types.js'
-import type { ErrorInfo, Hooks, LogCode, LogFields, Logger } from './types.js'
+import type { ErrorInfo, Hooks, LogCode, LogFields, Logger, LogLevel } from './types.js'
 
 /** One line a component wants written. */
 export interface Line {
   readonly code: LogCode
   readonly instance?: string
   readonly message: string
+  /** The level, when this line's differs from the code's usual one. */
+  readonly level?: LogLevel
   /** Extra fields beside `code`. Never an id, a payload or a key. */
   readonly fields?: Readonly<Record<string, unknown>>
 }
@@ -118,7 +120,7 @@ export class Reporter {
   /** The logger call and, for a warning or an error, the `onError` call. */
   #deliver(line: Line, callOnError: boolean): void {
     const { logger, hooks } = this.#options
-    const level = LOG_LEVELS[line.code]
+    const level = line.level ?? LOG_LEVELS[line.code]
     const fields: LogFields = {
       code: line.code,
       ...(line.instance === undefined ? {} : { instance: line.instance }),

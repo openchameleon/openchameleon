@@ -28,6 +28,13 @@ describe('create() rejects with a StartupError when the store cannot be used', (
     }
   })
 
+  it('STORE_UNREACHABLE says a folder may be missing, without naming any location', async () => {
+    const start = startHarness(async (a) => void (a.listFault = 'unreachable'))
+    await expect(start).rejects.toThrow(
+      'the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder)',
+    )
+  })
+
   it('STORE_UNREACHABLE when reading a document is unreachable or fails', async () => {
     for (const fault of ['unreachable', 'failed', 'throw'] as const) {
       const start = startHarness(async (a) => {
@@ -195,10 +202,9 @@ describe('create() resolves once the configuration is in memory', () => {
     const h = await startHarness(undefined, { onExposure: undefined })
     expect(h.lines('EXPOSURES_NOT_RECORDED')).toHaveLength(1)
     expect(h.logs[0]?.level).toBe('warn')
-    expect(h.errors.map((e) => e.code)).toEqual(['EXPOSURES_NOT_RECORDED'])
+    expect(h.errors.map((e) => e.code)).toEqual(['EXPOSURES_NOT_RECORDED', 'STORE_EMPTY'])
     const quiet = await startHarness()
-    expect(quiet.logs).toEqual([])
-    expect(quiet.errors).toEqual([])
+    expect(quiet.lines('EXPOSURES_NOT_RECORDED')).toEqual([])
   })
 
   it('calls onStart after the first load and before create resolves, and survives an onStart that throws', async () => {
@@ -228,7 +234,9 @@ describe('create() resolves once the configuration is in memory', () => {
     } finally {
       console.warn = original
     }
-    expect(seen).toHaveLength(1)
-    expect(seen[0]?.[1]).toMatchObject({ code: 'EXPOSURES_NOT_RECORDED' })
+    expect(seen.map((line) => line[1])).toMatchObject([
+      { code: 'EXPOSURES_NOT_RECORDED' },
+      { code: 'STORE_EMPTY' },
+    ])
   })
 })

@@ -195,19 +195,15 @@ describe('the first pass under serve-defaults is bounded at 5 seconds', () => {
 })
 
 describe('startup: serve-defaults, invalid documents and options', () => {
-  it('still rejects for a document that is invalid or newer: the store answered, so this is not an outage', async () => {
+  it('resolves for a document that is invalid or newer: its instance serves its default', async () => {
     const newer = bytesOf('{"formatVersion":3,"experiments":[]}')
-    const broken = bytesOf('{not json')
-    const codes: string[] = []
-    for (const bytes of [newer, broken]) {
-      const error = await startHarness(async (a) => a.put('paywall', bytes), SERVE_DEFAULTS).then(
-        () => undefined,
-        (e: unknown) => e,
-      )
-      expect(error).toBeInstanceOf(StartupError)
-      codes.push((error as StartupError).code)
+    for (const bytes of [newer, bytesOf('{not json')]) {
+      const h = await startHarness(async (a) => a.put('paywall', bytes), SERVE_DEFAULTS)
+      expect(h.lines('DOCUMENT_REFUSED').map((l) => l.fields.instance)).toEqual(['paywall'])
+      const paywall = h.chameleon.getInstance('paywall', { default: DEFAULT })
+      expect(paywall.getVariation('u').variation).toBeNull()
+      await h.chameleon.close()
     }
-    expect(codes).toEqual(['UNKNOWN_FORMAT_VERSION', 'INVALID_DOCUMENT'])
   })
 
   it('still throws for invalid options, and for a startup value it does not know', async () => {
@@ -264,19 +260,21 @@ describe('while the store has not been read: every instance serves its default a
     expect(IDS.some((id) => instance.getVariation(id).variation !== null)).toBe(true)
   })
 
-  it('a refresh that reads only some documents installs none of them', async () => {
+  it('a refresh that reads only some documents installs those; the rest follow when read', async () => {
     const h = await degraded('unreachable')
     await h.adapter.put('onboarding', doc({ state: 'live' }))
     h.adapter.listFault = undefined
     h.adapter.readFaultFor = { name: 'onboarding', fault: 'unreachable' }
     const paywall = h.chameleon.getInstance('paywall', { default: DEFAULT })
+    const onboarding = h.chameleon.getInstance('onboarding', { default: DEFAULT })
     await h.clock.advance(INTERVAL + 1000)
-    for (const id of IDS) expect(paywall.getVariation(id).variation).toBeNull()
-    expect(h.exposures).toEqual([])
-    expect(h.starts).toEqual([])
+    expect(paywall.getVariation('user-1').experiment).toBe('paywall-2026')
+    for (const id of IDS) expect(onboarding.getVariation(id).variation).toBeNull()
+    expect(h.exposures.map((e) => e.instance)).toEqual(['paywall'])
+    expect(h.starts.map((s) => s.instances.map((i) => i.name))).toEqual([['paywall']])
     h.adapter.readFaultFor = undefined
     await h.clock.advance(INTERVAL + 1000)
-    expect(IDS.some((id) => paywall.getVariation(id).variation !== null)).toBe(true)
+    expect(IDS.some((id) => onboarding.getVariation(id).variation !== null)).toBe(true)
     expect(h.starts).toHaveLength(1)
   })
 
@@ -374,8 +372,8 @@ describe('the alerts for a store that is down from the first moment', () => {
   })
 })
 
-// The model: the process is degraded until a pass over the store that reads every document it
-// needs; after that an instance serves the last copy a pass read of it, never an older one.
+// The model: the process serves defaults until a listing of the store answers; after that an
+// instance serves the last copy a pass read of it, never an older one, and its default until then.
 describe('a store that fails and recovers, in any order', () => {
   type Op =
     | { readonly op: 'listFault'; readonly on: boolean }
@@ -450,20 +448,15 @@ describe('a store that fails and recovers, in any order', () => {
           } else if (step.op === 'tick') {
             await h.clock.advance(INTERVAL + 1000)
             if (!listFault) {
-              const readable = [0, 1].map((i) => !readFault[i] || (live && lastRead[i] === gens[i]))
-              if (live) {
-                for (const i of [0, 1]) if (readable[i]) lastRead[i] = gens[i]
-              } else if (readable.every(Boolean)) {
-                live = true
-                starts += 1
-                for (const i of [0, 1]) lastRead[i] = gens[i]
-              }
+              if (!live) starts += 1
+              live = true
+              for (const i of [0, 1]) if (!readFault[i]) lastRead[i] = gens[i]
             }
           } else {
             const served = (instances[step.instance] as (typeof instances)[number]).getVariation(
               `user-${step.id}`,
             )
-            if (!live) {
+            if (!live || lastRead[step.instance] === undefined) {
               expect(served.data).toEqual(DEFAULT)
               expect(served.variation).toBeNull()
             } else {
