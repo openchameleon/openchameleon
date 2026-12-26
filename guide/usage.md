@@ -655,29 +655,39 @@ When the bucket cannot be read, serving never stops: servers keep the last good 
 `onRefresh` runs after a refresh that reached the store, so you can alert when it goes quiet.
 
 **Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
-suits a health endpoint:
+suits a health endpoint. `ready` means that a listing of the store has answered and at least one of the
+documents it showed is served, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
+It says nothing about one particular instance, so check the ones your app cannot do without:
 
 ```ts
 import type { Chameleon } from 'openchameleon'
 
 declare const chameleon: Chameleon
 
-/** A readiness probe: true once the store has answered, so users are not only getting defaults. */
+/** A readiness probe: false until the store has answered, and while none of the documents it lists is served. */
 export const ready = (): boolean => chameleon.status().ready
 
-/** For an alert: true when no refresh has fully succeeded in the last five minutes. */
-export function stale(now = Date.now()): boolean {
-  const { lastRefreshAt } = chameleon.status()
-  return lastRefreshAt === null || now - Date.parse(lastRefreshAt) > 300_000
+/** A second probe: the instances this app cannot do without are served. */
+export function hasWhatItNeeds(needed: readonly string[] = ['paywall']): boolean {
+  const held = new Set(chameleon.status().instances.map(({ name }) => name))
+  return needed.every((name) => held.has(name))
+}
+
+/** For an alert only: true when no refresh has fully succeeded for ten refresh intervals. */
+export function stale(now = Date.now(), refreshIntervalMs = 30_000): boolean {
+  const { lastGoodRefreshAt } = chameleon.status()
+  return lastGoodRefreshAt === null || now - Date.parse(lastGoodRefreshAt) > 10 * refreshIntervalMs
 }
 
 /** To compare across servers: the same value for an instance means the same document. */
 export const versions = () => chameleon.status().instances
 ```
 
-`lastRefreshAt` is when the last refresh that fully succeeded started, so a refresh that could not read the
-store or a file, or refused one, does not move it. After you change an experiment, the change is out when
-every server reports the same `configVersion` for that instance.
+`lastGoodRefreshAt` is when the last refresh that fully succeeded started, so a refresh that could not read the
+store or a file, or refused one, does not move it. Alert on its age and never take servers out on it: one
+refused document stops it on every server at once while the other experiments stay current. After you change an
+experiment, the change is out when every server reports a `configVersion` for that instance other than the one
+before the change, all of them the same, and none has logged `INVALID_PAYLOAD`.
 
 ### 10. Shut down
 

@@ -142,8 +142,9 @@ could not be read:
   onboarding: the document of instance 'onboarding' is invalid: a variation name breaks the name grammar
 ```
 
-With `--json`, a live experiment is `{ "name", "label"?, "splits", "since", "by"? }`: the percentages control
-first, the full time, and `by` only when an operator was recorded. A failing row stays in `instances`, with its
+With `--json`, a live experiment is `{ "name", "label"?, "arms", "activatedAt", "activatedBy"? }`: each arm's
+name with its share in percent, control first, the full time it was last made live, and `activatedBy` only when
+an operator was recorded. A failing row stays in `instances`, with its
 error beside its name, and the exit code is the same. This is not the top-level `{"error": ...}` of a command
 that fails as a whole:
 
@@ -160,9 +161,12 @@ that fails as a whole:
       "live": {
         "name": "paywall-2026",
         "label": "Paywall test, 2026",
-        "splits": [50, 50],
-        "since": "2026-11-02T10:00:00.000Z",
-        "by": "alice"
+        "arms": [
+          { "name": "control", "split": 50 },
+          { "name": "slideshow", "split": 50 }
+        ],
+        "activatedAt": "2026-11-02T10:00:00.000Z",
+        "activatedBy": "alice"
       }
     }
   ]
@@ -244,13 +248,11 @@ not checked: whether servers accept the arm's payload (the instance default or i
 
 $ openchameleon explain checkout user-42 --env production
 experiment   none is live: the user gets the default
-not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
 
 $ openchameleon explain paywall "" --env production
 experiment   paywall-2026, live since 2026-11-02 10:00 UTC
 split        control 50 %, slideshow 50 %
 arm          none: the library refuses this id (empty, over 256 bytes or not well-formed text), so the user gets the default
-not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
 ```
 
 ```sh
@@ -259,27 +261,35 @@ $ openchameleon explain paywall user-42 --json --env production
   "instance": "paywall",
   "experiment": {
     "name": "paywall-2026",
-    "since": "2026-11-02T10:00:00.000Z",
-    "splits": [
-      50,
-      50
+    "activatedAt": "2026-11-02T10:00:00.000Z",
+    "arms": [
+      {
+        "name": "control",
+        "split": 50
+      },
+      {
+        "name": "slideshow",
+        "split": 50
+      }
     ]
   },
   "variation": "slideshow",
-  "reason": "assigned"
+  "reason": "ASSIGNED"
 }
 ```
 
 | `reason`             | Means                                                           | Exit |
 | -------------------- | --------------------------------------------------------------- | ---- |
-| `assigned`           | the id is in `variation`                                        | 0    |
-| `no-live-experiment` | nothing is live: the user gets the default                      | 0    |
-| `invalid-id`         | the library refuses the id, live experiment or not: the default | 1    |
+| `ASSIGNED`           | the id is in `variation`                                        | 0    |
+| `NO_LIVE_EXPERIMENT` | nothing is live: the user gets the default                      | 0    |
+| `INVALID_ID`         | the library refuses the id, live experiment or not: the default | 1    |
 
-An instance with no document exits 3, as for `show`. The id and the payload are never printed. A server can
+An instance with no document exits 3, as for `show`. The payload is never printed. The id is not printed when
+it is given as the id; an instance name is. A server can
 still serve the default for the arm named here: it does so when the payload does not fit the default in your
 code, which the CLI does not have. An id that starts with `-` goes after `--`
-(`openchameleon explain paywall --env production -- -user`). An id typed on a command line stays in your shell's
+(`openchameleon explain paywall --env production -- -user`); without the `--` it reads as an unknown option,
+which `explain` reports without its text. An id typed on a command line stays in your shell's
 history and can show in the list of processes, so use a test account where that matters.
 
 ### validate
@@ -338,13 +348,14 @@ experiment is live) is refused here with the library's code and exit code 1.
 A command that changes an experiment records an operator in its history: `--operator <name>`, or the
 `OPENCHAMELEON_OPERATOR` environment variable when the flag is not given. The flag wins; an empty or blank
 variable counts as not set; a value the library refuses is refused from either. The CLI never guesses a name from
-your system account. With neither, the write goes ahead and one line on standard error says so:
+your system account. With neither, the write goes ahead and one line on standard error says so (printed before the result, which is
+on standard output):
 
 ```sh
 $ openchameleon archive checkout one-page --env production
+note: the history will not name anybody: give --operator <name> or set OPENCHAMELEON_OPERATOR
 archive 'one-page' in 'checkout': done
   state: "draft" -> "archived"
-note: the history will not name anybody: give --operator <name> or set OPENCHAMELEON_OPERATOR
 ```
 
 `delete` removes the history with the experiment, so it says nothing. `import` records the operator on the one

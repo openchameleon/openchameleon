@@ -87,7 +87,9 @@ src/
   missing one answer as for `show`), then runs `OpenChameleon.create` on a `scratchStore` seeded with those bytes,
   with no `onExposure` (which is called when a user is put in a variation and shown it, so asking records none) and a `validate` that accepts every payload, and asks its `getVariation`. The arm is
   therefore the library's own. The library's `INVALID_ID` line is how an id it refuses is told apart (exit 1).
-  The id is never printed.
+  The line that says the payload was not checked is printed only with an arm. The id is not printed when it is
+  given as the id; an instance name is. One that starts with `-` and comes without `--` reads as an unknown
+  option, so `args.ts` leaves the option's text out of the message for `explain`.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
   over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms and unit, and a stand-in split, is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is

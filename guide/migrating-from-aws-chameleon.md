@@ -320,7 +320,9 @@ Only the first call waits; every later call resolves from the same promise, and 
 **A polled "is it initialised" flag.** The old instance had an `isInitialized` property, and applications
 polled it (or called `reinitializeMainIndex()` to force a reload). Neither exists. Readiness is the
 resolution of `create()`: delete the polling loop and `await` the promise. A health endpoint that wants
-more than "started" asks `status()`, which answers from memory:
+more than "started" asks `status()`, which answers from memory. Its `ready` is true when a listing of the
+store has answered and at least one of the documents it showed is served, or it showed none; it says nothing
+about one particular instance, which you look for in `status().instances`:
 
 ```ts
 import { OpenChameleon, type Chameleon } from 'openchameleon'
@@ -335,14 +337,8 @@ export async function connect(): Promise<void> {
   })
 }
 
-/** True once the store has answered. */
-export const started = (): boolean => chameleon?.status().ready === true
-
-/** True while a refresh that fully succeeded started in the last five minutes. */
-export function fresh(now = Date.now()): boolean {
-  const at = chameleon?.status().lastRefreshAt
-  return at != null && now - Date.parse(at) < 300_000
-}
+/** False until the store has answered, and while none of the documents it lists is served. */
+export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
@@ -369,8 +365,8 @@ export async function connect(): Promise<void> {
   })
 }
 
-/** True once a listing of the store has answered, whether at boot or later. */
-export const live = (): boolean => chameleon?.status().ready === true
+/** False until the store has answered, at boot or later, and while none of the documents it lists is served. */
+export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
 What the option does, verified in the runtime:
