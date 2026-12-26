@@ -147,23 +147,20 @@ function interpret(result: ReadResult, maxDocumentBytes: number): Fetched {
 }
 
 /**
- * Run `work` over `items` with at most `limit` in flight, returning results in the items' order.
- * Once `stop()` is true no new item starts; the items never started are left `undefined`.
+ * Run `work` over `items`, in order, with at most `limit` in flight. Once `stop()` is true no new
+ * item starts.
  */
-export async function mapLimit<T, R>(
+export async function forEachLimit<T>(
   items: readonly T[],
   limit: number,
-  work: (item: T) => Promise<R>,
-  stop: () => boolean = () => false,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
+  work: (item: T) => Promise<void>,
+  stop: () => boolean,
+): Promise<void> {
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < items.length && !stop()) {
-      const index = next++
-      results[index] = await work(items[index] as T)
+      await work(items[next++] as T)
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }

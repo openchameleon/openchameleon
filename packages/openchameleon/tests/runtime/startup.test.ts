@@ -203,8 +203,8 @@ describe('create() resolves once the configuration is in memory', () => {
     expect(h.lines('EXPOSURES_NOT_RECORDED')).toHaveLength(1)
     expect(h.logs[0]?.level).toBe('warn')
     expect(h.errors.map((e) => e.code)).toEqual(['EXPOSURES_NOT_RECORDED', 'STORE_EMPTY'])
-    const quiet = await startHarness()
-    expect(quiet.lines('EXPOSURES_NOT_RECORDED')).toEqual([])
+    const quiet = await startHarness((a) => a.put('paywall', doc()))
+    expect(quiet.logs).toEqual([])
   })
 
   it('calls onStart after the first load and before create resolves, and survives an onStart that throws', async () => {

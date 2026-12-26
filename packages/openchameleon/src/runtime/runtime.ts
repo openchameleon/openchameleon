@@ -17,7 +17,7 @@ import {
   checkedMaxDocumentBytes,
   entryOf,
   loadDocument,
-  mapLimit,
+  forEachLimit,
   UNREACHABLE_MESSAGE,
 } from './documents.js'
 import type { Loaded, StoreFailure } from './documents.js'
@@ -469,7 +469,7 @@ export class Runtime implements Chameleon {
     const plan: Plan = { current, versions, skipped: skipped.sort(), remembered, toRead }
     const results = new Map<string, Loaded>()
     progress.soFar = () => assemble(plan, results)
-    await mapLimit(
+    await forEachLimit(
       toRead,
       READ_CONCURRENCY,
       async (name) => {

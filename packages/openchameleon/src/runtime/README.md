@@ -293,8 +293,8 @@ is per instance, and during a refresh the old and new snapshots of a changed ins
 
 A refused document is logged as `DOCUMENT_REFUSED` with the check `mergedSize`, and a server that
 holds an earlier copy keeps serving it. Management calls cannot change a document over the limit, so
-the operator edits the file, or restores an earlier version of it: fewer locales, smaller payloads,
-or an archived experiment.
+the operator edits the file, or restores an earlier version of it: fewer locales or smaller
+payloads.
 
 ## Management
 

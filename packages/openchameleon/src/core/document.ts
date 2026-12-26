@@ -22,8 +22,7 @@ export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
 
 /**
  * The most payload values across a document's locales. A server builds, checks and keeps a merged
- * payload per arm and locale, so a small document with many values and many locales would otherwise
- * stall it or take gigabytes.
+ * payload per arm and locale, so this bounds the time and memory a document takes to load.
  */
 export const MAX_LOCALE_PAYLOAD_VALUES = 500_000
 
@@ -397,7 +396,7 @@ export function validateDocument(raw: unknown): ParseResult {
       refuse(
         'mergedSize',
         '',
-        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads, or archive an experiment`,
+        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads`,
       )
     }
     let live = -1

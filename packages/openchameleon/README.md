@@ -163,8 +163,9 @@ listed nothing while documents are held, or a document could not be read.
 **An emptied store is never silent.** A listing with no document, while this server holds one, keeps
 the last copy of everything and logs `STORE_EMPTY`; a startup that finds no document warns with the
 same code. One document gone among others logs `INSTANCE_REMOVED` and that instance serves its
-default. When the only document is deleted it looks like an emptied store, so deactivate an
-experiment before deleting its file.
+default. When the only document is deleted it looks like an emptied store, so deactivate its
+experiment, wait until every server has refreshed (about 33 seconds with the default interval), then
+delete the file.
 
 ## Name the part under test: `getInstance`
 

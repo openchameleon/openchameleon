@@ -47,14 +47,9 @@ export class Staleness {
     setback: Setback,
   ): { readonly refreshFailed: boolean; readonly staleAgeMs: number | null } {
     this.#count += 1
-    let refreshFailed = false
     if (setback !== 'refused') this.#storeFailed = true
-    if (setback === 'unreadable') {
-      if (!this.#failedLogged) {
-        this.#failedLogged = true
-        refreshFailed = true
-      }
-    }
+    const refreshFailed = setback === 'unreadable' && !this.#failedLogged
+    if (refreshFailed) this.#failedLogged = true
     let staleAgeMs: number | null = null
     if (
       this.#count >= STALE_AFTER_REFRESHES &&
