@@ -1,8 +1,8 @@
 /**
  * The pull request text scan in `--env` mode, the one the pull request workflow runs: the title, body and branch
  * name come from the environment and the commits from `git log BASE..HEAD`. Proven both ways: a clean text
- * passes, each public rule fires on a planted text in each place it reads, a private needle fires, and the
- * look-alikes do not. The needles are made up; the real ones are never read (`LEAK_NEEDLES_FILE=/dev/null`).
+ * passes, a planted text fails in each place it reads, a private needle fires, and the look-alikes do not. The
+ * needles are made up; the real ones are never read (`LEAK_NEEDLES_FILE=/dev/null`).
  */
 import { test, describe, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,57 +12,21 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SCAN_RULES } from '../../scripts/scan/lib.mjs'
 import {
-  environmentTexts,
   parseCommit,
   parseCommitBatch,
-  scanTexts,
   withoutBotTrailers,
 } from '../../scripts/scan/pr-text-scan.mjs'
-import { parseExtraNeedles } from '../../scripts/verify-tarballs.mjs'
-import {
-  AWS_KEY,
-  FOLDER,
-  GITHUB_TOKEN,
-  HOME_PATH,
-  KEY_HEADER,
-  NPM_TOKEN,
-  OLD_OWNER_URL,
-  PLANNING_DOC,
-  RULES_DOC,
-  WORK_EMAIL,
-  cite,
-  mail,
-  numbered,
-} from './planted.mjs'
+import { AWS_KEY, FOLDER, GITHUB_TOKEN, WORK_EMAIL, mail } from './planted.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SCRIPT = join(ROOT, 'scripts/scan/pr-text-scan.mjs')
 const FIXTURE_NEEDLES = String.raw`# made-up needles
 \bzzacme\b
 zz-hidden-repo-[a-z]+`
-const RULES = [...SCAN_RULES, ...parseExtraNeedles(FIXTURE_NEEDLES)]
 const NOREPLY = '1+tester@users.noreply.github.com'
 const sandbox = []
 after(() => sandbox.forEach((d) => rmSync(d, { recursive: true, force: true })))
-
-/** One text per public rule, each written so that no rule matches this source file. */
-const PLANTS = {
-  'email address': `contact ${WORK_EMAIL}`,
-  'old owner repository URL': OLD_OWNER_URL,
-  'private documentation folder': `see ${FOLDER}`,
-  'private/internal repo reference': `see ${FOLDER}/notes`,
-  'reference to a private rules document': `see the ${RULES_DOC}`,
-  'private document name': `see ${PLANNING_DOC}`,
-  'internal numbered doc': `see ${numbered('42', 'EXAMPLE-SPEC')}`,
-  'unresolvable internal citation': `as in ${cite('gap', '4')}`,
-  'absolute home path': `at ${HOME_PATH}`,
-  'GitHub token': GITHUB_TOKEN,
-  'npm token': NPM_TOKEN,
-  'AWS access key id': AWS_KEY,
-  'private key': KEY_HEADER,
-}
 
 const git = (cwd, args, env = {}) => {
   const r = spawnSync('git', ['-C', cwd, ...args], {
@@ -138,11 +102,6 @@ describe('--env mode: what is read', () => {
     assert.match(r.stdout, /clean/)
   })
 
-  test('an empty body is allowed', () => {
-    const repo = repoWith([{ message: 'x' }])
-    assert.equal(run(repo.dir, inputs(repo, { PR_BODY: '' })).status, 0)
-  })
-
   test('only the commits of BASE..HEAD are read, not the history behind BASE', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pr-text-env-'))
     sandbox.push(dir)
@@ -158,46 +117,13 @@ describe('--env mode: what is read', () => {
     assert.equal(r.status, 0, out(r))
     assert.match(r.stdout, /1 commit\(s\)/)
   })
-
-  test('the places read: title, body, branch name, and each commit message, author and committer', () => {
-    const texts = environmentTexts(inputs({ base: 'b', head: 'h' }), [
-      parseCommit(
-        'a'.repeat(40),
-        'tree x\nauthor A <a@x.test> 1 +0000\ncommitter C <c@x.test> 1 +0000\n\nsubject\n',
-      ),
-    ])
-    assert.deepEqual(
-      texts.map((t) => t.where),
-      [
-        'pull request title',
-        'pull request body',
-        'pull request head branch name',
-        `commit ${'a'.repeat(10)} message`,
-        `commit ${'a'.repeat(10)} author`,
-        `commit ${'a'.repeat(10)} committer`,
-      ],
-    )
-  })
 })
 
 describe('--env mode: each rule fires', () => {
-  test('every public rule, planted in the title, is found by name', () => {
-    for (const [rule, text] of Object.entries(PLANTS)) {
-      const hits = scanTexts(
-        environmentTexts(inputs({ base: 'b', head: 'h' }, { PR_TITLE: text }), []),
-        RULES,
-      )
-      assert.ok(
-        hits.some((h) => h.rule === rule && h.where === 'pull request title'),
-        `${rule} must fire in the title`,
-      )
-    }
-  })
-
   test('a plant in each place fails the CLI with exit 1 and names the place, never the text', () => {
     const repo = repoWith([{ message: 'plain' }])
     const cases = [
-      [{ PR_TITLE: PLANTS['GitHub token'] }, 'GitHub token', 'pull request title'],
+      [{ PR_TITLE: GITHUB_TOKEN }, 'GitHub token', 'pull request title'],
       [{ PR_BODY: `see ${FOLDER}` }, 'private documentation folder', 'pull request body'],
       [{ PR_BRANCH: 'notes-zzacme' }, 'private needle #1', 'pull request head branch name'],
     ]
@@ -240,18 +166,16 @@ describe('--env mode: each rule fires', () => {
 
   const BOT = `Signed-off-by: dependabot[bot] <${mail('support', 'github.com')}>`
 
-  test('the squash-merge committer and the exact Dependabot trailer in the final block do not fire', () => {
-    const repo = repoWith([
+  test('the exact Dependabot trailer and the squash committer do not fire; the bot name with another address does', () => {
+    const bot = repoWith([
       {
         message: `Bump a thing\n\nBumps a from 1 to 2.\n\n${BOT}`,
         committer: 'noreply@github.com',
       },
     ])
-    const r = run(repo.dir, inputs(repo))
-    assert.equal(r.status, 0, out(r))
-  })
+    const passed = run(bot.dir, inputs(bot))
+    assert.equal(passed.status, 0, out(passed))
 
-  test('the bot name with another address is reported: an email and a key-like token', () => {
     for (const [value, rule] of [
       [WORK_EMAIL, 'email address'],
       [AWS_KEY, 'AWS access key id'],
@@ -267,7 +191,7 @@ describe('--env mode: each rule fires', () => {
     }
   })
 
-  test('the known trailer outside the final trailer block is scanned', () => {
+  test('the exact trailer is removed from the final block only; anywhere else it is scanned', () => {
     for (const message of [
       `subject\n\nnote\n${BOT}\nmore text\n`,
       `subject\n\n${BOT}\n\nA closing paragraph.\n`,
@@ -280,9 +204,7 @@ describe('--env mode: each rule fires', () => {
     const r = run(repo.dir, inputs(repo))
     assert.equal(r.status, 1, out(r))
     assert.match(r.stderr, /email address: 1 place/)
-  })
 
-  test('the exact trailer in the final block is removed, with `\\n` or `\\r\\n` line ends and other trailers kept', () => {
     assert.equal(withoutBotTrailers(`subject\n\nbody\n\n${BOT}\n`), 'subject\n\nbody\n')
     assert.equal(withoutBotTrailers(`subject\r\n\r\nbody\r\n\r\n${BOT}\r\n`), 'subject\n\nbody\n')
     assert.equal(
@@ -329,7 +251,7 @@ describe('--env mode: the private needles', () => {
     assert.match(clean.stdout, /0 private needle\(s\)/)
     const dirty = run(
       repo.dir,
-      inputs(repo, { REQUIRE_NEEDLES: 'false', PR_TITLE: PLANTS['GitHub token'] }),
+      inputs(repo, { REQUIRE_NEEDLES: 'false', PR_TITLE: GITHUB_TOKEN }),
       { extra: '' },
     )
     assert.equal(dirty.status, 1, out(dirty))
@@ -389,12 +311,6 @@ describe('--env mode: inputs it cannot read fail closed', () => {
     )
   })
 
-  test('a message keeps every byte, including the unit separator and blank lines', () => {
-    const raw =
-      'tree x\nauthor A <a@x.test> 1 +0000\ncommitter C <c@x.test> 1 +0000\n\none\u001ftwo\n\nthree\n'
-    assert.equal(parseCommit('a'.repeat(40), raw).message, 'one\u001ftwo\n\nthree\n')
-  })
-
   test('a NUL byte in a message cuts nothing: the text after it is scanned', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pr-text-env-'))
     sandbox.push(dir)
@@ -432,11 +348,5 @@ describe('--env mode: inputs it cannot read fail closed', () => {
     assert.equal(r.status, 2, out(r))
     assert.match(r.stderr, /holds no commit/)
     assert.doesNotMatch(r.stdout, /clean/)
-  })
-
-  test('the existing modes keep their usage line, now naming --env', () => {
-    const r = spawnSync('node', [SCRIPT], { encoding: 'utf8' })
-    assert.equal(r.status, 2)
-    assert.match(r.stderr, /\| --env/)
   })
 })

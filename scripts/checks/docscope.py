@@ -12,13 +12,13 @@ Keys, all optional, each a list of strings:
                              example a folder of numbered specs
   onexposure_excluded        paths those patterns match that are nevertheless out of scope
   readme_exempt_prefixes     path prefixes under which a README is a raw note: no status line or contents
-  release_docs               documents the release test (`tests/scripts/release-docs.test.mjs`) reads too
+  release_docs               accepted and validated; no check reads it
 An unknown key, a value that is not a list of strings, a bad regular expression, invalid JSON, two tracked
 scope files, or a scope file that exists on disk but is not tracked is an error, never a silent default: a
 scope that is quietly ignored is a check that quietly shrank.
 
 `python3 docscope.py --dump` prints the validated scope as JSON (or the error, with exit 1), so a program in
-another language reads the one set of rules instead of copying them.
+another language can read the one set of rules instead of copying them.
 """
 import json
 import os
