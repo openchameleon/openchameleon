@@ -13,7 +13,7 @@ afterEach(() => h.cleanup())
 describe('activate', () => {
   it('makes a stopped experiment live after stopping the other, for a person', async () => {
     await h.run('deactivate', 'paywall', 'live-one', '--yes')
-    const out = await h.run('activate', 'paywall', 'old-one', '--yes')
+    const out = await h.run('activate', 'paywall', 'old-one', '--yes', '--operator', 'alice')
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       [
@@ -73,7 +73,7 @@ describe('deactivate', () => {
 
 describe('archive and unarchive', () => {
   it('archives a draft with no confirmation, for a person', async () => {
-    const out = await h.run('archive', 'paywall', 'draft-one')
+    const out = await h.run('archive', 'paywall', 'draft-one', '--operator', 'alice')
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       ["archive 'draft-one' in 'paywall': done", '  state: "draft" -> "archived"', ''].join('\n'),
@@ -97,7 +97,7 @@ describe('archive and unarchive', () => {
   })
 
   it('unarchives to stopped, for a person', async () => {
-    const out = await h.run('unarchive', 'paywall', 'gone-one')
+    const out = await h.run('unarchive', 'paywall', 'gone-one', '--operator', 'alice')
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       ["unarchive 'gone-one' in 'paywall': done", '  state: "archived" -> "stopped"', ''].join(

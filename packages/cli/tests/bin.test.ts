@@ -55,6 +55,11 @@ interface Ran {
 
 /** Run the built bin in `dir` with a clean environment: dummy credentials, no profile, no metadata call. */
 function openchameleon(...args: string[]): Promise<Ran> {
+  return openchameleonWith({}, ...args)
+}
+
+/** The same, with these variables added to the environment. */
+function openchameleonWith(extra: NodeJS.ProcessEnv, ...args: string[]): Promise<Ran> {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
@@ -68,6 +73,7 @@ function openchameleon(...args: string[]): Promise<Ran> {
           AWS_EC2_METADATA_DISABLED: 'true',
           AWS_CONFIG_FILE: join(dir, 'no-config'),
           AWS_SHARED_CREDENTIALS_FILE: join(dir, 'no-credentials'),
+          ...extra,
         },
       },
       (error, stdout, stderr) => {
@@ -242,6 +248,27 @@ describe('the write commands through the real S3 client', () => {
         'team/app/shop.json',
       ])
       expect(own.puts.every((key) => key.startsWith('team/app/'))).toBe(true)
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('OPENCHAMELEON_OPERATOR in the environment is recorded as the operator', async () => {
+    const own = await fakeS3Server({ 'paywall.json': DOCUMENT })
+    try {
+      const flags = ['--bucket', 'the-bucket', '--endpoint', own.url]
+      const env = { OPENCHAMELEON_OPERATOR: 'from-the-shell' }
+      const out = await openchameleonWith(
+        env,
+        'deactivate',
+        'paywall',
+        'paywall-2026',
+        '--yes',
+        ...flags,
+      )
+      expect([out.code, out.stderr]).toEqual([0, ''])
+      const shown = await openchameleon('show', 'paywall', '--json', ...flags)
+      expect(JSON.stringify(JSON.parse(shown.stdout))).toContain('"operator":"from-the-shell"')
     } finally {
       await own.close()
     }

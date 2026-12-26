@@ -12,7 +12,7 @@ afterEach(() => h.cleanup())
 
 describe('create', () => {
   it('writes a draft from the file, for a person', async () => {
-    const out = await h.run('create', 'paywall', 'e.json')
+    const out = await h.run('create', 'paywall', 'e.json', '--operator', 'alice')
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       [
