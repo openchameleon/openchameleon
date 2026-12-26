@@ -4,7 +4,7 @@ The command-line tool for [`openchameleon`](https://github.com/openchameleon/ope
 experiments, create and change them, and check an experiment file before you create it, from a
 terminal, a script or a CI job.
 
-**Status:** released on npm. `list`, `show` and `validate` read; `init`, `create`, `update`,
+**Status:** released on npm. `list`, `show`, `explain` and `validate` read; `init`, `create`, `update`,
 `activate`, `deactivate`, `archive`, `unarchive`, `delete` and `swap` change things; `import` moves
 an `aws-chameleon` bucket over (a dry run unless you ask it to write). Install it from npm.
 
@@ -85,8 +85,9 @@ lives:
 | Command                                               | Does                                                                                                                 |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                      |
-| `openchameleon list`                                  | the instances in the store, each with its live experiment and that experiment's label                                |
+| `openchameleon list`                                  | the instances in the store, each with its live experiment, split, since when, who by and label                       |
 | `openchameleon show <instance> [experiment]`          | the experiments of one instance, live first and archived last, or one by name; `--state` and `--search` filter       |
+| `openchameleon explain <instance> <id>`               | which arm an id gets and why, recording nothing                                                                      |
 | `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                 |
 | `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                   |
 | `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label alone (`--label <text>`, no file) |
@@ -103,7 +104,7 @@ Global options: `--config <path>`, `--env <name>`, `--bucket <name>`, `--endpoin
 `--label <text>`, which only `update` takes, `--state <state>` and `--search <text>`, which only `show` takes
 ([below](#show)), and the flags only `import` takes
 ([below](#importing-an-aws-chameleon-bucket)). `--operator` is the name recorded in an experiment's
-history by every command that changes one, and `--yes` skips the confirmation of a change that needs
+history by every command that changes one ([below](#who-made-a-change)), and `--yes` skips the confirmation of a change that needs
 one; the read commands accept both and ignore them.
 
 There is no `delete-instance`: no command deletes a file, so the credentials the CLI uses never need
@@ -117,31 +118,34 @@ servers hold; where other files remain, code that still asks for the instance se
 
 ```sh
 $ openchameleon list --env production
-instance    live experiment  label
+instance    live experiment  split                           live since            by     label
 checkout    -
-onboarding  steps
-paywall     paywall-2026     Paywall test, 2026
+onboarding  steps            control 50 %, three-steps 50 %  2026-11-02 10:00 UTC  -
+paywall     paywall-2026     control 50 %, slideshow 50 %    2026-11-02 10:00 UTC  alice  Paywall test, 2026
 ```
 
 `list` lists the bucket once, then reads each instance's document. A `-` means the instance has no
-live experiment. A document that cannot be used (invalid, or in another format version than this one
+live experiment. `live since` is when it last became live (by `activate` or `swap`), to the minute, and `by` is
+the operator of that change, `-` when none was recorded. A document that cannot be used (invalid, or in another format version than this one
 reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 320
 characters), the other instances are still listed, and the exit code is the most severe of the
 failing rows: the highest, so 4 (store unusable) beats 3, 2 and 1.
 
 ```sh
 $ openchameleon list --env production
-instance    live experiment      label
+instance    live experiment     split                         live since            by     label
 checkout    -
 onboarding  ! INVALID_DOCUMENT
-paywall     paywall-2026         Paywall test, 2026
+paywall     paywall-2026        control 50 %, slideshow 50 %  2026-11-02 10:00 UTC  alice  Paywall test, 2026
 
 could not be read:
   onboarding: the document of instance 'onboarding' is invalid: a variation name breaks the name grammar
 ```
 
-With `--json`, a failing row stays in `instances`, with its error beside its name, and the exit code
-is the same. This is not the top-level `{"error": ...}` of a command that fails as a whole:
+With `--json`, a live experiment is `{ "name", "label"?, "splits", "since", "by"? }`: the percentages control
+first, the full time, and `by` only when an operator was recorded. A failing row stays in `instances`, with its
+error beside its name, and the exit code is the same. This is not the top-level `{"error": ...}` of a command
+that fails as a whole:
 
 ```json
 {
@@ -151,7 +155,16 @@ is the same. This is not the top-level `{"error": ...}` of a command that fails 
       "live": null,
       "error": { "code": "INVALID_DOCUMENT", "message": "..." }
     },
-    { "name": "paywall", "live": { "name": "paywall-2026", "label": "Paywall test, 2026" } }
+    {
+      "name": "paywall",
+      "live": {
+        "name": "paywall-2026",
+        "label": "Paywall test, 2026",
+        "splits": [50, 50],
+        "since": "2026-11-02T10:00:00.000Z",
+        "by": "alice"
+      }
+    }
   ]
 }
 ```
@@ -216,6 +229,59 @@ document once, so everything it prints comes from one version.
 An instance with no document exits with code 3. An instance name must be 1 to 64 characters of
 lowercase letters, digits, `_` and `-`.
 
+### explain
+
+Which arm does this id get, and why? `explain` answers with the library's own `getVariation` on a copy of the
+document in memory, with no `onExposure` (your server's function, called when a user is put in a variation and
+shown it): nothing is recorded and nothing is written.
+
+```sh
+$ openchameleon explain paywall user-42 --env production
+experiment   paywall-2026, live since 2026-11-02 10:00 UTC
+split        control 50 %, slideshow 50 %
+arm          slideshow
+not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
+
+$ openchameleon explain checkout user-42 --env production
+experiment   none is live: the user gets the default
+not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
+
+$ openchameleon explain paywall "" --env production
+experiment   paywall-2026, live since 2026-11-02 10:00 UTC
+split        control 50 %, slideshow 50 %
+arm          none: the library refuses this id (empty, over 256 bytes or not well-formed text), so the user gets the default
+not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
+```
+
+```sh
+$ openchameleon explain paywall user-42 --json --env production
+{
+  "instance": "paywall",
+  "experiment": {
+    "name": "paywall-2026",
+    "since": "2026-11-02T10:00:00.000Z",
+    "splits": [
+      50,
+      50
+    ]
+  },
+  "variation": "slideshow",
+  "reason": "assigned"
+}
+```
+
+| `reason`             | Means                                                           | Exit |
+| -------------------- | --------------------------------------------------------------- | ---- |
+| `assigned`           | the id is in `variation`                                        | 0    |
+| `no-live-experiment` | nothing is live: the user gets the default                      | 0    |
+| `invalid-id`         | the library refuses the id, live experiment or not: the default | 1    |
+
+An instance with no document exits 3, as for `show`. The id and the payload are never printed. A server can
+still serve the default for the arm named here: it does so when the payload does not fit the default in your
+code, which the CLI does not have. An id that starts with `-` goes after `--`
+(`openchameleon explain paywall --env production -- -user`). An id typed on a command line stays in your shell's
+history and can show in the list of processes, so use a test account where that matters.
+
 ### validate
 
 ```sh
@@ -266,6 +332,23 @@ Every change reads the instance's current document, applies the library's own ru
 writes it back only if nobody else wrote in between. Nothing is checked by the CLI itself beyond the
 shape of the files it reads, so a change the library refuses (for example activating while another
 experiment is live) is refused here with the library's code and exit code 1.
+
+### Who made a change
+
+A command that changes an experiment records an operator in its history: `--operator <name>`, or the
+`OPENCHAMELEON_OPERATOR` environment variable when the flag is not given. The flag wins; an empty or blank
+variable counts as not set; a value the library refuses is refused from either. The CLI never guesses a name from
+your system account. With neither, the write goes ahead and one line on standard error says so:
+
+```sh
+$ openchameleon archive checkout one-page --env production
+archive 'one-page' in 'checkout': done
+  state: "draft" -> "archived"
+note: the history will not name anybody: give --operator <name> or set OPENCHAMELEON_OPERATOR
+```
+
+`delete` removes the history with the experiment, so it says nothing. `import` records the operator on the one
+history entry it makes for an experiment that was live, and says nothing.
 
 ### init
 
@@ -650,7 +733,7 @@ value and never carries a raw one.
 | Code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | success                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 1    | refused: the input broke a rule (`ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit, or a write would pass 500,000 payload values across locales), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                                                                                                                      |
+| 1    | refused: the input broke a rule (an id `explain` cannot bucket; `ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit, or a write would pass 500,000 payload values across locales), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                                                                                       |
 | 2    | a conflict: someone else wrote first (`ConflictError`); only a command that writes can give it. Nothing was applied: run it again                                                                                                                                                                                                                                                                                                                                                                         |
 | 3    | not found (`NotFoundError`): an instance with no document, or an experiment that is not in the instance                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 4    | the store could not be used (`StartupError`, `StorageError`): unreachable (a timeout included), access refused, an answer that is not an S3 listing, a document that is invalid or too large when the command opens the instance (at startup or in `list`, as `INVALID_DOCUMENT`), or an `init` probe the store failed                                                                                                                                                                                    |
@@ -696,7 +779,7 @@ README for the details.
 
 The package also exports `run(argv, io)`, the function the executable calls, for tests and tooling.
 It takes the arguments (without `node` and the script) and an object with `stdout`, `stderr`, `cwd`
-and, optionally, `storage` (a function from the resolved target to a storage adapter), `sourceClient` and
+and, optionally, `env` (the environment variables it reads: `OPENCHAMELEON_OPERATOR`), `storage` (a function from the resolved target to a storage adapter), `sourceClient` and
 `now` (for `import`: the client it reads the old bucket with, and the time in milliseconds it records), and `prompt` (a
 function that asks one question and resolves to the answer; leave it out and a command that needs a
 yes refuses unless it was given `--yes`), and resolves to the exit code. It never exits the process. The
@@ -732,7 +815,8 @@ stale-version check on a change that writes nothing or that the newer document r
 read. The extra reads are small GETs; the write itself is still one conditional put. `init` runs the library's stale-write probe through the same adapter,
 which owns the prefix, so its probe object lands under the same prefix the other writes do. `list` reads the bucket listing
 for the instance names and opens one handle per instance, so one invalid document does not stop the
-others from being listed. `import` is the one command that reads another layout: it lists and reads the old
+others from being listed. `explain` reads the document once and runs the library's `getVariation` on a copy of it
+in memory. `import` is the one command that reads another layout: it lists and reads the old
 bucket through `@openchameleon/s3`'s read-only `s3Reader` (the adapter only touches `<name>.json` at its root),
 builds each instance's new experiments with the library's own calls on a throwaway in-memory store (so the
 library's checks are the checks), replaces the history times with the old ones and opens the finished bytes with the

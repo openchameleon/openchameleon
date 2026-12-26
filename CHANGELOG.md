@@ -23,6 +23,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
+- `chameleon.status()`: whether the store has answered (`ready`), when the last refresh that fully succeeded started (`lastRefreshAt`) and the `configVersion` of each instance served, from memory. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from that same time, the start of the refresh.
+- `openchameleon explain <instance> <id>`: which arm an id gets and why, recording no exposure.
+- `openchameleon list` shows each live experiment's split, since when it is live and who made it so (`splits`, `since` and `by` with `--json`).
+- `OPENCHAMELEON_OPERATOR` names the operator when `--operator` is not given. A write that names nobody says so on standard error.
 
 ### Performance
 

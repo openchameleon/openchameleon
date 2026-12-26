@@ -489,7 +489,9 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.
   In a script or CI, where there is no terminal to ask, pass `--yes`; without it the command refuses and
   writes nothing.
-- `--operator` is the name recorded in the experiment's history. It is not verified.
+- `--operator` is the name recorded in the experiment's history. It is not verified. Without the flag the
+  CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
+  the history will name nobody.
 - Servers pick the change up at their next refresh, within 30 seconds by default.
 
 The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
@@ -586,7 +588,12 @@ npx openchameleon list --env production
 npx openchameleon show paywall --env production
 ```
 
-`list` shows every instance and its live experiment; `show` shows each experiment's state, revision,
+```sh
+npx openchameleon explain paywall user-42 --env production
+```
+
+`list` shows every instance and its live experiment, with its split, since when it is live and who made it
+so; `explain` says which arm one id gets, and records nothing; `show` shows each experiment's state, revision,
 splits, times and full history. `show paywall --state live` or `--search <text>` narrows the list,
 and `show paywall <experiment>` prints one experiment. In code, `paywall.getActiveExperiment()` and
 `paywall.getAllExperiments()` return the same, and `chameleon.getAllInstances()` and
