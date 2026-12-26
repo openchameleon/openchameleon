@@ -164,8 +164,8 @@ every text file out with LF, so a Windows checkout holds the same bytes.
 
 The file adapter's tests then run again on Node 22.12.0, the oldest the test runner supports, because what Windows reports
 about a file has changed between Node versions. On Windows the tests that take away a POSIX permission or use `/dev/null` are
-skipped by a condition stated in the test file, and so are those that make a symbolic link where the process may not make
-one. The test runner prints the count. The file adapter is documented to work on Windows
+skipped by a condition stated in the test file, and so is the one about a flag Windows does not have (`O_NOFOLLOW`). Tests that
+make a symbolic link are skipped only where the process may not make one. The test runner prints the count. The file adapter is documented to work on Windows
 ([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so a failure of its other tests there
 is a fault in the library, not a reason to skip the test quietly.
 

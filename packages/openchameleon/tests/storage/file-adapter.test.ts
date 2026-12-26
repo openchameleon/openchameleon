@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import type * as RealFs from 'node:fs'
 import {
   chmod,
@@ -425,7 +426,9 @@ describe('a file that changes after the listing looked at it', () => {
     ).toEqual({ ok: false, kind: 'tooLarge' })
   })
 
-  itWithLinks(
+  // The link reports its target's own device and inode, so only `O_NOFOLLOW` can refuse it. The next
+  // test but one is the same swap where the platform, such as Windows, has no such flag.
+  it.skipIf(!canLink || constants.O_NOFOLLOW === undefined)(
     'does not follow a file swapped for a symbolic link after the check, in a listing or a read',
     async () => {
       const dir = await tempDir()
