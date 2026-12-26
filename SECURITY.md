@@ -8,6 +8,7 @@ How to report a vulnerability in OpenChameleon, which versions get fixes, and wh
 - [Supported versions](#supported-versions)
 - [What is in scope](#what-is-in-scope)
 - [What is out of scope](#what-is-out-of-scope)
+- [What the library cannot prove](#what-the-library-cannot-prove)
 
 ## Reporting a vulnerability
 
@@ -23,6 +24,8 @@ Include what lets us reproduce it:
 - the storage adapter in use;
 - what an attacker needs to be able to do (supply an id, write a stored document, read the bucket) and what they gain;
 - the smallest input or call sequence that shows it, and what you expected instead.
+
+You get a first answer within 3 working days and an assessment within 10 working days.
 
 Good-faith research is welcome: test against your own buckets and keys, stay within what is needed to show the issue, do
 not read or keep other people's data, and report privately.
@@ -77,3 +80,10 @@ These are not vulnerabilities in OpenChameleon. They are stated here so a report
   credentials and the process itself.
 
 If you are unsure whether something is in scope, report it privately; we would rather read it.
+
+## What the library cannot prove
+
+**Who changed a document.** The `operator` in an experiment's history is whatever the writer passed, unchecked, and
+anyone who can write the bucket can rewrite the history along with the document. Ask the store instead: turn on bucket
+versioning, which keeps each earlier version of a document, and record access with AWS CloudTrail data events for S3
+(or S3 server access logs), which name the identity behind each write. Neither is on until you turn it on.

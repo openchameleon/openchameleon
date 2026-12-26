@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/node/v/openchameleon)](https://nodejs.org)
 
 > **The open-source server-side A/B testing framework.**
-> Zero infrastructure, assignment from memory. Test your backend logic — and your AI features.
+> No server or database to run, only a bucket you own. Assignment from memory. Test your backend logic — and your AI features.
 
 Define experiments and variations in code, assign users deterministically, and read the assignment
 from memory on every request — with experiment configuration stored durably in cloud object storage
@@ -17,16 +17,32 @@ npm install openchameleon
 ```
 
 **Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`), the
-command line (`@openchameleon/cli`) and the [guides](guide/README.md) are on npm and tested, and their public
-surfaces may still change in a minor release before 1.0. The [package reference](packages/openchameleon/README.md)
+command line (`@openchameleon/cli`) are on npm and tested, and their public surfaces may still change in a minor
+release before 1.0. These pages are from `main`, which can describe changes not released yet: read
+[the pages as released in 0.2.0](https://github.com/openchameleon/openchameleon/tree/v0.2.0) for what you install. The [package reference](packages/openchameleon/README.md)
 lists every call, and the [roadmap](ROADMAP.md) says what the first release holds and what comes after it.
 
 ## Table of contents
 
+- [When to use it, and when not](#when-to-use-it-and-when-not)
 - [Successor to `aws-chameleon`](#successor-to-aws-chameleon)
 - [What it is not](#what-it-is-not)
 - [Where to look](#where-to-look)
 - [Conventions](#conventions)
+
+## When to use it, and when not
+
+**It is good at** testing what your server does: a different algorithm, prompt, price or layout payload, chosen in your
+own process with no network call on the request path. You change experiments without a deploy, the configuration stays
+in your bucket, and each exposure goes to your own analytics.
+
+**Use something else if:**
+
+- you want a dashboard and statistics out of the box: this library assigns and records, and the analysis is yours;
+- you need targeting rules (by country, plan or other attributes): there are none, so your code decides who to ask;
+- your tests run only in the browser: this is a Node.js library for servers;
+- a change must reach every server within a second: servers re-read the bucket every 30 seconds by default, nothing is
+  pushed, and a much shorter interval means many more list requests.
 
 ## Successor to `aws-chameleon`
 
@@ -57,6 +73,7 @@ library for engineers: experiments are defined, assigned and changed from server
 | [`guide/api-reference.md`](guide/api-reference.md)                               | The API reference: every export, option, command, exit code, error code and log code, linked to the package READMEs |
 | [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors               |
 | [`guide/limits-and-scale.md`](guide/limits-and-scale.md)                         | What grows with traffic and fleet size, the measured speed and memory, and the cost of the bucket requests          |
+| [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, how a request and a change travel through them, and where to look for a task          |
 | [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                                             |
 | [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                                |
 | [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                                |
