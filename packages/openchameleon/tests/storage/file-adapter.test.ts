@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process'
+import { execFileSync, fork, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import type * as RealFs from 'node:fs'
@@ -6,6 +6,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  open,
   symlink,
   readdir,
   truncate,
@@ -70,10 +71,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
           : entry,
       )
     }) as typeof real.readdir,
-    readFile: (async (path: string, ...rest: unknown[]) => {
-      refuse('readFile', path)
-      return (real.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
-    }) as typeof real.readFile,
     stat: (async (path: string, ...rest: unknown[]) => {
       refuse('stat', path)
       const answer = await (real.stat as (...args: unknown[]) => Promise<RealFs.Stats>)(
@@ -491,6 +488,29 @@ describe('a file that changes after the listing looked at it', () => {
       })
     },
   )
+  itWithLinks('a write never reads through a symbolic link at the document name', async () => {
+    const dir = await tempDir()
+    const outside = await tempDir()
+    await writeFile(join(outside, 'other.json'), 'orig')
+    await symlink(join(outside, 'other.json'), join(dir, 'x.json'))
+    const written = await file({ dir }).write('x.json', Buffer.from('new'), sha256('orig'))
+    expect(written).toEqual({ ok: false, kind: 'failed' })
+    expect(await readFile(join(outside, 'other.json'), 'utf8')).toBe('orig')
+  })
+
+  itWithDevices('a read never waits on a FIFO swapped in after the check', async () => {
+    const dir = await tempDir()
+    const fifo = join(dir, 'x.json')
+    execFileSync('mkfifo', [fifo])
+    await stale(fifo, 4)
+    const read = file({ dir }).read('x.json', { maxBytes: 1024 })
+    const late = new Promise((done) => setTimeout(done, 1000, 'still waiting'))
+    const first = await Promise.race([read, late])
+    // Should the open be waiting, a writer releases it, so no thread stays blocked.
+    await open(fifo, constants.O_RDWR | constants.O_NONBLOCK).then((handle) => handle.close())
+    expect(first).toEqual({ ok: false, kind: 'failed' })
+  })
+
   itWithDevices('does not hash or serve a file swapped for a device after the check', async () => {
     staleLstat.noFollowOff = true
     staleLstat.direntFiles.add('x.json')
@@ -558,7 +578,6 @@ describe('a file call that Windows refuses for a moment', () => {
   it.each([
     ['stat', '.', 'EPERM'],
     ['create', 'x.json.lock', 'EACCES'],
-    ['readFile', 'x.json', 'EPERM'],
     ['rename', 'x.json', 'EPERM'],
     ['unlink', 'x.json.lock', 'EBUSY'],
     ['lstat', 'x.json', 'EPERM'],

@@ -476,7 +476,7 @@ permission is reported after half a second, or up to a second and a half for a w
 - **On Windows the folder may not be flushed after a write** (the flush is best effort, and Windows can refuse it), so a power
   cut in the same moment can bring back the document as it was before.
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
-  to replace: it reads it in full, and follows a link to do so. A management write to a name held by
+  to replace, piece by piece and only if it is a regular file. A management write to a name held by
   a huge stray file therefore reads all of it. `maxBytes` bounds `read` and `list`, not `write`.
 - **A file replaced six times in a row during one read** is refused (see above). When `list` is the
   one that meets it, the name is skipped and the runtime drops that instance's served copy for one

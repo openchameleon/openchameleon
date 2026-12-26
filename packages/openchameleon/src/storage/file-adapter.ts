@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -77,7 +77,6 @@ function patient<F extends (...args: never[]) => Promise<unknown>>(call: F): F {
 
 const lstat = patient(fs.lstat)
 const open = patient(fs.open)
-const readFile = patient(fs.readFile)
 const rename = patient(fs.rename)
 const stat = patient(fs.stat)
 const unlink = patient(fs.unlink)
@@ -109,10 +108,16 @@ async function checkRoot(dir: string): Promise<StorageFailure<FailureKind> | nul
   }
 }
 
-/** The SHA-256 of the file's bytes, or `null` when the file does not exist. */
+/**
+ * The SHA-256 of the file's bytes, or `null` when the file does not exist. The file is hashed piece
+ * by piece, never held whole. Throws for a path that is not a regular file.
+ */
 async function currentVersion(path: string): Promise<string | null> {
+  const hash = createHash('sha256')
   try {
-    return configVersion(await readFile(path))
+    const read = await readRegularFile(path, Infinity, (chunk) => hash.update(chunk))
+    if (read === null) throw new Error('not a regular file')
+    return hash.digest('hex')
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return null
     throw error
@@ -134,11 +139,17 @@ const REPLACED_RETRIES = 5
  * detected. At most `limit` bytes are read, so a file that grew after the `lstat` is never read in
  * full.
  */
-async function readRegularFile(path: string, limit: number): Promise<Uint8Array | null> {
+async function readRegularFile(
+  path: string,
+  limit: number,
+  take?: (chunk: Buffer) => void,
+): Promise<Uint8Array | null> {
   for (let attempt = 0; attempt <= REPLACED_RETRIES; attempt++) {
     let handle
     try {
-      handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      // Without O_NONBLOCK, opening a FIFO waits for a writer.
+      const safely = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+      handle = await open(path, constants.O_RDONLY | safely)
     } catch (error) {
       if (errorCode(error) === 'ELOOP') return null
       throw error
@@ -152,14 +163,16 @@ async function readRegularFile(path: string, limit: number): Promise<Uint8Array 
       if (!named.isFile()) return null
       const sameDevice = process.platform === 'win32' || named.dev === opened.dev
       if (!sameDevice || named.ino !== opened.ino) continue
-      if (limit === Infinity) return await handle.readFile()
+      if (limit === Infinity && take === undefined) return await handle.readFile()
       const chunks: Buffer[] = []
       let total = 0
       while (total < limit) {
         const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, limit - total))
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
         if (bytesRead === 0) break
-        chunks.push(chunk.subarray(0, bytesRead))
+        const piece = chunk.subarray(0, bytesRead)
+        if (take === undefined) chunks.push(piece)
+        else take(piece)
         total += bytesRead
       }
       return Buffer.concat(chunks)
