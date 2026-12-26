@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as Build from '@/import/build.js'
 import type * as ReadOld from '@/import/read-old.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
-import { T, seedOld, type OldInstanceSpec } from '../helpers/old-bucket.js'
+import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
 
 interface Arm {
+  name: string
   data: unknown
   locales: Record<string, unknown>
 }
@@ -136,6 +137,31 @@ describe('import: the proof on every run', () => {
       expect(outcome.stdout).toContain(`(${code})`)
       expect(outcome.stdout).toContain('2 live in the old store, 1 proven')
     }
+    expect(puts()).toEqual([])
+  })
+
+  it('writes nothing when the document has an arm the old experiment did not', async () => {
+    sabotage.document = (d) => {
+      const experiment = live(d)
+      // Nobody is put in it, so every position still gets the arm it had.
+      experiment.variations.push({ ...structuredClone(experiment.variations[0] as Arm), name: 'c' })
+      experiment.splits.push(0)
+    }
+    const outcome = await imp('--apply')
+    expect(outcome.code, outcome.stdout).toBe(1)
+    expect(outcome.stdout).toContain('the arms are not the same number')
+    expect(puts()).toEqual([])
+  })
+
+  it('writes nothing for another seed even where one arm holds every position', async () => {
+    seedOld(h, 'old/', 'paywall', {
+      ...spec,
+      experiments: [{ ...(spec.experiments[0] as OldExperimentSpec), splits: [100, 0] }],
+    })
+    sabotage.document = (d) => (live(d).seed += 1)
+    const outcome = await imp('--apply')
+    expect(outcome.code, outcome.stdout).toBe(1)
+    expect(outcome.stdout).toContain('the new seed does not hash as the old one did')
     expect(puts()).toEqual([])
   })
 

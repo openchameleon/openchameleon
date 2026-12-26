@@ -433,15 +433,17 @@ describe('import: --check-ids', () => {
     expect(text.stdout).toContain('check: passed')
   })
 
-  it('counts the ids the stored target puts elsewhere, and exits non-zero', async () => {
+  it('does not compare a blocked experiment, nor count it as a difference', async () => {
     await imp('--apply')
     const handle = await h.manage('zero', 'new/')
     await handle.deactivateExperiment({ name: 'equal' })
     await ids(IDS.slice(0, 100))
     const outcome = await imp('--check-ids', 'ids.txt', '--json')
     expect(outcome.code).toBe(1)
-    const zero = (outcome.json() as Checked).check.experiments.find((e) => e.instance === 'zero')
-    expect(zero).toMatchObject({ compared: 100, movedIds: 100 })
+    const { check } = outcome.json() as Checked
+    expect(check.experiments.map((e) => e.instance)).toEqual(['high', 'seventeen', 'unseeded'])
+    expect(check.differs).toBe(false)
+    expect(check).toMatchObject({ notCompared: { blocked: 1, leftOut: 0 } })
   })
 
   it('writes nothing when the check fails: an id the new library refuses had an arm before', async () => {
@@ -556,6 +558,39 @@ describe('import: what users were served', () => {
     expect(puts()).toEqual([])
   })
 
+  // The old library answered null for these, so the app served its default, not the payload.
+  it.each<[string, unknown]>([
+    ['empty text', ''],
+    ['zero', 0],
+    ['false', false],
+    ['null', null],
+  ])('does not serve %s where the app served its default', async (_, nothing) => {
+    await only(two(nothing, 'b'), 'fallback')
+    const outcome = await imp('--apply', '--custom-validate', 'one')
+    expect(outcome.code, outcome.stdout).toBe(1)
+    expect(outcome.stdout).toContain('PAYLOAD_DIFFERS')
+    expect(puts()).toEqual([])
+  })
+
+  it.each<[string, unknown]>([
+    ['empty text', ''],
+    ['zero', 0],
+    ['false', false],
+  ])('does not serve the base where a translation was %s', async (_, nothing) => {
+    await only(two({ t: 'a' }, { t: 'b' }), { t: 'fallback' })
+    const key = 'old/one/index.json'
+    const index = JSON.parse(new TextDecoder().decode(h.fake.stored(key))) as {
+      experiments: Record<string, { translatedVariationsMap: Record<string, unknown> }>
+    }
+    ;(
+      index.experiments['T-1'] as { translatedVariationsMap: Record<string, unknown> }
+    ).translatedVariationsMap['a-1'] = { es: { data: nothing } }
+    h.fake.seed(key, new TextEncoder().encode(JSON.stringify(index)))
+    const outcome = await imp('--apply')
+    expect(outcome.code, outcome.stdout).toBe(1)
+    expect(outcome.stdout).toContain('PAYLOAD_DIFFERS')
+  })
+
   it('takes such payloads for an instance whose code passes validate, and says the code must', async () => {
     await only(two({ cta: null }, { cta: 'Buy' }), { cta: null })
     expect((await imp('--apply')).code).toBe(1)
@@ -568,6 +603,14 @@ describe('import: what users were served', () => {
 })
 
 describe('import: the ids file', () => {
+  it('does not read a byte-order mark as part of the first id', async () => {
+    // 256 bytes is the longest id that gets an arm: three more for the mark would lose it.
+    await h.write('ids.txt', `\uFEFF${'x'.repeat(256)}\n`)
+    const outcome = await imp('--check-ids', 'ids.txt')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(outcome.stdout).toContain('check: passed')
+  })
+
   it.each([
     ['UTF-16 with a mark', Buffer.from('\uFEFFuser-1\r\n', 'utf16le')],
     ['big-endian UTF-16', Buffer.from('\uFEFFuser-1\r\n', 'utf16le').swap16()],

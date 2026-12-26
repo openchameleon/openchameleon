@@ -3,6 +3,33 @@ import type { ArmMap, OldState } from './convert.js'
 import type { NewState } from './history-plan.js'
 import type { Check, CheckedExperiment, PayloadDifference } from './verify.js'
 
+/** One thing an operator has to act on. */
+export interface SummaryEntry {
+  readonly instance: string
+  /** The old `name-id`, or `null` for the instance as a whole. */
+  readonly experiment: string | null
+  readonly code: string
+  /** What to do, with the flag to paste. */
+  readonly do: string
+}
+
+/** What the report comes to. */
+export interface Summary {
+  /** Experiments written, or in a dry run to be written, and the instances they are in. */
+  readonly written: number
+  readonly instances: number
+  readonly alreadyImported: number
+  readonly blocked: readonly SummaryEntry[]
+  /** What the run leaves out without being asked to: each makes it exit 1. */
+  readonly leftOut: readonly SummaryEntry[]
+  /** Every instance with a payload that does not fit its default, live or not. */
+  readonly customValidate: readonly string[]
+  readonly exitCode: number
+}
+
+/** A value as one word a shell reads back unchanged. */
+export const quoteFlag = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
+
 /** What happened to an experiment (or, for an instance, to its document). */
 export type Status =
   | 'ready'
@@ -89,7 +116,11 @@ export interface Report {
   /** Old instances whose shape is not checked (`--custom-validate`): the code must pass `validate`. */
   readonly customValidate: readonly { readonly oldName: string; readonly newName: string }[]
   /** Present with `--check-ids`. */
-  readonly check?: Check
+  readonly check?: Check & {
+    /** Old live experiments that were not compared, and why. */
+    readonly notCompared: { readonly blocked: number; readonly leftOut: number }
+  }
+  readonly summary: Summary
   readonly notes: readonly string[]
   readonly totals: {
     readonly instances: Readonly<Record<string, number>>
@@ -108,6 +139,63 @@ export function totalsOf(instances: readonly ReportInstance[]): Report['totals']
   return {
     instances: count(instances.map((instance) => instance.status)),
     experiments: count(instances.flatMap((instance) => instance.experiments.map((e) => e.status))),
+  }
+}
+
+/** Work out what the report comes to. */
+export function summaryOf(
+  report: Omit<Report, 'summary'>,
+  more: {
+    readonly exitCode: number
+    readonly needsValidate: readonly string[]
+    readonly doFor: (code: string, instance: string, oldKey: string | null) => string
+  },
+): Summary {
+  const stopped = report.blockers.length > 0 || report.check?.differs === true
+  const wanted: Status = report.mode === 'apply' ? 'created' : 'ready'
+  let written = 0
+  let instances = 0
+  let alreadyImported = 0
+  const leftOut: SummaryEntry[] = []
+  const blocked = new Set(report.blockers.map((one) => `${one.instance}\0${one.experiment}`))
+  const blockedWhole = new Set(report.blockers.map((one) => one.instance))
+  const add = (instance: string, experiment: string | null, code: string): void => {
+    leftOut.push({ instance, experiment, code, do: more.doFor(code, instance, experiment) })
+  }
+  for (const instance of report.instances) {
+    const here = instance.experiments.filter((one) => one.status === wanted).length
+    if (!(report.mode === 'dry-run' && stopped)) {
+      written += here
+      if (here > 0) instances += 1
+    }
+    alreadyImported += instance.experiments.filter((e) => e.status === 'alreadyImported').length
+    if (instance.status === 'skipped') {
+      // One line for the instance: its experiments have no reason of their own.
+      if (!blockedWhole.has(instance.oldName)) {
+        add(instance.oldName, null, instance.reason?.code ?? 'UNEXPECTED')
+      }
+      continue
+    }
+    for (const one of instance.experiments) {
+      const undone = one.status === 'skipped' || one.status === 'exists'
+      if (undone && !blocked.has(`${instance.oldName}\0${one.oldKey}`)) {
+        add(instance.oldName, one.oldKey, one.reason?.code ?? 'UNEXPECTED')
+      }
+    }
+  }
+  return {
+    written,
+    instances,
+    alreadyImported,
+    blocked: report.blockers.map((one) => ({
+      instance: one.instance,
+      experiment: one.experiment,
+      code: one.code,
+      do: one.action,
+    })),
+    leftOut,
+    customValidate: more.needsValidate,
+    exitCode: more.exitCode,
   }
 }
 
@@ -180,18 +268,38 @@ function checkedLines(one: CheckedExperiment): string[] {
   return lines
 }
 
-function checkLines(check: Check): string[] {
+const some = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`
+
+/** The last line of the check; it says "passed" only when every old live experiment was compared. */
+function verdict(check: NonNullable<Report['check']>): string {
   const total = check.experiments.reduce((sum, one) => sum + one.movedIds, 0)
   const payloads = check.experiments.reduce((sum, one) => sum + one.different.length, 0)
+  const { blocked, leftOut } = check.notCompared
+  const missing = [
+    ...(blocked > 0 ? [`${some(blocked, 'live experiment')} not compared (blocked above)`] : []),
+    ...(leftOut > 0
+      ? [`${some(leftOut, 'live experiment')} not compared (left out with --skip)`]
+      : []),
+  ].join(', ')
+  if (check.ids === 0) return 'check: FAILED, the file held no id'
+  const result = `${total} assignments and ${payloads} payloads differ`
+  if (check.differs) return `check: FAILED, ${result}${missing === '' ? '' : `; ${missing}`}`
+  return missing === ''
+    ? `check: passed, ${result}`
+    : `check: ${missing}; ${check.experiments.length} compared, 0 differ`
+}
+
+function checkLines(check: NonNullable<Report['check']>): string[] {
   return [
     '',
-    `check: ${check.ids} ids, ${check.experiments.length} live experiment${check.experiments.length === 1 ? '' : 's'}`,
+    `check: ${check.ids} ids, ${some(check.experiments.length, 'live experiment')} compared`,
     ...check.experiments.flatMap(checkedLines),
-    check.ids === 0
-      ? 'check: FAILED, the file held no id'
-      : `check: ${check.differs ? 'FAILED' : 'passed'}, ${total} assignments and ${payloads} payloads differ`,
+    verdict(check),
   ]
 }
+
+const named = (one: SummaryEntry): string =>
+  `${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}`
 
 function blockerLines(blockers: readonly Blocker[]): string[] {
   if (blockers.length === 0) return []
@@ -234,6 +342,47 @@ function customLines(report: Report): string[] {
   ]
 }
 
+function summaryLines(report: Report): string[] {
+  const { summary } = report
+  const stopped = report.blockers.length > 0 || report.check?.differs === true
+  const label = report.mode === 'apply' ? 'written' : 'to be written'
+  const written =
+    summary.written === 0 && stopped
+      ? `${label}: nothing`
+      : `${label}: ${some(summary.written, 'experiment')} in ${some(summary.instances, 'instance')}`
+  const { live, proven, leftOut } = report.proof
+  const flags = summary.customValidate.map((one) => `--custom-validate ${quoteFlag(one)}`)
+  return [
+    '',
+    'SUMMARY',
+    `${written}; already there: ${summary.alreadyImported}`,
+    `live experiments: ${live} in the old store, ${proven} proven, ${summary.blocked.length} blockers, ${leftOut} left out with --skip`,
+    ...blockerLines(report.blockers),
+    ...(summary.leftOut.length === 0
+      ? []
+      : [
+          '',
+          'LEFT OUT without being asked (nothing serves them; the run exits 1 until each is dealt with):',
+          ...summary.leftOut.flatMap((one) => [
+            `  ${named(one)} (${safe(one.code)})`,
+            `    do: ${safe(one.do)}`,
+          ]),
+        ]),
+    ...(flags.length === 0
+      ? []
+      : [
+          '',
+          'payloads that do not fit their default: fix the defaults, or pass your own validate in the code and add all of these at once:',
+          `  ${safe(flags.join(' '))}`,
+        ]),
+    ...customLines(report),
+    '',
+    `instances: ${describe(report.totals.instances)}`,
+    `experiments: ${describe(report.totals.experiments)}`,
+    `exit: ${summary.exitCode}`,
+  ]
+}
+
 /**
  * The report for a person. It holds names, states, counts and times; never a payload, a default or
  * a translation. Every piece of text that came from the old store goes through `safe`.
@@ -269,11 +418,7 @@ export function reportText(report: Report): string {
   lines.push(
     ...proofLines(report),
     ...(report.check === undefined ? [] : checkLines(report.check)),
-    ...customLines(report),
-    ...blockerLines(report.blockers),
-    '',
-    `instances: ${describe(report.totals.instances)}`,
-    `experiments: ${describe(report.totals.experiments)}`,
+    ...summaryLines(report),
   )
   return lines.join('\n')
 }

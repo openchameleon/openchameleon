@@ -1,4 +1,4 @@
-import { rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { ChameleonError, StartupError, StorageError } from 'openchameleon'
 import type { JsonValue } from 'openchameleon'
@@ -7,7 +7,7 @@ import type { Flags } from '../args.js'
 import { endpointAdvice, type Target } from '../config/load.js'
 import { EXIT, RefusedError, UsageError } from '../errors.js'
 import { readJson } from '../experiment-file.js'
-import { buildDocument, type BuildOutcome } from '../import/build.js'
+import { buildDocument, heldIn, type BuildOutcome } from '../import/build.js'
 import {
   convertInstance,
   type ConvertedExperiment,
@@ -22,7 +22,9 @@ import { readOldStore, type ReadInstance } from '../import/read-old.js'
 import {
   mapCsv,
   mapJson,
+  quoteFlag,
   reportText,
+  summaryOf,
   totalsOf,
   type Blocker,
   type Reason,
@@ -177,7 +179,7 @@ function applyOutcome(
   if (outcome.status === 'exists') {
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: 'a different experiment with that name is in the target: it is not overwritten',
+      message: `the target already has a different experiment '${converted.newName}'. If the old one changed after your first import, import into a new empty prefix. To replace it in place: deactivate, archive and delete it, then run again (a live one stops serving meanwhile)`,
     })
   }
   return experimentOf(converted, 'skipped', {
@@ -189,25 +191,21 @@ function applyOutcome(
   })
 }
 
-/** Every experiment of a skipped instance, listed with the same reason, so the report is complete. */
-function whole(
-  experiments: readonly ConvertedExperiment[],
-  status: Status,
-  reason: Reason,
-): ReportExperiment[] {
-  return experiments.map((experiment) => experimentOf(experiment, status, reason))
-}
-
-/** The two map files, created empty before anything is read so the run cannot end on a map it cannot write. */
+/** The two map files a run will write. Neither exists until the report is whole. */
 interface ReservedMap {
   readonly json: string
   readonly csv: string
 }
 
+const exists = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    () => true,
+    () => false,
+  )
+
 /**
- * Create `<path>.json` and `<path>.csv` empty with the exclusive flag, before anything is read or
- * written: a folder that is not there, a file that exists or any other failure is a usage error
- * with no store call made, and neither file is left behind. The map never overwrites.
+ * Check, before anything is read or written, that `<path>.json` and `<path>.csv` can be made: the
+ * folder is there and can be written to, and neither file exists, since the map never overwrites.
  */
 async function reserveMap(cwd: string, base: string): Promise<ReservedMap> {
   const stem = resolve(cwd, base.replace(/\.(json|csv)$/i, ''))
@@ -219,25 +217,56 @@ async function reserveMap(cwd: string, base: string): Promise<ReservedMap> {
   if (!isFolder) {
     throw new UsageError(`the folder of the map path '${folder}' is not there or is not a folder`)
   }
-  const made: string[] = []
-  for (const path of [`${stem}.json`, `${stem}.csv`]) {
-    try {
-      await writeFile(path, '', { flag: 'wx' })
-      made.push(path)
-    } catch {
-      await Promise.all(made.map((file) => rm(file, { force: true })))
-      throw new UsageError(
-        `cannot create the map file '${path}': it already exists or cannot be created, and the map never overwrites, so remove it or pick another --map`,
-      )
-    }
+  const refuse = (path: string): UsageError =>
+    new UsageError(
+      `cannot create the map file '${path}': it already exists or cannot be created, and the map never overwrites, so remove it or pick another --map`,
+    )
+  const paths = { json: `${stem}.json`, csv: `${stem}.csv` }
+  for (const path of [paths.json, paths.csv]) {
+    if (await exists(path)) throw refuse(path)
   }
-  return { json: `${stem}.json`, csv: `${stem}.csv` }
+  const probe = `${stem}.${process.pid}.probe`
+  try {
+    await writeFile(probe, '')
+  } catch {
+    throw refuse(paths.json)
+  }
+  await rm(probe, { force: true })
+  return paths
 }
 
-/** Fill the files `reserveMap` created. */
-async function writeMap(reserved: ReservedMap, report: Report): Promise<void> {
-  await writeFile(reserved.json, mapJson(report))
-  await writeFile(reserved.csv, mapCsv(report))
+/**
+ * Give a whole temporary file its final name, never over another file. A link does both at once;
+ * where the disk has no links, the name is checked and the file renamed.
+ */
+async function moveInto(temporary: string, path: string): Promise<void> {
+  try {
+    await link(temporary, path)
+  } catch (error) {
+    if (await exists(path)) throw error
+    await rename(temporary, path)
+  }
+}
+
+/** Write each map file under a temporary name beside it, then give both their names. */
+async function writeMap(paths: ReservedMap, report: Report): Promise<void> {
+  const files = [
+    { path: paths.json, text: mapJson(report) },
+    { path: paths.csv, text: mapCsv(report) },
+  ].map((file) => ({ ...file, temporary: `${file.path}.${process.pid}.tmp` }))
+  const named: string[] = []
+  try {
+    for (const { temporary, text } of files) await writeFile(temporary, text)
+    for (const { temporary, path } of files) {
+      await moveInto(temporary, path)
+      named.push(path)
+    }
+  } catch (error) {
+    await Promise.all(named.map((path) => rm(path, { force: true })))
+    throw error
+  } finally {
+    await Promise.all(files.map(({ temporary }) => rm(temporary, { force: true })))
+  }
 }
 
 interface WriteFailure {
@@ -289,34 +318,64 @@ function writeFailureOf(kind: string): WriteFailure {
 const NUMBER_IDS =
   'arms are carried for ids your code passes as text of 1 to 256 bytes (UTF-8); a longer id now gets the default. The old library gave every id passed as a number one and the same arm, which cannot be carried: check what your code passes to getVariation'
 
-const SKIP = 'or leave the instance out on purpose with --skip'
 const COPY = 'in a copy of the old bucket imported with --from-dir'
+const BUG = (instance: string): string =>
+  `nothing was written. This is a bug in the import: please report it. --skip ${quoteFlag(instance)} imports the rest; keep that instance on the old library`
 
-/** What to do about a live experiment that cannot be carried. */
-const ACTIONS: Readonly<Record<string, string>> = {
-  INDEX_UNREADABLE: `repair or restore its index.json ${COPY}, ${SKIP}`,
-  INSTANCE_MISSING: `copy the whole old bucket again, onto a disk that keeps upper and lower case, ${SKIP}`,
-  ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments, ${SKIP}`,
-  EXPERIMENT_UNREADABLE: `repair the record ${COPY}, ${SKIP}`,
-  SEED_NOT_CARRIED: `stop the experiment in the old library and start a new one, ${SKIP}`,
-  SPLITS_NOT_CARRIED: `stop the experiment in the old library and start a new one, ${SKIP}`,
-  NO_DEFAULT: `add the instance to the --defaults file, ${SKIP}`,
-  INVALID_PAYLOAD: `give a default whose shape every payload and translation fits; or pass your own validate to getInstance in the code and add --custom-validate with this instance, ${SKIP}`,
-  EXPERIMENT_EXISTS: `import into an empty prefix, or remove that experiment from the target, ${SKIP}`,
-  ANOTHER_EXPERIMENT_LIVE: `deactivate the live experiment in the target, ${SKIP}`,
-  PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}, ${SKIP}`,
-  LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}, ${SKIP}`,
-  ASSIGNMENT_DIFFERS: `do not apply: report this as a defect of the import, ${SKIP}`,
-  LIVE_NOT_PROVEN: `do not apply: report this as a defect of the import, ${SKIP}`,
+const validateAdvice = (instance: string): string =>
+  `give a default whose shape every payload and translation fits; or pass your own validate to getInstance in the code and add --custom-validate ${quoteFlag(instance)}`
+
+/** The remedy for each reason, without the way of leaving the thing out. */
+const REMEDIES: Readonly<Record<string, string>> = {
+  INDEX_UNREADABLE: `repair or restore its index.json ${COPY}`,
+  ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments`,
+  EXPERIMENT_UNREADABLE: `repair the record ${COPY}`,
+  DUPLICATE_RECORD: `keep the record you want ${COPY}`,
+  SEED_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
+  SPLITS_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
+  NO_DEFAULT: 'add the instance to the --defaults file',
+  EXPERIMENT_EXISTS:
+    'import into a new empty prefix, or deactivate, archive and delete that experiment in the new store and run again',
+  ANOTHER_EXPERIMENT_LIVE:
+    'deactivate the live experiment in the new store, or import into a new empty prefix',
+  PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}`,
+  LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}`,
 }
 
-const blockerOf = (instance: string, experiment: string | null, reason: Reason): Blocker => ({
-  instance,
-  experiment,
-  code: reason.code,
-  message: reason.message,
-  action: ACTIONS[reason.code] ?? `fix what the message names, ${SKIP}`,
-})
+/** The remedies that differ for an experiment that is not live. */
+const NOT_LIVE_REMEDIES: Readonly<Record<string, string>> = {
+  SEED_NOT_CARRIED: 'it cannot be carried: create it again by hand if you still want it',
+  SPLITS_NOT_CARRIED: 'it cannot be carried: create it again by hand if you still want it',
+}
+
+const remedyOf = (code: string, instance: string): string =>
+  code === 'INVALID_PAYLOAD'
+    ? validateAdvice(instance)
+    : (REMEDIES[code] ?? 'fix what the message names')
+
+/** What to do about a live experiment that cannot be carried. */
+function actionOf(code: string, instance: string): string {
+  const skip = `--skip ${quoteFlag(instance)}`
+  if (code === 'ASSIGNMENT_DIFFERS' || code === 'LIVE_NOT_PROVEN') return BUG(instance)
+  if (code === 'INSTANCE_MISSING') {
+    return `if the application no longer uses this instance, leave it out with ${skip}; if it does, the copy is incomplete: copy the whole old bucket again, onto a disk that keeps upper and lower case`
+  }
+  return `${remedyOf(code, instance)}, or leave the instance out on purpose with ${skip}`
+}
+
+/** What to do about something left out that nothing serves. */
+function leftOutAction(code: string, instance: string, oldKey: string | null): string {
+  const remedy = NOT_LIVE_REMEDIES[code] ?? remedyOf(code, instance)
+  const skip = quoteFlag(oldKey === null ? instance : `${instance}/${oldKey}`)
+  return `${remedy}; or accept the loss with --skip ${skip}`
+}
+
+const blockerOf = (
+  instance: string,
+  experiment: string | null,
+  reason: Reason,
+  action = actionOf(reason.code, instance),
+): Blocker => ({ instance, experiment, code: reason.code, message: reason.message, action })
 
 /** One instance, worked out but not written. */
 interface Planned {
@@ -328,6 +387,8 @@ interface Planned {
   readonly live: Checkable | undefined
   /** True when the proof ran and found no difference. */
   readonly proven: boolean
+  /** True when some payload of the instance does not fit the default's shape. */
+  readonly needsValidate: boolean
 }
 
 /** What every instance is planned with. */
@@ -337,6 +398,8 @@ interface Planning {
   /** What each old instance served, read apart from the converter. */
   readonly served: ReadonlyMap<string, OldLive | undefined>
   readonly ownValidate: ReadonlySet<string>
+  /** Per old instance, the `name-id`s left out with `--skip`. */
+  readonly leftOut: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 interface Entry {
@@ -362,7 +425,11 @@ function baseOf({ read, made, converted }: Entry) {
   }
 }
 
-function unreadableOf(converted: ConvertedInstance): ReportExperiment[] {
+const ON_PURPOSE: Reason = { code: 'LEFT_OUT', message: 'left out on purpose with --skip' }
+
+const NONE: ReadonlySet<string> = new Set()
+
+function unreadableOf(converted: ConvertedInstance, left: ReadonlySet<string>): ReportExperiment[] {
   return converted.skipped.map((entry) => ({
     oldKey: entry.oldKey,
     oldId: null,
@@ -371,8 +438,8 @@ function unreadableOf(converted: ConvertedInstance): ReportExperiment[] {
     renamed: false,
     oldState: null,
     newState: null,
-    status: 'skipped',
-    reason: { code: 'EXPERIMENT_UNREADABLE', message: entry.reason },
+    status: left.has(entry.oldKey) ? 'leftOut' : 'skipped',
+    reason: left.has(entry.oldKey) ? ON_PURPOSE : { code: entry.code, message: entry.reason },
     warnings: [],
     notCarried: [],
     timesCarried: 0,
@@ -387,7 +454,7 @@ const liveOf = (converted: ConvertedInstance): ConvertedExperiment | undefined =
   converted.experiments.find((experiment) => experiment.newState === 'live')
 
 /** An instance of which nothing is built, for one reason; its live experiment blocks the run. */
-function notBuilt(entry: Entry, status: Status, reason: Reason): Planned {
+function notBuilt(entry: Entry, status: Status, reason: Reason, left = NONE): Planned {
   const { read, converted } = entry
   const live = liveOf(converted)
   return {
@@ -397,21 +464,62 @@ function notBuilt(entry: Entry, status: Status, reason: Reason): Planned {
       action: null,
       reason,
       experiments: [
-        ...whole(converted.experiments, status, {
-          code: reason.code,
-          message: 'its instance was skipped: see the reason above',
-        }),
-        ...unreadableOf(converted),
+        ...converted.experiments.map((experiment) =>
+          left.has(experiment.oldKey)
+            ? experimentOf(experiment, 'leftOut', ON_PURPOSE)
+            : experimentOf(experiment, status, {
+                code: reason.code,
+                message: 'its instance was skipped: see the reason above',
+              }),
+        ),
+        ...unreadableOf(converted, left),
       ],
     },
     blockers:
-      live === undefined || status !== 'skipped'
+      live === undefined || status !== 'skipped' || left.has(live.oldKey)
         ? []
         : [blockerOf(read.old.folder, live.oldKey, live.refused ?? reason)],
     write: undefined,
     live: undefined,
     proven: false,
+    needsValidate: false,
   }
+}
+
+/** The live experiment of the document the target holds; `undefined` when it has none or is invalid. */
+async function liveInTarget(instance: string, bytes: Uint8Array): Promise<string | undefined> {
+  try {
+    return (await heldIn(instance, bytes)).live
+  } catch (error) {
+    // The build reports a document the library cannot open.
+    if (error instanceof ChameleonError) return undefined
+    throw error
+  }
+}
+
+/**
+ * The blocker for a target that serves an experiment the old store does not serve: someone stopped
+ * or replaced it in the old library, or started one in the new store. A run never stops it.
+ */
+async function targetStillLive(
+  entry: Entry,
+  bytes: Uint8Array | undefined,
+): Promise<Blocker | undefined> {
+  const { read, made, converted } = entry
+  if (bytes === undefined) return undefined
+  const theirs = await liveInTarget(made.key, bytes)
+  const live = liveOf(converted)
+  if (theirs === undefined || theirs === live?.newName) return undefined
+  const ours = live === undefined ? 'no experiment' : `'${live.newName}'`
+  return blockerOf(
+    read.old.folder,
+    live?.oldKey ?? null,
+    {
+      code: 'ANOTHER_EXPERIMENT_LIVE',
+      message: `the new store has '${theirs}' live in '${made.key}' and the old store serves ${ours} here`,
+    },
+    `deactivate it in the new store (openchameleon deactivate ${made.key} ${theirs}) if the old store is right, or import into a new empty prefix, or leave the instance as the new store has it with --skip ${quoteFlag(read.old.folder)}`,
+  )
 }
 
 /** The blockers the proof finds, one per kind of difference. */
@@ -443,11 +551,11 @@ const noDefault = (instance: ReadInstance['old']): Reason => {
 }
 
 /** The live experiment the index names cannot be read at all. */
-function unreadableLive(entry: Entry): Blocker[] {
+function unreadableLive(entry: Entry, left: ReadonlySet<string>): Blocker[] {
   const { read, converted } = entry
   const found = converted.skipped.find((one) => one.oldKey === read.old.activeKey)
   // A readable record filed elsewhere under the same name-id is not the one that was served.
-  return found === undefined || liveOf(converted)?.oldKey === found.oldKey
+  return found === undefined || left.has(found.oldKey) || liveOf(converted)?.oldKey === found.oldKey
     ? []
     : [
         blockerOf(read.old.folder, found.oldKey, {
@@ -464,40 +572,61 @@ function unreadableLive(entry: Entry): Blocker[] {
 async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   const { read, made, converted } = entry
   const folder = read.old.folder
-  if (!Object.hasOwn(planning.defaults, folder)) {
-    const planned = notBuilt(entry, 'skipped', noDefault(read.old))
-    return { ...planned, blockers: [...planned.blockers, ...unreadableLive(entry)] }
-  }
-  const defaultValue = planning.defaults[folder] as JsonValue
+  const left = planning.leftOut.get(folder) ?? NONE
   const existing = await readExisting(planning.target, made.key)
+  const elsewhere = await targetStillLive(entry, existing?.bytes)
+  const stopped = (reason: Reason): Planned => {
+    const planned = notBuilt(entry, 'skipped', reason, left)
+    return {
+      ...planned,
+      blockers: [
+        ...planned.blockers,
+        ...unreadableLive(entry, left),
+        ...(elsewhere === undefined ? [] : [elsewhere]),
+      ],
+    }
+  }
+  if (!Object.hasOwn(planning.defaults, folder)) return stopped(noDefault(read.old))
+  const defaultValue = planning.defaults[folder] as JsonValue
+  const wanted = converted.experiments.filter((experiment) => !left.has(experiment.oldKey))
+  const needsValidate =
+    !planning.ownValidate.has(folder) &&
+    wanted.some((experiment) => shapeMessage(experiment, defaultValue) !== undefined)
   let built
   try {
     built = await buildDocument({
       instance: made.key,
       defaultValue,
       ownValidate: planning.ownValidate.has(folder),
-      experiments: converted.experiments.filter((experiment) => experiment.refused === undefined),
+      experiments: wanted.filter((experiment) => experiment.refused === undefined),
       existing: existing?.bytes,
     })
   } catch (error) {
     if (!(error instanceof ChameleonError)) throw error
-    const planned = notBuilt(entry, 'skipped', reasonOf(error))
-    return { ...planned, blockers: [...planned.blockers, ...unreadableLive(entry)] }
+    return { ...stopped(reasonOf(error)), needsValidate }
   }
   let experiments = converted.experiments.map((experiment) =>
-    applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue),
+    left.has(experiment.oldKey)
+      ? experimentOf(experiment, 'leftOut', ON_PURPOSE)
+      : applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue),
   )
   const live = liveOf(converted)
-  const blockers = unreadableLive(entry)
   const at = live === undefined ? -1 : converted.experiments.indexOf(live)
   const reason = experiments[at]?.reason
-  if (live !== undefined && reason !== undefined) {
+  const blockers = unreadableLive(entry, left)
+  if (
+    live !== undefined &&
+    reason !== undefined &&
+    !left.has(live.oldKey) &&
+    !(elsewhere !== undefined && reason.code === 'ANOTHER_EXPERIMENT_LIVE')
+  ) {
     blockers.push(blockerOf(folder, live.oldKey, reason))
   }
-  const old = planning.served.get(folder)
+  if (elsewhere !== undefined) blockers.push(elsewhere)
+  const old = live !== undefined && left.has(live.oldKey) ? undefined : planning.served.get(folder)
   let checkable: Checkable | undefined
   let proven = false
-  if (old !== undefined) {
+  if (old !== undefined && blockers.length === 0) {
     checkable = {
       oldInstance: folder,
       instance: made.key,
@@ -506,18 +635,17 @@ async function plan(planning: Planning, entry: Entry): Promise<Planned> {
       old,
       bytes: built.bytes ?? existing?.bytes,
     }
-    if (blockers.length === 0) {
-      const found = await proofBlockers(checkable, live?.oldKey ?? null)
-      proven = found.length === 0
-      blockers.push(...found)
-      const first = found[0]
-      if (first !== undefined) {
-        experiments = experiments.map((one, i) =>
-          i === at
-            ? { ...one, status: 'skipped', reason: { code: first.code, message: first.message } }
-            : one,
-        )
-      }
+    const found = await proofBlockers(checkable, live?.oldKey ?? null)
+    proven = found.length === 0
+    blockers.push(...found)
+    const first = found[0]
+    if (first !== undefined) {
+      checkable = undefined
+      experiments = experiments.map((one, i) =>
+        i === at
+          ? { ...one, status: 'skipped', reason: { code: first.code, message: first.message } }
+          : one,
+      )
     }
   }
   const has = (status: Status): boolean => experiments.some((one) => one.status === status)
@@ -536,13 +664,14 @@ async function plan(planning: Planning, entry: Entry): Promise<Planned> {
           : existing === undefined
             ? 'new-document'
             : 'add-to-document',
-      experiments: [...experiments, ...unreadableOf(converted)],
+      experiments: [...experiments, ...unreadableOf(converted, left)],
     },
     blockers,
     write:
       built.bytes === undefined ? undefined : { bytes: built.bytes, version: existing?.version },
     live: checkable,
     proven,
+    needsValidate,
   }
 }
 
@@ -650,16 +779,43 @@ export const importCommand: Command = {
       if (!readable) throw new UsageError(`cannot read the file '${flags.checkIds}'`)
     }
     const reserved = flags.map === undefined ? undefined : await reserveMap(io.cwd, flags.map)
-    try {
-      return await doImport(context, idsFile, reserved)
-    } catch (error) {
-      // The run ended without a report, so the empty map files are not left behind.
-      if (reserved !== undefined) {
-        await Promise.all([rm(reserved.json, { force: true }), rm(reserved.csv, { force: true })])
-      }
-      throw error
-    }
+    return await doImport(context, idsFile, reserved)
   },
+}
+
+/** What `--skip` names: whole instances, and single experiments as `<instance>/<name-id>`. */
+function skipsOf(
+  values: readonly string[],
+  folders: ReadonlySet<string>,
+  instances: readonly ReadInstance[],
+): {
+  readonly instances: ReadonlySet<string>
+  readonly experiments: ReadonlyMap<string, ReadonlySet<string>>
+  readonly notes: readonly string[]
+} {
+  const whole = new Set<string>()
+  const single = new Map<string, Set<string>>()
+  const notes: string[] = []
+  for (const value of new Set(values)) {
+    const slash = value.indexOf('/')
+    const folder = value.slice(0, slash)
+    const key = value.slice(slash + 1)
+    if (folders.has(value)) {
+      whole.add(value)
+    } else if (slash < 0 || !folders.has(folder)) {
+      notes.push(`--skip names an instance the old store does not have: '${value}'`)
+      continue
+    } else {
+      const old = instances.find((one) => one.old.folder === folder)?.old
+      if (![...(old?.experiments ?? []), ...(old?.unreadable ?? [])].some((e) => e.key === key)) {
+        notes.push(`--skip names an experiment the old store does not have: '${value}'`)
+        continue
+      }
+      single.set(folder, (single.get(folder) ?? new Set()).add(key))
+    }
+    notes.push(`left out on purpose (--skip): '${value}'`)
+  }
+  return { instances: whole, experiments: single, notes }
 }
 
 /**
@@ -669,7 +825,7 @@ export const importCommand: Command = {
 function coverageOf(
   expected: readonly Expected[],
   planned: readonly { readonly entry: Entry; readonly plan: Planned }[],
-  skip: ReadonlySet<string>,
+  left: (one: Expected) => boolean,
   blockers: readonly Blocker[],
 ): { readonly proof: Report['proof']; readonly blockers: readonly Blocker[] } {
   const proven = new Set(
@@ -677,13 +833,13 @@ function coverageOf(
   )
   const named = new Set(blockers.map((one) => one.instance))
   const missed = expected.filter(
-    ({ folder }) => !skip.has(folder) && !proven.has(folder) && !named.has(folder),
+    (one) => !left(one) && !proven.has(one.folder) && !named.has(one.folder),
   )
   return {
     proof: {
       live: expected.length,
       proven: expected.filter(({ folder }) => proven.has(folder)).length,
-      leftOut: expected.filter(({ folder }) => skip.has(folder)).length,
+      leftOut: expected.filter(left).length,
     },
     blockers: missed.map(({ folder }) =>
       blockerOf(folder, null, {
@@ -706,19 +862,23 @@ async function doImport(
   const { source, described } = openSource(context)
   const old = await readOldStore(source)
   const expected = await readOldLive(source)
-  const skip = new Set(flags.skip ?? [])
   const ownValidate = new Set(flags.customValidate ?? [])
+  const folders = new Set([
+    ...old.instances.map((entry) => entry.old.folder),
+    ...old.unreadable.map((entry) => entry.folder),
+  ])
+  const skipping = skipsOf(flags.skip ?? [], folders, old.instances)
+  const skip = skipping.instances
+  const isLeftOut = ({ folder, key }: Expected): boolean =>
+    skip.has(folder) || (key !== undefined && skipping.experiments.get(folder)?.has(key) === true)
   const planning: Planning = {
     target: await context.storage(),
     defaults,
     served: new Map(expected.map((one) => [one.folder, one.live])),
     ownValidate,
+    leftOut: skipping.experiments,
   }
 
-  const folders = new Set([
-    ...old.instances.map((entry) => entry.old.folder),
-    ...old.unreadable.map((entry) => entry.folder),
-  ])
   const notes: string[] = []
   for (const name of ownValidate) {
     if (!folders.has(name)) {
@@ -730,13 +890,7 @@ async function doImport(
       notes.push(`the defaults file names an instance the old store does not have: '${name}'`)
     }
   }
-  for (const name of skip) {
-    notes.push(
-      folders.has(name)
-        ? `left out on purpose (--skip): '${name}'`
-        : `--skip names an instance the old store does not have: '${name}'`,
-    )
-  }
+  notes.push(...skipping.notes)
 
   const reports: ReportInstance[] = []
   const blockers: Blocker[] = []
@@ -770,10 +924,7 @@ async function doImport(
     }
     let made: Planned
     if (skip.has(read.old.folder)) {
-      made = notBuilt(entry, 'leftOut', {
-        code: 'LEFT_OUT',
-        message: 'left out on purpose with --skip',
-      })
+      made = notBuilt(entry, 'leftOut', ON_PURPOSE)
     } else if (failure !== undefined) {
       made = notBuilt(entry, 'notAttempted', NOT_ATTEMPTED)
     } else {
@@ -795,11 +946,11 @@ async function doImport(
       blockers.push(blockerOf(read.old.folder, null, reason))
     }
   }
-  const coverage = coverageOf(expected, planned, skip, blockers)
+  const coverage = coverageOf(expected, planned, isLeftOut, blockers)
   blockers.push(...coverage.blockers)
 
   const live = planned.flatMap(({ plan }) => (plan.live === undefined ? [] : [plan.live]))
-  if (live.length > 0) notes.push(NUMBER_IDS)
+  if (expected.length > 0) notes.push(NUMBER_IDS)
   let check: Check | undefined
   if (idsFile !== undefined && failure === undefined) check = await checkIds(live, idsFile)
 
@@ -821,7 +972,12 @@ async function doImport(
     check = await checkWritten(planning.target, live, idsFile)
   }
 
-  const report: Report = {
+  // A blocked experiment is not compared: what it would differ by is not known to be what runs.
+  const notCompared = {
+    blocked: expected.filter((one) => !isLeftOut(one)).length - coverage.proof.proven,
+    leftOut: coverage.proof.leftOut,
+  }
+  const facts = {
     mode: flags.apply ? 'apply' : 'dry-run',
     source: described,
     instances: reports,
@@ -832,27 +988,45 @@ async function doImport(
         ? [{ oldName: entry.read.old.folder, newName: entry.made.key }]
         : [],
     ),
-    ...(check === undefined ? {} : { check }),
+    ...(check === undefined ? {} : { check: { ...check, notCompared } }),
     notes,
     totals: totalsOf(reports),
-  }
-  if (reserved !== undefined) await writeMap(reserved, report)
+  } as const
 
-  const done: readonly Status[] = ['created', 'alreadyImported', 'leftOut']
-  const incomplete =
-    flags.apply &&
-    reports.some(
-      (instance) =>
-        instance.status === 'skipped' ||
-        instance.status === 'failed' ||
-        instance.status === 'notAttempted' ||
-        instance.experiments.some((experiment) => !done.includes(experiment.status)),
-    )
+  const done: readonly Status[] = ['ready', 'created', 'alreadyImported', 'leftOut']
+  const incomplete = reports.some(
+    (instance) =>
+      instance.status === 'skipped' ||
+      instance.status === 'failed' ||
+      instance.status === 'notAttempted' ||
+      instance.experiments.some((experiment) => !done.includes(experiment.status)),
+  )
   const refused = blockers.length > 0 || check?.differs === true || incomplete
   const exitCode = failure?.exitCode ?? (refused ? EXIT.refused : EXIT.ok)
+  const report: Report = {
+    ...facts,
+    summary: summaryOf(facts, {
+      exitCode,
+      needsValidate: planned.flatMap(({ entry, plan: one }) =>
+        one.needsValidate ? [entry.read.old.folder] : [],
+      ),
+      doFor: leftOutAction,
+    }),
+  }
+  let mapFailed = false
+  if (reserved !== undefined) {
+    try {
+      await writeMap(reserved, report)
+    } catch {
+      // What was written is already written: the report must still reach the operator.
+      mapFailed = true
+      io.stderr.write('warning: the map files could not be written\n')
+    }
+  }
+  const ended = mapFailed && exitCode === EXIT.ok ? EXIT.refused : exitCode
   return {
     json: report,
     text: reportText(report),
-    ...(exitCode === EXIT.ok ? {} : { exitCode }),
+    ...(ended === EXIT.ok ? {} : { exitCode: ended }),
   }
 }

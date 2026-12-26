@@ -28,12 +28,6 @@ export function mergedOver(base: JsonValue, overlay: JsonValue): JsonValue {
  * no overlay can: a merge never removes a key, so `served` lacks one that `base` has.
  */
 export function overlayFor(base: JsonValue, served: JsonValue): JsonValue | undefined {
-  const overlay = differenceOf(base, served)
-  if (overlay === undefined) return undefined
-  return isDeepStrictEqual(mergedOver(base, overlay), served) ? overlay : undefined
-}
-
-function differenceOf(base: JsonValue, served: JsonValue): JsonValue | undefined {
   if (!isTree(base) || !isTree(served)) return isTree(base) ? served : structuredClone(served)
   if (Object.keys(base).some((key) => !Object.hasOwn(served, key))) return undefined
   const overlay: [string, JsonValue][] = []
@@ -44,7 +38,7 @@ function differenceOf(base: JsonValue, served: JsonValue): JsonValue | undefined
     }
     const under = base[key] as JsonValue
     if (isDeepStrictEqual(under, value)) continue
-    const inner = differenceOf(under, value)
+    const inner = overlayFor(under, value)
     if (inner === undefined) return undefined
     overlay.push([key, inner])
   }

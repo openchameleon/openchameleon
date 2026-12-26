@@ -692,8 +692,13 @@ instance 'paywall' -> 'paywall': ready, new document
 proof: 1 live in the old store, 1 proven, 0 left out with --skip, 0 not proven
   proven means: the same arm for every text id of 1 to 256 bytes, and the same payload from every arm, base and every old locale
 
+SUMMARY
+to be written: 3 experiments in 2 instances; already there: 0
+live experiments: 1 in the old store, 1 proven, 0 blockers, 0 left out with --skip
+
 instances: 2 ready
 experiments: 3 ready
+exit: 0
 ```
 
 `--map <path>` writes `<path>.json` (instances, experiments and arms, each with its old id, old name and old

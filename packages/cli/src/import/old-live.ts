@@ -19,6 +19,8 @@ export interface OldLive {
 
 export interface Expected {
   readonly folder: string
+  /** The `name-id` the index names as live, when it can be read. */
+  readonly key?: string
   /** `undefined` when what it served cannot be read. */
   readonly live: OldLive | undefined
 }
@@ -40,6 +42,7 @@ function expectedOf(folder: string, index: unknown): Expected | undefined {
   })
   return {
     folder,
+    key: activeExperiment,
     live: {
       seed: Object.hasOwn(index, 'hashSeed') ? index.hashSeed : 1,
       splits: Array.isArray(record.splits) ? (record.splits as unknown[]) : [],

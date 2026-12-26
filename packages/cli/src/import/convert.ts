@@ -52,6 +52,7 @@ export interface ConvertedExperiment {
 /** An old experiment that is not imported, and why (a fixed sentence, never text from the file). */
 export interface SkippedExperiment {
   readonly oldKey: string
+  readonly code: 'EXPERIMENT_UNREADABLE' | 'DUPLICATE_RECORD'
   readonly reason: string
 }
 
@@ -269,6 +270,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
   const warnings: string[] = []
   const skipped: SkippedExperiment[] = old.unreadable.map((entry) => ({
     oldKey: entry.key,
+    code: 'EXPERIMENT_UNREADABLE',
     reason: entry.reason,
   }))
   const seen = new Set<string>()
@@ -281,6 +283,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
     if (seen.has(experiment.key)) {
       skipped.push({
         oldKey: experiment.key,
+        code: 'DUPLICATE_RECORD',
         reason:
           'the same name-id is filed in both index.json and archive.json: only the index.json one is imported',
       })

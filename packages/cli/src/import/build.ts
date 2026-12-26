@@ -137,7 +137,7 @@ interface Held {
 }
 
 /** What a document holds, as the library reads it; throws what opening it throws. */
-async function heldIn(instance: string, bytes: Uint8Array): Promise<Held> {
+export async function heldIn(instance: string, bytes: Uint8Array): Promise<Held> {
   const key = instanceKey(instance) as string
   const handle = await OpenChameleon.manage(instance, { storage: scratchStore({ key, bytes }) })
   const all = [...handle.getAllExperiments(), ...(await handle.getAllArchivedExperiments())]
