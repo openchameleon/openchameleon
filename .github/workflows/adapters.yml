@@ -2,14 +2,19 @@ name: Storage adapters
 
 # The two storage adapters where they really run: the file adapter on Windows, and the S3 adapter against a real
 # S3-compatible server. Both need something `ci.yml` does not (a Windows machine, an image from another registry), so
-# they run only when a package changes, and a failure outside this repository cannot hold up any other pull request.
+# they run only when a package or what builds it changes, and a failure outside this repository cannot hold up any other pull request.
 on:
   pull_request:
     paths:
       - 'packages/**'
-      - '!packages/**/*.md'
+      - 'scripts/**'
+      - '*.json' # these two at the root only
+      - '*.ts'
       - pnpm-lock.yaml
+      - .nvmrc
+      - .gitattributes
       - .github/workflows/adapters.yml
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
