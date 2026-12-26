@@ -101,6 +101,9 @@ describe('the transition table: every (state, change) pair', () => {
     expect(() => applyChange('live', 'activate')).toThrow(
       'cannot activate an experiment that is live',
     )
+    expect(() => applyChange('draft', 'delete')).toThrow(
+      'cannot delete an experiment that is a draft',
+    )
   })
 
   it.each(pairs)('applyChange from %s with %s', (state, change) => {

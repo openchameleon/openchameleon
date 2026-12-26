@@ -309,7 +309,7 @@ by the independent implementation before the change can merge.
 
 1. **One-place changes fail.** It runs the runner against copies of the implementation, each changed in
    one place, and requires at least one mismatch for each: seed 0 instead of the experiment's, the seed
-   written as text before the id, the digest taken modulo 10,000, its top bit flipped, the digest read as signed, a number hashed as `"123.0"`
+   written as text before the id, the digest taken modulo 10,000, the digest scaled by 2^32 - 1, its top bit flipped, the digest read as signed, a number hashed as `"123.0"`
    text, and the range scan inclusive at the end. An implementation that accepts an id it must refuse,
    and one that repairs a lone surrogate instead of refusing it, fail too.
 2. **The file is well-formed.** Every string in it, keys included, is well-formed Unicode and the text is

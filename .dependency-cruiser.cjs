@@ -2,8 +2,8 @@
  * Architectural lint. The load-bearing rule is that the core stays pure and storage-agnostic:
  * it imports nothing but its own files (no builtin, package or outer layer), and the ESLint rules in
  * eslint.config.js ban the clock, randomness and I/O globals that need no import. This is the machine-checked half of
- * the architecture decision — without it, "the core is pure" is a promise nobody verifies. A second rule keeps the
- * runtime from reading a file or calling a server by itself, which is what keeps the request path in memory.
+ * the architecture decision — without it, "the core is pure" is a promise nobody verifies. A second rule keeps
+ * the api, runtime and storage folders, the file adapter aside, from importing a file, network or process module.
  *
  * Known limits (plausible honest code is covered, deliberate evasion is out of scope): the rule sees only
  * import and require specifiers the static analysis can read, so a dynamic import() or require of a
@@ -28,10 +28,10 @@ module.exports = {
       name: 'runtime-does-no-io-itself',
       severity: 'error',
       comment:
-        'The api and runtime folders import only the core, each other, the storage folder without its file ' +
-        'adapter, and node:crypto: no file, network or process builtin and no npm package. Everything stored is ' +
-        'reached through the injected adapter, so getVariation cannot come to read a file or call a server.',
-      from: { path: '^packages/openchameleon/src/(api|runtime)/' },
+        'The api, runtime and storage folders, the file adapter aside, import only the core, each other and ' +
+        'node:crypto: no file, network or process builtin and no npm package. Everything stored is meant to be ' +
+        'reached through the injected adapter. Not caught: a global that needs no import, such as fetch.',
+      from: { path: '^packages/openchameleon/src/(api|runtime|storage)/(?!file-adapter[.]ts$)' },
       to: {
         pathNot:
           '^((node:)?crypto$|packages/openchameleon/src/(api|core|runtime|storage)/(?!file-adapter[.]ts$))',

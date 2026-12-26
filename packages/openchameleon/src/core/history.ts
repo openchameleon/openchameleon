@@ -107,7 +107,10 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
 export function applyChange(state: ExperimentState, change: Change): ExperimentState | 'gone' {
   const transition = TRANSITIONS[state][change]
   if ('refuse' in transition) {
-    throw new ValidationError(transition.refuse, `cannot ${change} an experiment that is ${state}`)
+    throw new ValidationError(
+      transition.refuse,
+      `cannot ${change} an experiment that is ${state === 'draft' ? 'a draft' : state}`,
+    )
   }
   return transition.next
 }
@@ -172,7 +175,7 @@ export function replayHistory(history: readonly HistoryEntry[]): ReplayResult {
     if (!('next' in transition) || transition.next === 'gone') {
       return bad(
         `${path}.change`,
-        `a ${entry.change} does not follow an experiment that is ${state}`,
+        `the change '${entry.change}' does not follow the state '${state}'`,
       )
     }
     const expected = entry.change === 'update' ? revision + 1 : revision
