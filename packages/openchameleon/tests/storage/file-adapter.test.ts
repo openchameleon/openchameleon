@@ -42,8 +42,9 @@ const staleLstat = vi.hoisted(() => ({
   renameFails: null as { to: string; code: string; times: number; tries: number } | null,
   // Makes every `link` fail with this code, as on a filesystem without hard links.
   linkFails: null as string | null,
-  // Makes every exclusive create (`O_EXCL`) of `path` fail with this code, the folder staying writable.
-  exclusiveCreateFails: null as { path: string; code: string } | null,
+  // Makes the next `times` exclusive creates (`O_EXCL`) of `path` fail with this code, the folder staying
+  // writable.
+  exclusiveCreateFails: null as { path: string; code: string; times: number } | null,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof RealFsPromises>()
@@ -102,8 +103,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (
         refused?.path === path &&
         typeof flags === 'number' &&
-        (flags & real.constants.O_EXCL) !== 0
+        (flags & real.constants.O_EXCL) !== 0 &&
+        refused.times > 0
       ) {
+        refused.times -= 1
         throw Object.assign(new Error('create refused'), { code: refused.code })
       }
       return (real.open as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
@@ -561,6 +564,31 @@ describe('a document another process has open while it is replaced', () => {
     },
   )
 
+  it('is written once Windows lets the lock be made, which it refuses while the last one is being deleted', async () => {
+    onPlatform('win32')
+    const dir = await tempDir()
+    staleLstat.exclusiveCreateFails = { path: join(dir, 'x.json.lock'), code: 'EPERM', times: 3 }
+    const adapter = file({ dir })
+    expect(await adapter.write('x.json', encoder.encode('one'))).toMatchObject({ ok: true })
+    expect(staleLstat.exclusiveCreateFails.times).toBe(0)
+    expect(await readdir(dir)).toEqual(['x.json'])
+  })
+
+  it('is not overwritten by a write that was refused, when another writer got in meanwhile', async () => {
+    onPlatform('win32')
+    const dir = await tempDir()
+    const path = join(dir, 'x.json')
+    const adapter = file({ dir })
+    const first = await adapter.write('x.json', encoder.encode('one'))
+    if (!first.ok) throw new Error('the first write failed')
+    staleLstat.renameFails = { to: path, code: 'EPERM', times: 1, tries: 0 }
+    const slow = adapter.write('x.json', encoder.encode('two'), first.version)
+    await vi.waitFor(() => expect(staleLstat.renameFails?.tries).toBe(1), { interval: 1 })
+    await writeFile(path, 'theirs')
+    expect(await slow).toEqual({ ok: false, kind: 'conflict' })
+    expect(await readFile(path, 'utf8')).toBe('theirs')
+  })
+
   it('is left as it was, with no lock or temporary file, when Windows never lets go', async () => {
     onPlatform('win32')
     expect(await writeOver('EPERM', Infinity)).toEqual({
@@ -816,7 +844,7 @@ describe('the lock', () => {
     staleLstat.afterRename = {
       from: lock,
       run: async () => {
-        staleLstat.exclusiveCreateFails = { path: lock, code: 'EACCES' }
+        staleLstat.exclusiveCreateFails = { path: lock, code: 'EACCES', times: Infinity }
       },
     }
     staleLstat.linkFails = 'EPERM'

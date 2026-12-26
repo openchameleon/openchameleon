@@ -32,12 +32,9 @@ const STALE_TEMP_MS = 10_000
 /** Joins a lock's name and the unique suffix of the copy of it that a breaker moved aside. */
 const STALE_MARK = '.stale-'
 
-/** What Windows answers to a rename over a file that another process has open. */
-const HELD_OPEN = new Set(['EPERM', 'EACCES', 'EBUSY'])
-
-/** How many times, and how far apart, Windows is asked again to rename over such a file. */
-const HELD_OPEN_TRIES = 25
-const HELD_OPEN_PAUSE_MS = 20
+/** How many times, and how far apart, a call that Windows refused is made before the refusal stands. */
+const REFUSED_TRIES = 25
+const REFUSED_PAUSE_MS = 20
 
 /** The size of one read when a file is read up to a limit. */
 const READ_CHUNK_BYTES = 64 * 1024
@@ -55,7 +52,7 @@ function errorCode(error: unknown): string | undefined {
 /** Map a file system error to the failure kind the caller sees. `ENOENT` is handled by callers. */
 function kindOf(error: unknown): FailureKind {
   const code = errorCode(error)
-  if (code === 'EACCES' || code === 'EPERM') return 'accessDenied'
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY') return 'accessDenied'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'unreachable'
   return 'failed'
 }
@@ -259,19 +256,19 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
 }
 
 /**
- * Rename a finished temporary file over the document. Windows refuses while any process has the
- * document open, and a reader has it open for a moment, so there it is tried again for up to half a
- * second. Other systems rename over an open file, so a refusal there is final.
+ * Make a call, and on Windows make it again for up to half a second while access is refused. Windows
+ * refuses to replace a file that another process has open, and to create or open one that is being
+ * deleted, and both last for a moment. A refused call has changed nothing, so it starts over: a write
+ * takes the lock and compares the version again. Elsewhere such a refusal is about permissions.
  */
-async function replaceDocument(tempPath: string, path: string): Promise<void> {
+async function untilReleased<T extends ReadResult | WriteResult | ListResult>(
+  call: () => Promise<T>,
+): Promise<T> {
   for (let tries = 1; ; tries += 1) {
-    try {
-      return await rename(tempPath, path)
-    } catch (error) {
-      const held = process.platform === 'win32' && HELD_OPEN.has(errorCode(error) ?? '')
-      if (!held || tries === HELD_OPEN_TRIES) throw error
-    }
-    await sleep(HELD_OPEN_PAUSE_MS)
+    const result = await call()
+    const refused = !result.ok && result.kind === 'accessDenied'
+    if (!refused || process.platform !== 'win32' || tries === REFUSED_TRIES) return result
+    await sleep(REFUSED_PAUSE_MS)
   }
 }
 
@@ -350,7 +347,7 @@ async function writeTemp(path: string, bytes: Uint8Array): Promise<void> {
 export function file(options: FileAdapterOptions): IStorageAdapter {
   const dir = resolve(options.dir)
 
-  return {
+  const folder: IStorageAdapter = {
     capabilities: { conditionalWrites: true },
 
     async read(key, readOptions?: ReadOptions): Promise<ReadResult> {
@@ -421,7 +418,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         if (!matches) return storageFailure('conflict')
         await sweepStaleTemps(dir, key)
         await writeTemp(tempPath, bytes)
-        await replaceDocument(tempPath, path)
+        await rename(tempPath, path)
         await syncFolder(dir)
         return { ok: true, version: sha256(bytes) }
       } catch (error) {
@@ -461,5 +458,12 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         return storageFailure(kindOf(error))
       }
     },
+  }
+
+  return {
+    capabilities: folder.capabilities,
+    read: (key, readOptions) => untilReleased(() => folder.read(key, readOptions)),
+    write: (key, bytes, ifMatch) => untilReleased(() => folder.write(key, bytes, ifMatch)),
+    list: (prefix, listOptions) => untilReleased(() => folder.list(prefix, listOptions)),
   }
 }

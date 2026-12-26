@@ -370,7 +370,6 @@ relative to it, like every key an adapter is given. It declares `{ conditionalWr
    ├─ 3. remove this key's .<key>.*.tmp and .<key>.lock.stale-* files older than 10 s (left by a writer that died)
    ├─ 4. write <dir>/.<key>.<random>.tmp, flush it to disk
    ├─ 5. rename the temp file over <key>      readers see the old file or the new, never half
-   │       Windows refuses while a process has <key> open: tried 25 times, 20 ms apart, then accessDenied or failed
    ├─ 6. flush the folder (best effort; some platforms refuse)
    └─ 7. always: remove this write's temp file and the lock (also on failure)
          ──► { ok: true, version: SHA-256 of the bytes written }
@@ -457,6 +456,15 @@ Listings ignore it, and the next write to the same key removes it once it is old
 - **Keys**: only `<name>.json` and the probe key are accepted. Any other key (nested, `..`, a lock
   file, uppercase) answers `failed` without touching the folder, so a path never leaves `dir`.
 
+### On Windows
+
+Windows refuses two things that other systems allow: replacing a file while another process has it open, and creating or
+opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
+(`EPERM`, `EACCES` or `EBUSY`). So on Windows a `read`, `write` or `list` that is refused is made again from the start, up to
+25 times, 20 ms apart. A refused call has changed nothing, and a write that starts over takes the lock and compares the
+version again, so another writer that got in meanwhile makes it a `conflict`. A real missing permission is reported
+after that half second.
+
 ### Known limits
 
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
@@ -472,7 +480,7 @@ Listings ignore it, and the next write to the same key removes it once it is old
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `notFound`     | `read`: the file is missing in a folder that exists                                                                                                                                      |
 | `conflict`     | `write`: a live lock, a stale `ifMatch`, the file gone, or a create when it already exists                                                                                               |
-| `accessDenied` | `EACCES` or `EPERM` on any call (a folder or file the process may not read or write)                                                                                                     |
+| `accessDenied` | `EACCES`, `EPERM` or `EBUSY` on any call: a folder or file the process may not read or write. On Windows, only after half a second of trying (below)                                     |
 | `unreachable`  | `dir` is missing or is not a folder (read, write and list)                                                                                                                               |
 | `tooLarge`     | `read`: the file is larger than `maxBytes` and `ifNoneMatch` is not its `oversize:<bytes>` version                                                                                       |
 | `failed`       | a foreign key or prefix; a `maxBytes` that is not a positive whole number (`list` alone accepts none or `Infinity`); any other file system error; anything thrown inside (never escapes) |

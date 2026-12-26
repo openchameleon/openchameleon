@@ -12,7 +12,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Fixed
 
-- On Windows, a write through the file adapter while another process reads the document is tried again for up to half a second. It used to fail with `STORAGE_FAILED`, and nothing was written.
+- The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; the call is now made again for up to half a second. It used to fail with `STORAGE_FAILED`, and nothing was written.
 
 ## [0.2.0] — 2026-12-08
 
