@@ -2,19 +2,10 @@ import { normalizeId, placeId } from '../core/bucket.js'
 import { ValidationError } from '../core/errors.js'
 import type { JsonValue } from '../core/json.js'
 import { canonicalLocale } from '../core/names.js'
-import { resolveVariation } from '../core/splits.js'
 import type { Expose } from './exposure.js'
 import type { Line } from './reporter.js'
-import type { InstanceView, ServedArm, ServedExperiment } from './snapshot.js'
+import type { InstanceView, Served, ServedArm, ServedExperiment } from './snapshot.js'
 import type { GetVariationOptions } from './types.js'
-
-/** What the request path produces: `Variation`, with the payload typed as plain JSON. */
-export interface Served {
-  readonly data: JsonValue
-  readonly variation: string | null
-  readonly experiment: string | null
-  readonly forced?: true
-}
 
 /** What serving one request reads: the instance's name, its frozen default and where lines go. */
 export interface ServeContext {
@@ -48,29 +39,23 @@ function reportInvalidId(context: ServeContext, id: unknown): void {
 export const MAX_LOCALE_LENGTH = 35
 
 /**
- * The payload an arm serves for a requested locale: the overlay for the request's canonical tag,
- * else the one for its language alone, else the arm's base payload. An absent, `null`, non-string
- * or ill-formed locale means no overlay, and so does one longer than `MAX_LOCALE_LENGTH`
- * characters, which is never a real tag.
+ * What a requested locale gets: the entry for the request's canonical tag, else the one for its
+ * language alone, else `base`. An absent, `null`, non-string or ill-formed locale means `base`, and
+ * so does one longer than `MAX_LOCALE_LENGTH` characters, which is never a real tag.
  */
-export function localized(arm: ServedArm, locale: unknown): JsonValue {
-  if (arm.locales.size === 0 || typeof locale !== 'string') return arm.data
-  if (locale.length > MAX_LOCALE_LENGTH) return arm.data
+export function localized<T>(base: T, byTag: ReadonlyMap<string, T>, locale: unknown): T {
+  if (byTag.size === 0 || typeof locale !== 'string') return base
+  if (locale.length > MAX_LOCALE_LENGTH) return base
   const tag = canonicalLocale(locale)
-  if (tag === null) return arm.data
-  const exact = arm.locales.get(tag)
+  if (tag === null) return base
+  const exact = byTag.get(tag)
   if (exact !== undefined) return exact
   const dash = tag.indexOf('-')
   if (dash > 0) {
-    const language = arm.locales.get(tag.slice(0, dash))
+    const language = byTag.get(tag.slice(0, dash))
     if (language !== undefined) return language
   }
-  return arm.data
-}
-
-function armNamed(experiment: ServedExperiment, name: string): ServedArm | undefined {
-  if (experiment.control.name === name) return experiment.control
-  return experiment.variations.find((arm) => arm.name === name)
+  return base
 }
 
 function unresolved(message: string): ValidationError {
@@ -102,12 +87,12 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
       'the forced experiment has a payload that fails the instance check on this server, so it cannot be served',
     )
   }
-  const arm = armNamed(experiment, variationName)
+  const arm = experiment.arms.find((held) => held.name === variationName)
   if (arm === undefined) {
     throw unresolved('the force option names no variation of that experiment')
   }
   return Object.freeze({
-    data: localized(arm, locale),
+    data: localized(arm.data, arm.locales, locale),
     variation: arm.name,
     experiment: experiment.experiment.name,
     forced: true as const,
@@ -115,24 +100,19 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
 }
 
 /**
- * The one place an id is put in an arm: the arm chosen for this id, ready to serve. It is
- * also the only place an exposure is recorded, after the result is built, so the default, a forced
- * view and an invalid id can never produce one.
+ * The one place an id is put in an arm: the arm whose range holds its bucket. It is also the only
+ * place an exposure is recorded, after the result is chosen, so the default, a forced view and an
+ * invalid id can never produce one.
  */
 function serveAssigned(
   context: ServeContext,
   view: InstanceView,
   experiment: ServedExperiment,
+  arm: ServedArm,
   unitId: string,
-  variation: string,
   locale: unknown,
 ): Served {
-  const arm = armNamed(experiment, variation) as ServedArm
-  const served: Served = Object.freeze({
-    data: localized(arm, locale),
-    variation: arm.name,
-    experiment: experiment.experiment.name,
-  })
+  const served = localized(arm.served, arm.servedLocales, locale)
   if (context.expose !== undefined && view.configVersion !== null) {
     context.expose({
       instance: context.name,
@@ -168,7 +148,10 @@ export function serve(
     reportInvalidId(context, id)
     return unassigned(context)
   }
-  const variation = resolveVariation(live.table, placed.bucket)
-  if (variation === null) return unassigned(context)
-  return serveAssigned(context, view, live, placed.id, variation, given.locale)
+  for (const arm of live.arms) {
+    if (placed.bucket < arm.end) {
+      return serveAssigned(context, view, live, arm, placed.id, given.locale)
+    }
+  }
+  return unassigned(context)
 }
