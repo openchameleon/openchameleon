@@ -23,7 +23,8 @@
   "homepage": "https://github.com/openchameleon/openchameleon#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/openchameleon/openchameleon.git"
+    "url": "git+https://github.com/openchameleon/openchameleon.git",
+    "directory": "packages/openchameleon"
   },
   "bugs": {
     "url": "https://github.com/openchameleon/openchameleon/issues"

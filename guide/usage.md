@@ -482,12 +482,11 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - `--operator` is the name recorded in the experiment's history. It is not verified. Without the flag the
   CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
   the history will name nobody.
-- Servers pick the change up at their next refresh, within 30 seconds by default.
 
 **To stop a test now:** `npx openchameleon deactivate paywall paywall-2026 --env production --operator alice`.
 Every server serves the default within about 33 seconds.
 
-The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
+The same calls exist in code, for scripts and admin tools; run them instead of the commands above, not after. `createExperiment` takes the experiment's
 name, control, variations and splits, and every write takes an optional `{ operator, expectedVersion }`:
 
 ```ts

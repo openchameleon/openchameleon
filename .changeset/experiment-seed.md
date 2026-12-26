@@ -19,7 +19,8 @@ Breaking. Upgrading from 0.2.0:
   `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only
   for experiments that came from `aws-chameleon`; it keeps their names, and a live one arrives live, so if it ran on
   0.2.0, create a new name with `continueFrom` the imported one and `openchameleon swap <instance> <imported> <new>`.
-  Do the import, the create and the swap before the 0.3.0 servers start: exposures of the imported name carry the
+  Do the import, the create and the swap before the 0.3.0 servers start, with the 0.3.0 command line and into a
+  fresh prefix that only the 0.3.0 servers will read: exposures of the imported name carry the
   0.2.0 keys, and your analytics would drop them.
 - **`continueFrom` takes no splits**: it copies the earlier experiment's seed and stored split, so pass `undefined`
   for `splits`. It cannot reach an experiment in a 0.2.0 document.

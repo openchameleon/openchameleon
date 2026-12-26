@@ -156,6 +156,12 @@ describe('audit-release — fails closed on what it cannot read', () => {
 })
 
 describe('verify-tarballs — what must never reach the registry', () => {
+  test('catches a token that starts a line inside a sourcemap', () => {
+    for (const token of [AWS_KEY, NPM_TOKEN, GITHUB_TOKEN, SLACK_TOKEN]) {
+      assert.equal(scan(JSON.stringify({ sourcesContent: [`first line\n${token}\n`] })).length, 1)
+    }
+  })
+
   test('catches each needle class', () => {
     // Each plant is built at run time (planted.mjs), so this file never holds the text its rules flag.
     const cases = {

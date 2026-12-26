@@ -149,7 +149,11 @@ export function publishablePackages(root = ROOT) {
 
 /** Scan one blob of text, returning the name of every needle that matched. */
 export function scan(text, extra = []) {
-  return [...NEEDLES, ...extra].filter(({ re }) => re.test(text)).map(({ name }) => name)
+  // A sourcemap holds a line break as a backslash and a letter, and that letter would hide where a word starts.
+  const texts = [text, text.replace(/\\[nrt]/g, '\n')]
+  return [...NEEDLES, ...extra]
+    .filter(({ re }) => texts.some((t) => re.test(t)))
+    .map(({ name }) => name)
 }
 
 /** The `name` in a tarball's own `package.json`. */

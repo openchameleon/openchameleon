@@ -488,6 +488,19 @@ describe('a file that changes after the listing looked at it', () => {
       })
     },
   )
+  it('a write compares the whole document, not only its first piece', async () => {
+    const dir = await tempDir()
+    const [old, newer] = ['a', 'b'].map((end) => encoder.encode('x'.repeat(200_000) + end)) as [
+      Uint8Array,
+      Uint8Array,
+    ]
+    await writeFile(join(dir, 'x.json'), newer)
+    const store = file({ dir })
+    const text = (bytes: Uint8Array): string => sha256(new TextDecoder().decode(bytes))
+    expect(await store.write('x.json', old, text(old))).toEqual({ ok: false, kind: 'conflict' })
+    expect(await store.write('x.json', old, text(newer))).toMatchObject({ ok: true })
+  })
+
   itWithLinks('a write never reads through a symbolic link at the document name', async () => {
     const dir = await tempDir()
     const outside = await tempDir()

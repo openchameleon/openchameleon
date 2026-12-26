@@ -510,7 +510,8 @@ a document is `en-US`:
  request "de-DE" ─► no de-DE, no de ─► the arm's base payload
 ```
 
-The language alone is the tag's first subtag; a request for `es` does not match a stored `es-MX`.
+The language alone is the tag's first subtag; a request for `es` does not match a stored `es-MX`, and nothing in
+between is tried: a request for `zh-Hant-TW` does not match a stored `zh-Hant`.
 
 **Force.** `force: { experiment, variation }` serves that arm (the control counts as an arm) of that
 experiment in any state the snapshot holds: live, stopped or draft. The id is not read, so a bad id

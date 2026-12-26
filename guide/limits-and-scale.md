@@ -100,14 +100,14 @@ proportion and delays a change by as much.
 
 ## Limits
 
-| Limit                                         | Value                       | When it is passed                                |
-| --------------------------------------------- | --------------------------- | ------------------------------------------------ |
-| one document                                  | 1,048,576 bytes (an option) | the document is refused                          |
-| payload values across the locales of one file | 500,000                     | the document is refused                          |
-| an id                                         | 256 UTF-8 bytes             | the default is served and `INVALID_ID` is logged |
-| a locale string                               | 35 characters               | the arm's base payload is served                 |
-| live experiments                              | one per instance            | activating another is refused                    |
-| document reads at once, per server            | 8                           | the rest wait                                    |
+| Limit                                         | Value                       | When it is passed                                                       |
+| --------------------------------------------- | --------------------------- | ----------------------------------------------------------------------- |
+| one document                                  | 1,048,576 bytes (an option) | the document is refused                                                 |
+| payload values across the locales of one file | 500,000                     | the document is refused                                                 |
+| an id                                         | 256 UTF-8 bytes             | the default is served and `INVALID_ID` is logged                        |
+| a locale string                               | 35 characters               | requested: the arm's base payload is served; stored or written: refused |
+| live experiments                              | one per instance            | activating another is refused                                           |
+| document reads at once, per server            | 8                           | the rest wait                                                           |
 
 A refused document leaves a server that holds an earlier copy serving that copy. The
 [runtime README](../packages/openchameleon/src/runtime/README.md) says what each case logs.
