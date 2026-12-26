@@ -13,7 +13,6 @@
 ## Table of contents
 
 - [How the pieces fit](#how-the-pieces-fit)
-  - [Why every experiment has its own seed](#why-every-experiment-has-its-own-seed)
 - [Quickstart](#quickstart)
   - [1. Create the bucket](#1-create-the-bucket)
   - [2. Point the CLI at it and run init](#2-point-the-cli-at-it-and-run-init)
@@ -66,34 +65,15 @@
 - The library sends nothing anywhere except to the bucket you configured and to the functions you
   pass in.
 
-### Why every experiment has its own seed
-
-The seed is a random number that decides how users are shuffled. If two experiments shared one, every user
-would sit in the same place in both: everyone who got the new paywall would also get the new onboarding, and
-you could not tell which one changed the result.
-
-```text
-                  experiment A (seed 17)      experiment B (seed 2903771455)
- "alice"          bucket 8092   treatment     bucket 2634   control
- "user-6565"      bucket 5000   treatment     bucket 3722   control
-```
-
-Buckets run from 0 to 9999, and in a 50/50 split the first 5,000 are the control.
-
-When you want users to stay where they are, use `continueFrom`:
-
-```text
- paywall-v1   seed 17, 50/50
-     | continueFrom copies the seed and the split
-     v
- paywall-v2   seed 17, 50/50       "alice": bucket 8092 in both, the same arm
- paywall-new  a fresh random seed  "alice": placed again
-```
+Every experiment shuffles users its own way:
+[why every experiment has its own seed](assignment.md#why-every-experiment-has-its-own-seed).
 
 ## Quickstart
 
-You need Node.js 22 or later, an AWS account and the AWS CLI. Every step below is one you do once,
-except steps 4 to 6, which are your application's code.
+You need Node.js 22 or later, an AWS account, the AWS CLI and, for real use, a bucket (step 1).
+[Try it with no AWS](../packages/openchameleon/README.md#how-it-works) first. Every step below is one you do once,
+except steps 4 to 6, which are your application's code. The `ts` blocks are TypeScript ES modules; a `declare` line
+stands for an object you already have, so delete it in JavaScript.
 
 ```text
  1 bucket ─► 2 init ─► 3 install ─► 4 create() ─► 5 getInstance ─► 6 onExposure ─► 7 CLI: create, activate
@@ -272,7 +252,7 @@ export const chameleon = await OpenChameleon.create({
     bucket: 'acme-experiments',
     prefix: 'prod/',
     region: 'eu-west-1',
-    expectedBucketOwner: '111122223333',
+    expectedBucketOwner: '111122223333', // your AWS account id
   }),
   onExposure: (event) => analytics.track('exposure', event),
 })
@@ -402,7 +382,7 @@ function recordExposure(event: ExposureEvent): void {
 }
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: recordExposure,
 })
 ```
@@ -414,13 +394,13 @@ What to know about it:
   of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
 - It is never called for the default, for a forced (QA) view or for an invalid id.
 - It never carries the payload, the locale or anything about the user beyond the id you passed.
-- It runs inside the request, so it must only hand the event over. Do no network call or file write
-  in it (an `async` function still runs up to its first `await` inside the request); queue the event
-  and send it elsewhere:
 - If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
   request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
 - Nothing is retried: an event your code loses is gone, unless that user is served again. Repeats of one
   exposure share an `exposureKey`.
+- It runs inside the request, so it must only hand the event over. Do no network call or file write
+  in it (an `async` function still runs up to its first `await` inside the request); queue the event
+  and send it elsewhere:
 
 ```ts
 import { OpenChameleon, type ExposureEvent } from 'openchameleon'
@@ -439,7 +419,7 @@ setInterval(() => {
 }, 1_000).unref()
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: (event) => {
     if (queue.length < MAX_QUEUED) queue.push(event)
   },
@@ -470,23 +450,27 @@ adding up to 100.
 }
 ```
 
-Save it as `experiment.json`, then:
+Save it as `experiment.json`. Beside it, save as `default.json` the value your code passes as `default`, so that
+the arms are checked against it here and not first on your servers:
 
-```sh
-npx openchameleon validate experiment.json
+```json
+{ "layout": "classic", "trialDays": 7 }
 ```
 
 ```sh
-npx openchameleon create paywall experiment.json --env production --operator alice
+npx openchameleon validate experiment.json --default default.json
+```
+
+```sh
+npx openchameleon create paywall experiment.json --default default.json --env production --operator alice
 ```
 
 ```sh
 npx openchameleon activate paywall paywall-2026 --env production --operator alice
 ```
 
-- `validate` runs the checks `create` makes, writes nothing and needs no config file or bucket. Your
-  default lives in your code, so to check a payload's shape give it as a file:
-  `--default default.json`, also on `create`, `update` and `explain`
+- `validate` runs the checks `create` makes, writes nothing and needs no config file or bucket. `--default`
+  works on `create`, `update` and `explain` too
   ([how](../packages/cli/README.md#checking-against-your-codes-default)). Every server checks a payload
   when it loads it, and a payload that fails is not served (users get the default and `INVALID_PAYLOAD`
   is logged).
@@ -499,6 +483,9 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
   CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
   the history will name nobody.
 - Servers pick the change up at their next refresh, within 30 seconds by default.
+
+**To stop a test now:** `npx openchameleon deactivate paywall paywall-2026 --env production --operator alice`.
+Every server serves the default within about 33 seconds.
 
 The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
 name, control, variations and splits, and every write takes an optional `{ operator, expectedVersion }`:
@@ -633,7 +620,7 @@ declare const alerts: { send(code: string, where: string): void }
 declare const metrics: { gauge(name: string, value: number): void }
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: () => {},
   logger: console,
   onStart: ({ instances }) => metrics.gauge('chameleon.instances', instances.length),
@@ -746,7 +733,7 @@ declare const analytics: { send(event: ExposureEvent): Promise<void> } // resolv
 const sent = new Set<string>()
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: async (event) => {
     if (sent.has(event.exposureKey)) return
     await analytics.send(event) // a rejection is logged as ON_EXPOSURE_FAILED, and nothing is marked
@@ -773,7 +760,7 @@ declare const redis: {
 }
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: async (event) => {
     const key = `exposure:${event.exposureKey}`
     let done = false
@@ -808,7 +795,7 @@ declare const analytics: { track(event: string, properties: object): void }
 declare const internalIds: ReadonlySet<string>
 
 export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: (event) => {
     if (internalIds.has(event.unitId)) return
     analytics.track('exposure', event)
@@ -977,7 +964,8 @@ try {
 A change made through the same handle is visible to that handle at once; another handle on the folder
 sees it at its next refresh, so pass a small `refreshIntervalMs` when a test needs one. `onExposure` is
 called while `getVariation` runs, so `exposures` already holds the event on the next line; work that an
-async handler of your own starts may finish later.
+async handler of your own starts may finish later. The folder starts empty, so `STORE_EMPTY` and
+`INSTANCE_NOT_FOUND` in the log are expected here.
 
 ### List instances that exist only in code
 
@@ -1075,6 +1063,8 @@ request sees the default in between. Here the winner is `slideshow`, so control 
   "splits": [0, 100]
 }
 ```
+
+Save it as `ship.json`, then:
 
 ```sh
 npx openchameleon create paywall ship.json --env production --operator alice
@@ -1297,8 +1287,10 @@ vectors. In Node, `getVariation` on a handle created without `onExposure` record
 so it is a convenience, not an audit log. To see who wrote to the bucket, turn on S3 server access
 logs or CloudTrail data events for it (data events are off by default and cost extra).
 
-**An instance serves its default unexpectedly.** Look for `STORE_EMPTY`, `INSTANCE_NOT_FOUND`,
-`INSTANCE_REMOVED` or `DOCUMENT_REFUSED` in the log.
+**Everyone gets the default.** Run `openchameleon list --env production`: no live experiment means it was never
+activated (nothing is logged for this). A live one: check that your server has the same bucket and prefix and the
+same instance name, wait 33 seconds, and look for `INVALID_PAYLOAD`, `INVALID_ID`, `INSTANCE_NOT_FOUND`,
+`STORE_EMPTY`, `INSTANCE_REMOVED` or `DOCUMENT_REFUSED` in the log.
 
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
 
