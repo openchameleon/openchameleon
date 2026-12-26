@@ -13,6 +13,8 @@ interface Verb {
   /** Why it needs a yes, or `null` when it does not. */
   readonly confirm: string | null
   readonly call: (handle: ManagementHandle, name: string, options: WriteOptions) => Promise<Listed>
+  /** It removes the experiment's history, so there is nowhere to record who did it. */
+  readonly leavesNoHistory?: boolean
 }
 
 const stateChange = (to: string) => (before: Listed) => [
@@ -68,6 +70,7 @@ const VERBS: readonly Verb[] = [
     ],
     confirm: 'it deletes the experiment and its history from the document; this cannot be undone',
     call: (handle, name, options) => handle.deleteExperiment({ name }, options) as Promise<Listed>,
+    leavesNoHistory: true,
   },
 ]
 
@@ -86,6 +89,7 @@ function lifecycleCommand(verb: Verb): Command {
           confirm: verb.confirm,
         }),
         call: (handle, options) => verb.call(handle, name, options),
+        ...(verb.leavesNoHistory === undefined ? {} : { leavesNoHistory: verb.leavesNoHistory }),
       })
       return writeResult(verb.name, instance, plan, { experiment: result })
     },

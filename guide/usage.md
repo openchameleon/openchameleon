@@ -489,7 +489,9 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.
   In a script or CI, where there is no terminal to ask, pass `--yes`; without it the command refuses and
   writes nothing.
-- `--operator` is the name recorded in the experiment's history. It is not verified.
+- `--operator` is the name recorded in the experiment's history. It is not verified. Without the flag the
+  CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
+  the history will name nobody.
 - Servers pick the change up at their next refresh, within 30 seconds by default.
 
 The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
@@ -586,7 +588,12 @@ npx openchameleon list --env production
 npx openchameleon show paywall --env production
 ```
 
-`list` shows every instance and its live experiment; `show` shows each experiment's state, revision,
+```sh
+npx openchameleon explain paywall user-42 --env production
+```
+
+`list` shows every instance and its live experiment, with its split, since when it is live and who made it
+so; `explain` says which arm one id gets, and records nothing; `show` shows each experiment's state, revision,
 splits, times and full history. `show paywall --state live` or `--search <text>` narrows the list,
 and `show paywall <experiment>` prints one experiment. In code, `paywall.getActiveExperiment()` and
 `paywall.getAllExperiments()` return the same, and `chameleon.getAllInstances()` and
@@ -645,7 +652,43 @@ Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
 `onError` is called for every warning and error line with the same code, never with an id or a payload.
-`onRefresh` runs after every successful refresh, so you can alert when it goes quiet.
+`onRefresh` runs after a refresh that read every file it needed, so you can alert when it goes quiet.
+
+**Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
+suits a health endpoint. `ready` is true once a listing of the store has answered and at least one of the
+documents it showed was loaded, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
+From then on it stays true, so a bad file or an outage later never takes your servers out. It says nothing about
+one particular instance; `instances` does:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+/** A readiness probe: false until this server has loaded something, or has seen that there is nothing to load. */
+export const ready = (): boolean => chameleon.status().ready
+
+/** For a page that must not open without these. False until each has its first experiment, so not on a new store. */
+export function hasWhatItNeeds(needed: readonly string[] = ['paywall']): boolean {
+  const held = new Set(chameleon.status().instances.map(({ name }) => name))
+  return needed.every((name) => held.has(name))
+}
+
+/** For an alert only: true when no refresh has fully succeeded for ten refresh intervals. */
+export function stale(now = Date.now(), refreshIntervalMs = 30_000): boolean {
+  const { lastGoodRefreshAt } = chameleon.status()
+  return lastGoodRefreshAt === null || now - Date.parse(lastGoodRefreshAt) > 10 * refreshIntervalMs
+}
+
+/** To compare across servers: the same value for an instance means the same document. */
+export const versions = () => chameleon.status().instances
+```
+
+`lastGoodRefreshAt` is when the last refresh that fully succeeded started, so a refresh that could not read the
+store or a file, or refused one, does not move it. Alert on its age and never take servers out on it: one
+refused document stops it on every server at once while the other experiments stay current. After you change an
+experiment, the change is out when every server reports a `configVersion` for that instance other than the one
+before the change, all of them the same, and none has logged `INVALID_PAYLOAD`.
 
 ### 10. Shut down
 

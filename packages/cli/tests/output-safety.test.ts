@@ -67,7 +67,21 @@ describe('--json prints stored text as escapes, so the JSON is the same and driv
     await seedHostile()
     const out = await h.run('list', '--json')
     expect(out.json()).toEqual({
-      instances: [{ name: 'hostile', live: { name: 'exp', label: LABEL } }],
+      instances: [
+        {
+          name: 'hostile',
+          live: {
+            name: 'exp',
+            label: LABEL,
+            arms: [
+              { name: 'control', split: 50 },
+              { name: 'b', split: 50 },
+            ],
+            activatedAt: expect.any(String),
+            activatedBy: OPERATOR,
+          },
+        },
+      ],
     })
     expectClean(out)
   })

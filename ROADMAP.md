@@ -61,7 +61,8 @@ The next release, built on `main`, changes how an id becomes a variation: each e
 itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
 experiment's seed and stored split. It is a breaking release: see the changelog. It also makes an emptied store loud,
 lets `startup: 'serve-defaults'` serve what it can read, and refuses a document whose locales would multiply its payload
-past a limit.
+past a limit. It adds `chameleon.status()`, the `explain` command, more columns in `list` and the `OPENCHAMELEON_OPERATOR`
+variable.
 
 ## What is next
 

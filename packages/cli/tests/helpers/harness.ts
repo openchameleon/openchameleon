@@ -39,6 +39,8 @@ export interface Harness {
   readonly fake: FakeS3
   /** The folder the CLI runs in. */
   readonly dir: string
+  /** The environment the next runs see; empty unless a test sets it. */
+  readonly env: { OPENCHAMELEON_OPERATOR?: string }
   /** The targets the CLI asked storage for, in order. */
   readonly targets: Target[]
   /** Run the CLI with these arguments, in `dir`. */
@@ -64,6 +66,7 @@ export async function harness(flaws: FakeS3Flaws = {}): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), 'openchameleon-cli-'))
   const fake = fakeS3(flaws)
   const targets: Target[] = []
+  const env: Harness['env'] = {}
   let tty:
     { questions: string[]; answers: string[]; act?: (n: number) => Promise<unknown> } | undefined
 
@@ -77,6 +80,7 @@ export async function harness(flaws: FakeS3Flaws = {}): Promise<Harness> {
       stdout: { write: (text) => (stdout += text) },
       stderr: { write: (text) => (stderr += text) },
       cwd: dir,
+      env,
       // The old bucket is read with the same mocked client, so one fake holds both stores.
       sourceClient: () => fake.client,
       now: () => NOW,
@@ -100,6 +104,7 @@ export async function harness(flaws: FakeS3Flaws = {}): Promise<Harness> {
   const harnessed: Harness = {
     fake,
     dir,
+    env,
     targets,
     run: (...args) =>
       runOn(

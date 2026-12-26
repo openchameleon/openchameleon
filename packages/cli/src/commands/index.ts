@@ -1,5 +1,6 @@
 import type { Command } from './command.js'
 import { create } from './create.js'
+import { explain } from './explain.js'
 import { importCommand } from './import.js'
 import { init } from './init.js'
 import { list } from './list.js'
@@ -18,6 +19,7 @@ export const COMMANDS: readonly Command[] = [
   init,
   list,
   show,
+  explain,
   validate,
   create,
   update,

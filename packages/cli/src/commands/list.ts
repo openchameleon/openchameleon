@@ -1,16 +1,46 @@
 import { OpenChameleon, StartupError, StorageError } from 'openchameleon'
+import type { Experiment, JsonValue } from 'openchameleon'
 import { instanceNameFromKey, type IStorageAdapter } from 'openchameleon/adapter-kit'
 import { failureOf, type Failure } from '../errors.js'
 import { columns, safe } from '../text.js'
 import type { Command } from './command.js'
+import { activatedBy, armsOf, minuteText, splitText, type Arm } from './live.js'
 
 /** How many instance documents are read at once. */
 const PARALLEL_READS = 8
 
+/** The live experiment of a row. */
+export interface Live {
+  readonly name: string
+  readonly label?: string
+  /** Each arm with its share in percent, control first. */
+  readonly arms: readonly Arm[]
+  /** When it last became live (ISO 8601, UTC). */
+  readonly activatedAt: string
+  /** Who made it live; absent when no operator was recorded. */
+  readonly activatedBy?: string
+}
+
 export interface Row {
   readonly name: string
-  readonly live: { readonly name: string; readonly label?: string } | null
+  readonly live: Live | null
   readonly error?: Pick<Failure, 'code' | 'message'>
+}
+
+interface Read {
+  readonly row: Row
+  readonly exitCode: number
+}
+
+function liveOf(experiment: Experiment<JsonValue>): Live {
+  const by = activatedBy(experiment)
+  return {
+    name: experiment.name,
+    ...(experiment.label === undefined ? {} : { label: experiment.label }),
+    arms: armsOf(experiment),
+    activatedAt: experiment.activatedAt as string,
+    ...(by === undefined ? {} : { activatedBy: by }),
+  }
 }
 
 /** The names of the instances in the store, from one listing, sorted. */
@@ -33,22 +63,13 @@ async function instanceNames(adapter: IStorageAdapter): Promise<string[]> {
   return [...new Set(names.filter((name): name is string => name !== null))].sort()
 }
 
-async function rowOf(
-  name: string,
-  adapter: IStorageAdapter,
-): Promise<{ row: Row; exitCode: number }> {
+async function rowOf(name: string, adapter: IStorageAdapter): Promise<Read> {
   try {
     const handle = await OpenChameleon.manage(name, { storage: adapter })
     const live = handle.getActiveExperiment()
     return {
       exitCode: 0,
-      row: {
-        name,
-        live:
-          live === null
-            ? null
-            : { name: live.name, ...(live.label === undefined ? {} : { label: live.label }) },
-      },
+      row: { name, live: live === null ? null : liveOf(live) },
     }
   } catch (error) {
     const failure = failureOf(error)
@@ -78,10 +99,14 @@ const MAX_MESSAGE = 320
 export function cellsOf(row: Row): string[] {
   if (row.error !== undefined) return [safe(row.name), `! ${safe(row.error.code)}`]
   if (row.live === null) return [safe(row.name), '-']
+  const { name, arms, activatedAt, activatedBy: by, label } = row.live
   return [
     safe(row.name),
-    safe(row.live.name),
-    ...(row.live.label === undefined ? [] : [safe(row.live.label)]),
+    safe(name),
+    splitText(arms),
+    minuteText(activatedAt),
+    by === undefined ? '-' : safe(by),
+    ...(label === undefined ? [] : [safe(label)]),
   ]
 }
 
@@ -100,7 +125,8 @@ export function mostSevere(results: readonly { exitCode: number }[]): number {
 export const list: Command = {
   name: 'list',
   usage: '',
-  summary: 'the instances in the store, each with its live experiment and its label',
+  summary:
+    'the instances in the store, each with its live experiment, split, since when, who by and label',
   arguments: { min: 0, max: 0 },
   async run({ storage }) {
     const adapter = await storage()
@@ -115,7 +141,10 @@ export const list: Command = {
         rows.length === 0
           ? 'no instances'
           : [
-              ...columns([['instance', 'live experiment', 'label'], ...rows.map(cellsOf)]),
+              ...columns([
+                ['instance', 'live experiment', 'split', 'live since', 'by', 'label'],
+                ...rows.map(cellsOf),
+              ]),
               ...(problems.length === 0
                 ? []
                 : ['', 'could not be read:', ...problems.map(problemLine)]),

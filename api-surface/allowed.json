@@ -6,5 +6,17 @@
   {
     "entry": "openchameleon (referenced) LOG_LEVELS",
     "reason": "three log codes added, none removed or changed: STORE_EMPTY for a store that lists nothing, INSTANCE_REMOVED for an instance whose document is gone, INSTANCE_NOT_FOUND for a name with no document; each was silent before"
+  },
+  {
+    "entry": "openchameleon Chameleon.status",
+    "reason": "added: what the server holds and how old it is, for a readiness probe and an age alert"
+  },
+  {
+    "entry": "openchameleon RuntimeStatus*",
+    "reason": "added: the result of Chameleon.status"
+  },
+  {
+    "entry": "@openchameleon/cli Io.env",
+    "reason": "added, optional: the CLI reads OPENCHAMELEON_OPERATOR as the operator when --operator is not given"
   }
 ]

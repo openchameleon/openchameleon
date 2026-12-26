@@ -17,7 +17,7 @@ Where it sits: `src/core` (pure documents, history, shape check, overlay merge) 
 
 ```
 src/runtime/
-├── runtime.ts     Runtime: start (create), refresh loop, getInstance, manage, getAllInstances, getActiveInstances, close
+├── runtime.ts     Runtime: start (create), refresh loop, getInstance, manage, getAllInstances, getActiveInstances, status, close
 ├── serve.ts       getVariation's request path: id, assignment, locale, force; the one point that records an exposure
 ├── exposure.ts    the onExposure sink: builds the event, calls the function, contains every failure
 ├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
@@ -37,6 +37,7 @@ src/runtime/
 - [An emptied store, a missing document, a refused or unread one](#an-emptied-store-a-missing-document-a-refused-or-unread-one)
 - [One refresh](#one-refresh)
 - [The last good copy](#the-last-good-copy)
+- [What `status()` answers](#what-status-answers)
 - [The snapshot and what `getVariation` reads](#the-snapshot-and-what-getvariation-reads)
 - [Payload checks and locales](#payload-checks-and-locales)
 - [Memory](#memory)
@@ -236,7 +237,7 @@ default again, unless the listing shows no document at all (see
  refresh N   ok        snapshot A  ──────────────────────────────►  serving A
  refresh N+1 store down  keep A, count 1:  REFRESH_FAILED (warn, once per streak)   serving A
  refresh N+2..N+9      keep A, count 2..9: nothing new                              serving A
- refresh N+10          keep A, count 10:   CONFIG_STALE (error), age = time since the last success
+ refresh N+10          keep A, count 10:   CONFIG_STALE (error), age = time since the last success began
  each hour after       keep A:             CONFIG_STALE again
  refresh N+k ok        snapshot B, count 0: CONFIG_RECOVERED (info, once), then onRefresh
 ```
@@ -247,6 +248,49 @@ default interval). A store failure earns `REFRESH_FAILED`; a store failure or an
 a streak that was only refused documents ends silently when they are repaired. Serving never stops.
 A failed listing applies nothing. A failed or unanswered read applies every other document that was read and
 accepted: the failing document keeps its last good copy, and the refresh counts as failed.
+
+## What `status()` answers
+
+`chameleon.status()` returns `{ ready, lastGoodRefreshAt, instances }`. It is synchronous, reads memory only,
+never throws and works after `close()`. Nothing on the request path reads it or writes for it.
+
+- `ready`: true once a listing of the store has answered and at least one of the documents it showed was
+  loaded, or it showed none. So a server that starts with a store it may list but not read, or whose every
+  document it refuses, is not ready, and one that starts with a new store and no experiment yet is
+  (`STORE_EMPTY` says so in the log). **It never turns `false` again**: a later bad document, failed read or outage
+  changes nothing the server already serves, so it must not take every server out of a load balancer at once. It says nothing about one particular instance.
+- `lastGoodRefreshAt`: when the last pass that fully succeeded **started**, in UTC ISO 8601, or `null` when
+  none has. The start, not the end: what the pass read is at least that new, never newer than it says. It
+  is the one time `CONFIG_STALE` measures its `ageMs` from, so a pass counts here exactly when it ends the
+  staleness streak.
+- `instances`: each instance whose document this server holds, with the `configVersion`
+  (the SHA-256 of the document's bytes, the one exposure events carry), in alphabetical order.
+
+| State of the server                                                                        | `ready`                                                 | `lastGoodRefreshAt`                                   | `instances`                                                                   |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------- |
+| before the first listing answers (`serve-defaults`), a write through this process included | `false`                                                 | `null`                                                | empty: everything serves its default                                          |
+| a good start                                                                               | `true`                                                  | the start of that pass                                | every document                                                                |
+| a new store with no document                                                               | `true`                                                  | the start of that pass                                | empty                                                                         |
+| a start that refused or could not read some documents (`serve-defaults`)                   | `true`                                                  | `null`                                                | the documents that loaded; the others serve their defaults and are not listed |
+| a start that refused or could not read every document (`serve-defaults`)                   | `false`                                                 | `null`                                                | empty                                                                         |
+| a start whose listing shows only links or folders (`DOCUMENT_REFUSED`)                     | `false`, until a document is loaded                     | the start of that pass, and of each good one after it | empty                                                                         |
+| a later refresh that fully succeeds                                                        | `true`                                                  | the start of that pass                                | what that pass found                                                          |
+| a refresh that could not list the store (`REFRESH_FAILED`, later `CONFIG_STALE`)           | unchanged                                               | unchanged                                             | unchanged                                                                     |
+| a refresh that read only some documents                                                    | unchanged; `true` from the first listed document loaded | unchanged                                             | the read ones as they are now; an unread one at its last good `configVersion` |
+| the first document of a new store cannot be read, or is refused                            | unchanged: `true`                                       | unchanged                                             | without that one, which serves its default as before                          |
+| a refused document that keeps its last good copy (`DOCUMENT_REFUSED`)                      | unchanged                                               | unchanged                                             | that one at its last good `configVersion`; the others as they are now         |
+| a name the listing skipped, a link or a folder (`DOCUMENT_REFUSED`)                        | unchanged                                               | the start of that pass                                | without that one, even if it was served before                                |
+| the store lists no document while some are held (`STORE_EMPTY`)                            | unchanged                                               | unchanged                                             | unchanged                                                                     |
+| one held document is gone and others remain (`INSTANCE_REMOVED`)                           | unchanged                                               | the start of that pass                                | without that one                                                              |
+| after a write made by this process                                                         | unchanged until the next refresh                        | unchanged (a write is not a refresh)                  | the written instance at its new `configVersion`, at once                      |
+| after `close()`                                                                            | as before                                               | unchanged, so its age only grows                      | as before; a write by this process still shows                                |
+
+A readiness probe reads `status().ready`. `instances` is for a page or an alert that needs one instance: as a
+probe it would be false on every new store, and on every server at once when that document goes. An alert
+on age reads `lastGoodRefreshAt` (`null` counts as old); it is no reason to take a server out, since one refused
+document stops that time on every server at once while the other experiments stay current. After a change, it is
+out when every server reports a `configVersion` for that instance other than the one before the change, all the
+same, and none has logged `INVALID_PAYLOAD`.
 
 ## The snapshot and what `getVariation` reads
 
@@ -603,8 +647,8 @@ The level of each code is in `LOG_LEVELS` (`types.ts`). Every line is `logger.<l
 | ------------------------ | ----- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EXPOSURES_NOT_RECORDED` | warn  | startup, `onExposure` missing                            | none                                                                                                                                                                              |
 | `REFRESH_FAILED`         | warn  | first store failure of a streak                          | `error` (the failure kind)                                                                                                                                                        |
-| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour             | `ageMs` since the last success, `instances` when only some                                                                                                                        |
-| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store   | `staleMs`                                                                                                                                                                         |
+| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour             | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
+| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store   | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
 | `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
 | `STORE_EMPTY`            | error | no document listed while some are held; warn at a start  | none                                                                                                                                                                              |
 | `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                | `instance`                                                                                                                                                                        |
