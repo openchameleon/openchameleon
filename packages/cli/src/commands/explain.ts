@@ -1,6 +1,6 @@
-import { OpenChameleon } from 'openchameleon'
-import type { Experiment, JsonValue } from 'openchameleon'
-import { scratchStore } from '../scratch-store.js'
+import type { Experiment, InstanceOptions, JsonValue } from 'openchameleon'
+import { onServer, readDefault } from '../default-check.js'
+import { shapeMessage } from '../shape-mismatch.js'
 import { safe } from '../text.js'
 import type { Command } from './command.js'
 import { openDocument, type OpenDocument } from './document.js'
@@ -19,40 +19,69 @@ interface Assignment {
 
 const quiet = (): void => undefined
 
+/** A check that accepts every payload, for when the instance's default is not known. */
+const ANY_PAYLOAD: InstanceOptions<null> = {
+  default: null,
+  validate: (_payload): _payload is null => true,
+}
+
 /**
  * The arm the library's own `getVariation` gives `id`, on a throwaway copy of the document with no
- * `onExposure`, so nothing is recorded anywhere. Every payload is accepted: the instance's default
- * is not known here.
+ * `onExposure`, so nothing is recorded anywhere. `options` decides which payloads are accepted.
  */
-async function assign(
+async function assign<T>(
   { key, bytes }: OpenDocument,
   instance: string,
   id: string,
+  options: InstanceOptions<T>,
 ): Promise<Assignment> {
   let refusedId = false
-  const chameleon = await OpenChameleon.create({
-    storage: scratchStore({ key, bytes }),
-    logger: {
-      info: quiet,
-      error: quiet,
-      warn: (_message, { code }) => {
-        if (code === 'INVALID_ID') refusedId = true
-      },
+  const logger = {
+    info: quiet,
+    error: quiet,
+    warn: (_message: string, { code }: { code: string }) => {
+      if (code === 'INVALID_ID') refusedId = true
     },
-  })
-  try {
-    const served = chameleon
-      .getInstance(instance, { default: null, validate: (_payload): _payload is null => true })
-      .getVariation(id)
-    // The library writes a line about a request in a microtask after it returns.
-    await new Promise<void>((resolve) => queueMicrotask(resolve))
-    return { variation: served.variation, refusedId }
-  } finally {
-    await chameleon.close()
   }
+  return onServer(
+    instance,
+    options,
+    async (server) => {
+      const served = server.getVariation(id)
+      // The library writes a line about a request in a microtask after it returns.
+      await new Promise<void>((resolve) => queueMicrotask(resolve))
+      return { variation: served.variation, refusedId }
+    },
+    { seed: { key, bytes }, logger },
+  )
 }
 
-function explanation(live: Experiment<JsonValue> | null, { variation, refusedId }: Assignment) {
+/**
+ * What `--default` adds to an arm: `undefined` when a server with this default serves it, else why
+ * the user gets the default. The library decides; the words only name the place.
+ */
+async function refusalOf(
+  document: OpenDocument,
+  instance: string,
+  id: string,
+  live: Experiment<JsonValue>,
+  defaultValue: JsonValue,
+): Promise<string | undefined> {
+  const { variation } = await assign(document, instance, id, { default: defaultValue })
+  if (variation !== null) return undefined
+  return (
+    shapeMessage([live.control, ...live.variations], defaultValue) ??
+    'a stored payload fails the check'
+  )
+}
+
+const SERVED = 'checked      a server serves this arm with this default (locales are not looked at)'
+
+function explanation(
+  live: Experiment<JsonValue> | null,
+  { variation, refusedId }: Assignment,
+  check: string,
+) {
   const experiment =
     live === null
       ? ['experiment   none is live: the user gets the default']
@@ -64,7 +93,7 @@ function explanation(live: Experiment<JsonValue> | null, { variation, refusedId 
     ? [REFUSED_ID]
     : live === null
       ? []
-      : [`arm          ${safe(variation ?? '')}`, NOT_CHECKED]
+      : [`arm          ${safe(variation ?? '')}`, check]
   return [...experiment, ...arm].join('\n')
 }
 
@@ -73,16 +102,29 @@ export const explain: Command = {
   usage: '<instance> <id>',
   summary: 'which arm an id gets and why, recording nothing',
   arguments: { min: 2, max: 2 },
-  async run({ args, storage }) {
+  async run({ args, flags, io, storage }) {
     const [instance, id] = args as [string, string]
+    const defaultValue = await readDefault(io.cwd, flags.default)
     const document = await openDocument(storage, instance)
     const live = document.handle.getActiveExperiment()
-    const assignment = await assign(document, instance, id)
+    const assignment = await assign(document, instance, id, ANY_PAYLOAD)
+    const refusal =
+      defaultValue === undefined || live === null || assignment.refusedId
+        ? undefined
+        : await refusalOf(document, instance, id, live, defaultValue)
     const reason = assignment.refusedId
       ? 'INVALID_ID'
       : live === null
         ? 'NO_LIVE_EXPERIMENT'
-        : 'ASSIGNED'
+        : refusal !== undefined
+          ? 'INVALID_PAYLOAD'
+          : 'ASSIGNED'
+    const check =
+      defaultValue === undefined
+        ? NOT_CHECKED
+        : refusal === undefined
+          ? SERVED
+          : `refused      a server does not serve this experiment, so the user gets the default: ${safe(refusal)}`
     return {
       json: {
         instance,
@@ -90,11 +132,11 @@ export const explain: Command = {
           live === null
             ? null
             : { name: live.name, activatedAt: live.activatedAt, arms: armsOf(live) },
-        variation: assignment.variation,
+        variation: refusal === undefined ? assignment.variation : null,
         reason,
       },
-      text: explanation(live, assignment),
-      ...(assignment.refusedId ? { exitCode: 1 } : {}),
+      text: explanation(live, assignment, check),
+      ...(assignment.refusedId || refusal !== undefined ? { exitCode: 1 } : {}),
     }
   },
 }

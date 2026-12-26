@@ -30,6 +30,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Added
 
+- `--default <file.json>` on `openchameleon validate`, `create`, `update` and `explain`: give the value your code passes to `getInstance` as `default`, and a payload a server would refuse is reported before it is written (exit 1, naming the arm, locale, path and kinds, never a value); `explain` says when the user would get the default. Without the flag, `create` and `update` with a file now write one line on standard error saying the payload was not checked. See [Checking against your code's default](https://github.com/openchameleon/openchameleon/blob/main/packages/cli/README.md#checking-against-your-codes-default).
 - A [code map](https://github.com/openchameleon/openchameleon/blob/main/guide/code-map.md): every folder and source file, and where to look for a task. The library README's first example now runs as pasted, with no bucket, and shows its output.
 - A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.

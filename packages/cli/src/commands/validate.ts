@@ -1,5 +1,7 @@
 import { OpenChameleon, ValidationError } from 'openchameleon'
+import type { JsonValue, ManagementHandle } from 'openchameleon'
 import { isValidName } from 'openchameleon/adapter-kit'
+import { namingMismatch, onServer, readDefault } from '../default-check.js'
 import { readExperimentFile, type ExperimentFile } from '../experiment-file.js'
 import { scratchStore } from '../scratch-store.js'
 import { safe } from '../text.js'
@@ -10,10 +12,19 @@ const SCRATCH_INSTANCE = 'validate'
 /**
  * Run the library's create on a throwaway store. A `continueFrom` is checked against an earlier
  * experiment made from the same arms and unit, because the real earlier one lives in an
- * instance this command is not given.
+ * instance this command is not given. With a default, the payloads are checked as a server does.
  */
-async function dryRun(file: ExperimentFile): Promise<void> {
-  const handle = await OpenChameleon.manage(SCRATCH_INSTANCE, { storage: scratchStore() })
+export async function dryRun(file: ExperimentFile, defaultValue?: JsonValue): Promise<void> {
+  if (defaultValue === undefined) {
+    await createOn(await OpenChameleon.manage(SCRATCH_INSTANCE, { storage: scratchStore() }), file)
+    return
+  }
+  await onServer(SCRATCH_INSTANCE, { default: defaultValue }, (instance) =>
+    namingMismatch([file.control, ...file.variations], defaultValue, createOn(instance, file)),
+  )
+}
+
+async function createOn(handle: ManagementHandle, file: ExperimentFile): Promise<void> {
   const { continueFrom } = file
   if (continueFrom !== undefined) {
     if (!isValidName(continueFrom)) {
@@ -48,11 +59,14 @@ export const validate: Command = {
   usage: '<file>',
   summary: 'check an experiment file the way create would, writing nothing',
   arguments: { min: 1, max: 1 },
-  async run({ args, io }) {
+  async run({ args, flags, io }) {
     const file = await readExperimentFile(io.cwd, args[0] as string)
-    await dryRun(file)
+    const defaultValue = await readDefault(io.cwd, flags.default)
+    await dryRun(file, defaultValue)
     const notChecked = [
-      'the payload shape (the instance default or its validate lives in your code)',
+      ...(defaultValue === undefined
+        ? ['the payload shape (the instance default or its validate lives in your code)']
+        : []),
       ...(file.continueFrom === undefined
         ? []
         : [

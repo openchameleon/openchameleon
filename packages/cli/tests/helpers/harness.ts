@@ -139,6 +139,10 @@ export async function harness(flaws: FakeS3Flaws = {}): Promise<Harness> {
   return harnessed
 }
 
+/** What \`create\` and \`update\` say on standard error for a file written without \`--default\`. */
+export const UNCHECKED =
+  "note: the payload was not checked against your code's default: give --default <file.json>\n"
+
 /** An experiment file's contents, valid by default; `over` replaces fields. */
 export function experimentFile(over: Record<string, unknown> = {}): string {
   return JSON.stringify({

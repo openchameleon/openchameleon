@@ -1,6 +1,15 @@
+import { readDefault } from '../default-check.js'
 import { readExperimentFile } from '../experiment-file.js'
 import type { Command } from './command.js'
-import { noteUnnamed, snapshotOf, writeOptions, writeResult, type Plan } from './change.js'
+import {
+  noteUnchecked,
+  noteUnnamed,
+  snapshotOf,
+  writeOptions,
+  writeResult,
+  type Plan,
+} from './change.js'
+import { dryRun } from './validate.js'
 
 export const create: Command = {
   name: 'create',
@@ -10,6 +19,8 @@ export const create: Command = {
   async run(context) {
     const [instance, path] = context.args as [string, string]
     const file = await readExperimentFile(context.io.cwd, path)
+    const defaultValue = await readDefault(context.io.cwd, context.flags.default)
+    if (defaultValue !== undefined) await dryRun(file, defaultValue)
     const { handle, version } = await snapshotOf(context, instance)
     const created = await handle.createExperiment(
       {
@@ -26,6 +37,7 @@ export const create: Command = {
       },
     )
     noteUnnamed(context)
+    if (defaultValue === undefined) noteUnchecked(context)
     // A new experiment is a draft: it affects nobody until it is activated, so it asks for no yes.
     const plan: Plan = {
       summary: `create '${file.name}' in '${instance}'`,

@@ -261,7 +261,8 @@ the first. **Tests:**
 | `errors.ts`          | The exit codes, and any thrown value as a failure to print.                         | `run.ts`, `args.ts`, `experiment-file.ts`, `config/load.ts`, `commands/` |
 | `text.ts`            | Makes text safe to print; JSON and column output.                                   | `run.ts`, `commands/`, `import/`                                         |
 | `experiment-file.ts` | Reads and shape-checks the experiment and update files.                             | `commands/`                                                              |
-| `shape-mismatch.ts`  | Words a refused payload: arm, locale, path and two kinds, never a value.            | `import/plan.ts`                                                         |
+| `default-check.ts`   | `--default`: the library's own check of a payload, on a throwaway instance.         | `commands/`                                                              |
+| `shape-mismatch.ts`  | Words a refused payload: arm, locale, path and two kinds, never a value.            | `default-check.ts`, `commands/explain.ts`, `import/plan.ts`              |
 | `storage.ts`         | Builds the S3 adapter for the chosen bucket and prefix.                             | `run.ts`                                                                 |
 | `pinned-store.ts`    | Reads a document once and replays it, so what was shown is what gets written over.  | `commands/change.ts`, `document.ts`                                      |
 | `scratch-store.ts`   | An in-memory store, thrown away, so the library itself can check a change.          | `commands/`, `import/`                                                   |

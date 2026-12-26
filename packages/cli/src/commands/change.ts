@@ -1,9 +1,11 @@
 import { ConflictError, NotFoundError, OpenChameleon } from 'openchameleon'
 import type { Experiment, JsonValue, ManagementHandle, WriteOptions } from 'openchameleon'
 import { instanceKey } from 'openchameleon/adapter-kit'
+import { namingMismatch, onServer } from '../default-check.js'
 import { ConfirmationError } from '../errors.js'
 import { pin, type Pinned } from '../pinned-store.js'
 import { scratchStore } from '../scratch-store.js'
+import type { CheckedArm } from '../shape-mismatch.js'
 import { safe } from '../text.js'
 import type { Context } from './command.js'
 
@@ -251,6 +253,14 @@ export function noteUnnamed(context: Context): void {
   if (context.operator === undefined) context.io.stderr.write(UNNAMED)
 }
 
+const UNCHECKED =
+  "note: the payload was not checked against your code's default: give --default <file.json>\n"
+
+/** Say, after a write of payloads, that no server's check was run on them. */
+export function noteUnchecked(context: Context): void {
+  context.io.stderr.write(UNCHECKED)
+}
+
 /** What a write command says about its change: what it does to a document, and the library call that does it. */
 export interface Change<R> {
   /** Work out the change from the experiments as the snapshot holds them (throws `NotFoundError`). */
@@ -259,6 +269,8 @@ export interface Change<R> {
   readonly call: (handle: ManagementHandle, options: WriteOptions) => Promise<R>
   /** The change removes the history it would be recorded in, so there is no name to ask for. */
   readonly leavesNoHistory?: boolean
+  /** The code's default and the payloads written: they are checked before anything is asked or written. */
+  readonly check?: { readonly defaultValue: JsonValue; readonly arms: readonly CheckedArm[] }
 }
 
 const CHANGED_WHILE_ASKING = 'the document changed while the question was open'
@@ -267,9 +279,9 @@ const CHANGED_WHILE_ASKING = 'the document changed while the question was open'
  * Make a change the person has seen. The document is read once; the plan, the question and the
  * library's call all work on that read, and the call names its version, so a change that lands in
  * between is never applied: with a terminal the question is asked again about the document as it is
- * now, otherwise the write loses with `CONFLICT` (exit 2). A change that needs a yes is first run on
- * an in-memory copy with the library's own calls, so a change the library would refuse is reported
- * without asking.
+ * now, otherwise the write loses with `CONFLICT` (exit 2). A change that needs a yes, or carries a
+ * `check`, is first run on an in-memory copy with the library's own calls, so a change the library
+ * would refuse is reported without asking.
  */
 export async function applyChange<R>(
   context: Context,
@@ -287,10 +299,9 @@ export async function applyChange<R>(
     const plan = change.plan(snapshot.experiments)
     const called = (): Promise<R> =>
       change.call(snapshot.handle, writeOptions(context, snapshot.version))
-    if ((plan.confirm === null && !changed) || context.yes) {
-      return written(plan, await called())
-    }
-    await rehearse(context, snapshot, instance, change)
+    const asks = (plan.confirm !== null || changed) && !context.yes
+    if (asks || change.check !== undefined) await rehearse(context, snapshot, instance, change)
+    if (!asks) return written(plan, await called())
     await confirmed(
       context,
       plan.confirm === null ? { ...plan, confirm: CHANGED_WHILE_ASKING } : plan,
@@ -323,8 +334,19 @@ async function rehearse<R>(
     snapshot.pinned?.bytes === undefined || key === null
       ? undefined
       : { key, bytes: snapshot.pinned.bytes }
-  const handle = await OpenChameleon.manage(instance, { storage: scratchStore(seed) })
-  await change.call(handle, writeOptions(context))
+  const run = (handle: ManagementHandle): Promise<R> => change.call(handle, writeOptions(context))
+  const { check } = change
+  if (check === undefined) {
+    await run(await OpenChameleon.manage(instance, { storage: scratchStore(seed) }))
+    return
+  }
+  const { arms, defaultValue } = check
+  await onServer(
+    instance,
+    { default: defaultValue },
+    (server) => namingMismatch(arms, defaultValue, run(server)),
+    { seed },
+  )
 }
 
 /** The result of a write: the same facts as JSON and as text for a person. */
