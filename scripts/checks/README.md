@@ -40,6 +40,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
 
   pnpm check:docs = python3 scripts/checks/links.py && python3 scripts/checks/readmes.py
                     && python3 scripts/checks/onexposure.py && python3 scripts/checks/gates.py
+                    && node scripts/bench.mjs --check   (the speed tables; see scripts/README.md)
   pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests only; see below)
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
   pnpm test:release = node --test tests/scripts/*.test.mjs   (the release scripts' tests; see scripts/README.md)

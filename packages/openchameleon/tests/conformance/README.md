@@ -314,8 +314,8 @@ by the independent implementation before the change can merge.
    ASCII, so any strict JSON parser loads it.
 3. **`-0` hashes as `0`.** The `-0` case, written as the JSON literal, has the digest, bucket and arm of
    the id `0`.
-4. **The library passes.** `assign()`, the function a request calls, passes every case and refuses every
-   invalid id, and the generator reproduces the file byte for byte.
+4. **The library passes.** `getVariation`'s own path passes every case and refuses every invalid id, so
+   does the reference other tests compare with (`../helpers/reference-assign.ts`), and the generator reproduces the file byte for byte.
 5. **The published statistics hold.** It recomputes every statistic in the uniformity block, so a change
    that skews the distribution fails.
 6. **The invalid byte strings have no string form.** A strict UTF-8 decode of every `invalidUtf8` entry

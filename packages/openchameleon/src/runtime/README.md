@@ -20,7 +20,7 @@ src/runtime/
 ├── runtime.ts     Runtime: start (create), refresh loop, getInstance, manage, getAllInstances, getActiveInstances, close
 ├── serve.ts       getVariation's request path: id, assignment, locale, force; the one point that records an exposure
 ├── exposure.ts    the onExposure sink: builds the event, calls the function, contains every failure
-├── snapshot.ts    the snapshot types, and compileInstance: payload checks and locale merging per instance
+├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
 ├── management.ts  Management: the management calls (read, apply, compare-and-set write); openManagement, the static manage
 ├── experiment.ts  toExperiment: a stored experiment and its replayed view as the result a management call returns
@@ -105,7 +105,7 @@ document. Under `serve-defaults`, `create` serves what it can.
   possibly none. An instance that loads later appears in `onRefresh`'s `changed`, if the refresh
   that read it read every document it needed.
 - What the request path reads for an instance that is not loaded is the empty view of an instance
-  with no document: it answers the default passed to `getInstance`, `assign` is never reached and no
+  with no document: it answers the default passed to `getInstance`, no id is placed and no
   exposure can be recorded. `force` throws `FORCE_UNRESOLVED`.
 - Until the store has been listed, a write through a management handle reaches the store and its copy
   is kept for the synchronous listings, but is not served.
@@ -253,8 +253,23 @@ accepted: the failing document keeps its last good copy, and the refresh counts 
 `Snapshot` is `{ entries, views }`, replaced whole. `entries` holds each instance's document without
 its archived experiments, with its store version and its `configVersion` (SHA-256 of the bytes). A
 `views` entry exists for each instance a caller has registered with `getInstance`: an `InstanceView`
-with every experiment ready to serve (`servable`, the control and variation arms, each locale's merged
-payload under its canonical tag, and the split `table` `assign` reads, built once) and `active`, the live experiment. `RuntimeInstance.view()` returns
+with every experiment ready to serve (`servable` and its arms) and `active`, the live experiment.
+
+What depends only on the document is made here, once, so a request does not make it again:
+
+```
+ per arm (control first)
+   end             the bucket the arm's range ends before
+   served          frozen { data, variation, experiment } with the base payload
+   servedLocales   canonical tag ─► frozen result with that payload (the base result when the
+                                    overlay changes nothing)
+   keyPrefix       '["instance","experiment","variation",'
+```
+
+A result says nothing about an id, so it is shared per arm and language until the
+instance's document changes; a forced view makes a new object. Results point at the payloads and copy none, and nothing is kept per
+id. The number of results is the number of arms times their locales, which the document's limits
+bound. `RuntimeInstance.view()` returns
 the current view; an instance with no document returns a view with no experiments, and the default is
 on the instance (`instance.default`, deep-frozen).
 
@@ -401,13 +416,13 @@ does not resolve.
    ├─ a live, servable experiment? ── no ─► id valid? ── no ─► log INVALID_ID
    │                                                    └──────► default, variation null, experiment null
    │ yes
-   ├─ assign(id, seed, algorithm version, split table)
+   ├─ placeId(seed, id): the id rule and the bucket, once
    │     invalid ─► log INVALID_ID ─► default, nulls
    │     unassigned (no range holds the bucket) ─► default, nulls
-   │     assigned to arm A ─► the one place an assignment is made
-   │                           ─► pick the locale payload of A ─► { data, variation, experiment }
+   │     assigned to the first arm whose end is above the bucket ─► the one place an assignment is made
+   │                           ─► the arm's prepared result for the locale ─► exposure ─► return it
    ▼
- pick the locale payload: canonical request tag exact ─► language alone ─► the arm's base payload
+ pick by locale: canonical request tag exact ─► language alone ─► the arm's base
 ```
 
 What each case returns and logs:
@@ -469,27 +484,26 @@ from the refresh path stay synchronous.
  returns the default            ··· later, same tick ···►   INVALID_ID reaches logger and onError
 ```
 
-**Measured** (not a gate; `pnpm --filter openchameleon bench` repeats it; best of five rounds of
-200,000 calls after a warm-up, a warm snapshot with one live experiment of two arms and an `es-MX`
-overlay, and an `onExposure` that does nothing; Apple M3 Pro, Node 24.22.1, 2026-11-26; two runs
-gave 809,000 and 808,000 for the first row; the fake clock never moves, so every exposure reuses
-the cached timestamp):
+### What a call costs
 
-| Call                                 | Operations per second |
-| ------------------------------------ | --------------------: |
-| live experiment, no locale           |               809,000 |
-| live experiment, `locale: 'es-MX'`   |               315,000 |
-| invalid id (the log is rate-limited) |             5,050,000 |
-| forced view                          |            18,200,000 |
+`getVariation` reads memory only. What depends on the document alone is prepared when it is loaded,
+so a call does only what depends on the id and the options:
 
-A locale adds about 2 microseconds per call (derived from the table); the likely cause is
-`Intl.getCanonicalLocales` running on every call, which was not profiled. Recording an exposure costs about 0.4 microseconds per assigning call with the timestamp cached
-(derived: 1,240,000 ops/s before it existed, 809,000 now). Before the one-entry timestamp cache and
-the per-instance context, the same row measured 530,000 (an earlier run, measured), so a call whose
-clock has moved since the last one pays about 1.1 microseconds (inferred from that run, not
-re-measured; building the ISO string alone was timed at about 590 ns, measured). The invalid-id
-and forced rows are within run-to-run noise of the figures before exposure existed (5,080,000 and
-16,000,000), once the serve context is built once per instance and not on every call.
+```
+ at load, per arm                          per call
+ check the payloads, merge the overlays    place the id: check, hash and bucket it
+ the bucket the arm's range ends before    take the first arm whose end is above the bucket
+ the frozen result, one per language       canonicalize a requested locale, look its result up
+ the exposure key's prefix                 add the id to the prefix, build the event, call onExposure
+```
+
+An ASCII id is checked, hashed and bucketed in one pass. Any other id is checked, then encoded and
+hashed; a long id whose non-ASCII character comes late is read twice.
+
+The measured rate of each kind of call, on 1 and 250 instances, is in the bench table in the
+[package README](../../README.md#how-fast-it-is), which `pnpm bench` writes. A locale is the slowest
+case: canonicalizing the requested tag costs more than the rest of the call (likely
+`Intl.getCanonicalLocales`, not profiled).
 
 ## Exposure
 
@@ -534,6 +548,10 @@ of one exposure, with no revision, `configVersion` or time, so a payload fix is 
 The event plus the document at its `configVersion` reproduces the assignment. The object is fresh on
 every call and is not frozen, so a sink that adds a field to it (an SDK often does) does not fail.
 
+The text before the id is written once per arm; the id is added between quotes when it needs no
+escaping, and through `JSON.stringify` when it holds a quote, a backslash, a control character or a
+surrogate. Either way the key is byte for byte that `JSON.stringify` of the four parts.
+
 **Failures.** A synchronous throw is caught. A returned promise (any thenable) gets a rejection handler
 and nothing is held afterwards, including a thenable whose `then` throws, one whose `then` returns a
 rejecting promise, and a timestamp that cannot be made from a broken clock. Each is written as
@@ -551,15 +569,15 @@ drop repeats.
 **When `onExposure` is missing** (absent, `null` or any value that is not a function), one `EXPOSURES_NOT_RECORDED` warning is written at startup, to the
 logger or to the console when there is none, and to `onError`; nothing is recorded.
 
-| Rule | Test (`tests/runtime/exposure.test.ts`)                                                                                                                                                                                        |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| E1   | `E1`: a property test over random states, ids and options against an independent oracle                                                                                                                                        |
-| E2   | `E2`: one test each for nothing live, not served, invalid id, forced view, an unresolved force                                                                                                                                 |
-| E3   | `E3`: a property test over repeated calls; the key survives a payload fix (new revision and `configVersion`)                                                                                                                   |
-| E4   | `E4`: a throw, a rejection, hostile thenables, a throwing logger; the message is asserted absent from every output                                                                                                             |
-| E5   | `E5`: the console warning with no logger, the logger when given, no warning when `onExposure` is set                                                                                                                           |
-| E6   | `E6`: every case of the published `tests/conformance/assignment-vectors.json` is served through `getVariation`; the arm and bucket are rebuilt from the event and the stored bytes at `configVersion` with the core's `assign` |
-| E7   | `E7`: see below                                                                                                                                                                                                                |
+| Rule | Test (`tests/runtime/exposure.test.ts`)                                                                                                                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1   | `E1`: a property test over random states, ids and options against an independent oracle                                                                                                                                                     |
+| E2   | `E2`: one test each for nothing live, not served, invalid id, forced view, an unresolved force                                                                                                                                              |
+| E3   | `E3`: a property test over repeated calls; the key survives a payload fix (new revision and `configVersion`)                                                                                                                                |
+| E4   | `E4`: a throw, a rejection, hostile thenables, a throwing logger; the message is asserted absent from every output                                                                                                                          |
+| E5   | `E5`: the console warning with no logger, the logger when given, no warning when `onExposure` is set                                                                                                                                        |
+| E6   | `E6`: every case of the published `tests/conformance/assignment-vectors.json` is served through `getVariation`; the arm and bucket are rebuilt from the event and the stored bytes at `configVersion` with the reference in `tests/helpers` |
+| E7   | `E7`: see below                                                                                                                                                                                                                             |
 
 **How E7 is measured.** For the duration of a batch the test wraps `Map.prototype.set`, `Set.prototype.add`
 and `Array.prototype.push` and notes every receiver. After two batches of 50,000 distinct ids it asserts
@@ -719,8 +737,8 @@ refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVER
   in the stored document, servable or not.
 - **`validate` differing between two `getInstance` calls** is not a mismatch: the first one stays.
 - **After `close`**, `getInstance`, `getVariation` and the listings keep working on the last snapshot.
-- **`getVariation` result**: a frozen object `{ data, variation, experiment }`, plus `forced: true` only
-  on a forced view (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
+- **`getVariation` result**: a frozen object `{ data, variation, experiment }`, shared per arm and language until the next
+  refresh. A forced view makes a new one, with `forced: true` (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
 - **A request-path line is delivered in a microtask**, with the rate limit decided at once, so a muted line is dropped before the microtask is scheduled.
 - **A force ignores the id**; a locale still applies to it.
 - **What cannot be forced**: an experiment not on the instance (archived ones are not held), one that
