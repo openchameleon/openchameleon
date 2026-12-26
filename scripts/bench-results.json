@@ -1,6 +1,5 @@
 {
-  "date": "2026-12-26",
-  "commit": "54cf71c",
+  "date": "2026-12-25",
   "node": "24.22.3",
   "cpu": "Apple M3 Pro",
   "calls": [
@@ -43,6 +42,6 @@
   "instances": {
     "startMs": 71,
     "refreshMs": 35.8,
-    "heapKb": 41
+    "heapKb": 49
   }
 }

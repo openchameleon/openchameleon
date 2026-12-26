@@ -65,7 +65,7 @@ Figure — where the numbers go
   pnpm bench ─► build ─► create 250 instances in a temporary folder ─► time each case
                                         │
                                         ▼
-                         scripts/bench-results.json   (date, commit, Node, CPU, calls per second,
+                         scripts/bench-results.json   (date, Node, CPU, calls per second,
                                         │              start and refresh time, heap per instance)
                                         ▼
                   the tables between the bench markers in
@@ -80,12 +80,13 @@ writes only those three files and a temporary folder that it removes.
 Each case is the best of five rounds of 300,000 calls after a warm-up, on one instance and in turn
 over 250. The ids are made before timing. Start is the median of five `create()` calls, a refresh the
 median time from the listing to `onRefresh`, and heap per instance what the runtime holds after one
-call to each instance, less the callers' default objects.
+call to each instance, its frozen copies of the defaults included.
 
 | Message                                             | Meaning                                | What to do                       |
 | --------------------------------------------------- | -------------------------------------- | -------------------------------- |
 | `<file>: the table differs from bench-results.json` | a table or the JSON was edited by hand | run `pnpm bench` and commit both |
 | `<file>: the bench markers are missing`             | a marker comment was removed           | put the two comments back        |
+| `bench: cannot read scripts/bench-results.json`     | the file is missing or is not JSON     | restore it, or run `pnpm bench`  |
 | `run it with node --expose-gc`                      | measuring needs to force a collection  | use `pnpm bench`                 |
 
 ## api-surface.cjs

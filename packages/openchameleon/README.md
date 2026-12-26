@@ -234,7 +234,7 @@ it costs is in [limits and scale](https://github.com/openchameleon/openchameleon
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-26 at commit `54cf71c`, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
@@ -250,7 +250,7 @@ Measured on 2026-12-26 at commit `54cf71c`, Node 24.22.3, Apple M3 Pro, one core
 | ------------------------------------- | -------: |
 | Start: `create()` over a local folder |    71 ms |
 | One refresh with nothing changed      |  35.8 ms |
-| Heap held per instance                |    41 KB |
+| Heap held per instance                |    49 KB |
 
 <!-- bench:end -->
 

@@ -2,7 +2,6 @@
 //   node --expose-gc scripts/bench.mjs   measure, write bench-results.json, rewrite the tables
 //   node scripts/bench.mjs --check       fail when a table differs from bench-results.json
 // The check times nothing. See README.md beside this file.
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,9 +27,9 @@ function render(results) {
     )
     return [line(rows[0]), `| ${rule.join(' | ')} |`, ...rows.slice(1).map((row) => line(row))]
   }
-  const { node, cpu, date, commit, calls, instances } = results
+  const { node, cpu, date, calls, instances } = results
   return [
-    `Measured on ${date} at commit \`${commit}\`, Node ${node}, ${cpu}, one core, in memory.`,
+    `Measured on ${date}, Node ${node}, ${cpu}, one core, in memory.`,
     '',
     ...table([
       ['`getVariation` calls per second', '1 instance', '250 instances'],
@@ -55,8 +54,17 @@ function withTable(path, block) {
   return `${text.slice(0, from + BEGIN.length)}\n\n${block}\n\n${text.slice(to)}`
 }
 
+function readResults() {
+  try {
+    return JSON.parse(readFileSync(RESULTS, 'utf8'))
+  } catch (error) {
+    console.error(`bench: cannot read scripts/bench-results.json (${error.code ?? error.name})`)
+    process.exit(1)
+  }
+}
+
 function check() {
-  const block = render(JSON.parse(readFileSync(RESULTS, 'utf8')))
+  const block = render(readResults())
   const stale = TABLES.filter((path) => withTable(path, block) !== readFileSync(at(path), 'utf8'))
   for (const path of stale) console.error(`${path}: the table differs from bench-results.json`)
   if (stale.length > 0) process.exit(1)
@@ -140,12 +148,7 @@ async function measure() {
   const runtime = await create()
   const held = instancesOf(runtime)
   for (const instance of held) instance.getVariation('warm')
-  // The default objects belong to the caller, so they are taken out of the library's share.
-  const defaultsBefore = heap()
-  const defaults = Array.from({ length: INSTANCES }, (_, i) => data('classic', i))
-  const defaultsBytes = heap() - defaultsBefore
-  const heapKb = Math.round((defaultsBefore - before - defaultsBytes) / INSTANCES / 1024)
-  if (defaults.length !== INSTANCES) throw new Error('unreachable')
+  const heapKb = Math.round((heap() - before) / INSTANCES / 1024)
 
   const refreshes = []
   let listed = 0
@@ -194,10 +197,9 @@ async function measure() {
   await Promise.all([runtime, withoutExposure, drafts].map((held) => held.close()))
   rmSync(dir, { recursive: true })
 
-  const git = (...args) => execFileSync('git', args, { cwd: at('.'), encoding: 'utf8' }).trim()
   const results = {
-    date: new Date().toISOString().slice(0, 10),
-    commit: git('rev-parse', '--short', 'HEAD'),
+    // The local date, as YYYY-MM-DD.
+    date: new Date().toLocaleDateString('en-CA'),
     node: process.versions.node,
     cpu: cpus()[0].model,
     calls,
