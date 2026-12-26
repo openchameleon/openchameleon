@@ -11,7 +11,7 @@
  * npm registry for third-party dependencies.
  * Exit 0 on success, 1 on any failure. See README.md in this folder.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -44,6 +44,13 @@ export function entriesOf(name, pkg) {
     })
 }
 
+/** `pnpm` and `npm` are `.cmd` files on Windows, which Node starts only through a shell. */
+function runTool(command, args, options) {
+  if (process.platform !== 'win32') return spawnSync(command, args, options)
+  const line = [command, ...args.map((arg) => `"${arg}"`)].join(' ')
+  return spawnSync(line, { ...options, shell: true })
+}
+
 /** Run the check; returns a list of failure messages (empty on success). */
 export function installCheck(root) {
   const failures = []
@@ -58,9 +65,11 @@ export function installCheck(root) {
     mkdirSync(packs)
     mkdirSync(app)
     for (const { dir } of packages) {
-      try {
-        execFileSync('pnpm', ['pack', '--pack-destination', packs], { cwd: dir, stdio: 'pipe' })
-      } catch {
+      const pack = runTool('pnpm', ['pack', '--pack-destination', packs], {
+        cwd: dir,
+        stdio: 'pipe',
+      })
+      if (pack.status !== 0) {
         failures.push(`pnpm pack failed in ${dir.slice(resolve(root).length + 1)}`)
       }
     }
@@ -87,7 +96,7 @@ export function installCheck(root) {
         overrides: deps,
       }),
     )
-    const npm = spawnSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], {
+    const npm = runTool('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], {
       cwd: app,
       encoding: 'utf8',
     })
