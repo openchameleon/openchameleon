@@ -1,4 +1,4 @@
-import { ALGORITHM_VERSION } from '@/core/assign.js'
+import { ALGORITHM_VERSION } from '@/core/bucket.js'
 import { bucketFor } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges, resolveVariation } from '@/core/splits.js'

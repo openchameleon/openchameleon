@@ -1,6 +1,9 @@
 import { murmur3_32, murmur3_32Ascii } from './hash.js'
 import { N_BUCKETS } from './splits.js'
 
+/** The only assignment algorithm version this library implements. */
+export const ALGORITHM_VERSION = 2
+
 /** The most UTF-8 bytes an id may hold. */
 export const MAX_ID_BYTES = 256
 

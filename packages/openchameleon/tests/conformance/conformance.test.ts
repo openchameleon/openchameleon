@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, assign } from '@/core/assign.js'
-import { normalizeId, placeId } from '@/core/bucket.js'
+import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, normalizeId, placeId } from '@/core/bucket.js'
 import { murmur3_32, murmur3_32Ascii } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
 import { serve } from '@/runtime/serve.js'
@@ -9,6 +8,7 @@ import { compileInstance } from '@/runtime/snapshot.js'
 import type { SnapshotEntry } from '@/runtime/snapshot.js'
 import { armCounts, goodnessOfFit, independence } from '../helpers/chi-square.js'
 import { ALGORITHM_VERSION, SPEC_VERSION, generateVectorsText } from './generate.js'
+import { referenceAssign } from '../helpers/reference-assign.js'
 import { runVectors } from './runner.js'
 import type { Implementation, VectorsFile } from './runner.js'
 
@@ -31,26 +31,6 @@ interface Variant {
   signed?: boolean
   numberText?: (n: number) => string
   inclusiveEnd?: boolean
-}
-
-/**
- * The public `assign()`, which decides the bucket and the arm by the same rule as a request. The digest
- * is not part of its result, so it is computed from the same bytes to compare with the file.
- */
-function library(): Implementation {
-  return (id, seed, arms, splits) => {
-    const result = assign(id, {
-      seed,
-      algorithmVersion: CORE_ALGORITHM_VERSION,
-      table: countsToRanges(arms, splits),
-    })
-    if (result.kind === 'invalid') return 'invalid'
-    const normalized = normalizeId(id)
-    if (!normalized.ok) throw new Error('assign accepted an id the id rule refuses')
-    const digest = murmur3_32(encoder.encode(normalized.id), seed)
-    const variation = result.kind === 'assigned' ? result.variation : 'unassigned'
-    return { digest, bucket: result.bucket, variation }
-  }
 }
 
 /**
@@ -205,12 +185,12 @@ describe('the conformance vectors file', () => {
 })
 
 describe('our implementation against the vectors', () => {
-  it('assign(), the public function, passes every case and refuses every invalid id', () => {
-    expect(runVectors(file, library())).toEqual([])
-  })
-
   it('getVariation, the path a request takes, passes every case and refuses every invalid id', () => {
     expect(runVectors(file, served())).toEqual([])
+  })
+
+  it('the reference other tests compare with passes too', () => {
+    expect(runVectors(file, referenceAssign)).toEqual([])
   })
 
   it('the reference the mutants change passes too, so each mutant differs in one place only', () => {
@@ -297,7 +277,6 @@ describe('the published uniformity bound', () => {
       : ['control', ...splits.slice(1).map((_, i) => `variant-${i + 1}`)]
   const table = (seed: number, splits: readonly number[]) => ({
     seed,
-    algorithmVersion: 2,
     table: countsToRanges(armsFor(splits), splits),
   })
   const critical = (df: number) => block.criticalValues[String(df)] as number

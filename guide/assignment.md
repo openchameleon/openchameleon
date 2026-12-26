@@ -24,7 +24,7 @@
 
 ## The algorithm in one picture
 
-Derived from `bucketFor` and `assign` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
+Derived from `bucketFor` and `countsToRanges` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
 vector case (measured by running the vectors):
 
 ```
@@ -197,7 +197,7 @@ experiment.
 Pseudocode of everything a port needs (the order is the order of the checks):
 
 ```text
-assign(id, seed, arms, counts):
+variation_for(id, seed, arms, counts):
     text = idToString(id)                 # the id rule above; invalid -> refuse and stop
     digest = murmur3_x86_32(utf8(text), seed)           # unsigned
     bucket = (digest * 10000) >> 32                     # 64-bit product

@@ -105,7 +105,7 @@ document. Under `serve-defaults`, `create` serves what it can.
   possibly none. An instance that loads later appears in `onRefresh`'s `changed`, if the refresh
   that read it read every document it needed.
 - What the request path reads for an instance that is not loaded is the empty view of an instance
-  with no document: it answers the default passed to `getInstance`, `assign` is never reached and no
+  with no document: it answers the default passed to `getInstance`, no id is placed and no
   exposure can be recorded. `force` throws `FORCE_UNRESOLVED`.
 - Until the store has been listed, a write through a management handle reaches the store and its copy
   is kept for the synchronous listings, but is not served.
@@ -580,15 +580,15 @@ drop repeats.
 **When `onExposure` is missing** (absent, `null` or any value that is not a function), one `EXPOSURES_NOT_RECORDED` warning is written at startup, to the
 logger or to the console when there is none, and to `onError`; nothing is recorded.
 
-| Rule | Test (`tests/runtime/exposure.test.ts`)                                                                                                                                                                                        |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| E1   | `E1`: a property test over random states, ids and options against an independent oracle                                                                                                                                        |
-| E2   | `E2`: one test each for nothing live, not served, invalid id, forced view, an unresolved force                                                                                                                                 |
-| E3   | `E3`: a property test over repeated calls; the key survives a payload fix (new revision and `configVersion`)                                                                                                                   |
-| E4   | `E4`: a throw, a rejection, hostile thenables, a throwing logger; the message is asserted absent from every output                                                                                                             |
-| E5   | `E5`: the console warning with no logger, the logger when given, no warning when `onExposure` is set                                                                                                                           |
-| E6   | `E6`: every case of the published `tests/conformance/assignment-vectors.json` is served through `getVariation`; the arm and bucket are rebuilt from the event and the stored bytes at `configVersion` with the core's `assign` |
-| E7   | `E7`: see below                                                                                                                                                                                                                |
+| Rule | Test (`tests/runtime/exposure.test.ts`)                                                                                                                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1   | `E1`: a property test over random states, ids and options against an independent oracle                                                                                                                                                     |
+| E2   | `E2`: one test each for nothing live, not served, invalid id, forced view, an unresolved force                                                                                                                                              |
+| E3   | `E3`: a property test over repeated calls; the key survives a payload fix (new revision and `configVersion`)                                                                                                                                |
+| E4   | `E4`: a throw, a rejection, hostile thenables, a throwing logger; the message is asserted absent from every output                                                                                                                          |
+| E5   | `E5`: the console warning with no logger, the logger when given, no warning when `onExposure` is set                                                                                                                                        |
+| E6   | `E6`: every case of the published `tests/conformance/assignment-vectors.json` is served through `getVariation`; the arm and bucket are rebuilt from the event and the stored bytes at `configVersion` with the reference in `tests/helpers` |
+| E7   | `E7`: see below                                                                                                                                                                                                                             |
 
 **How E7 is measured.** For the duration of a batch the test wraps `Map.prototype.set`, `Set.prototype.add`
 and `Array.prototype.push` and notes every receiver. After two batches of 50,000 distinct ids it asserts
