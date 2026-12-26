@@ -3,7 +3,6 @@ import { OpenChameleon, ValidationError } from 'openchameleon'
 import type { Instance, JsonValue } from 'openchameleon'
 import { instanceKey } from 'openchameleon/adapter-kit'
 import { scratchStore } from '../scratch-store.js'
-import { equalSplits } from './equal-splits.js'
 import { SILENT } from './silent.js'
 import type { ConvertedExperiment } from './convert.js'
 
@@ -44,6 +43,13 @@ class LifecycleFailed extends Error {
   constructor(readonly oldKey: string) {
     super('a lifecycle call on the throwaway copy was refused')
   }
+}
+
+/** Whole-number percentages for `arms` arms, the extra points going to the first arms. */
+function equalSplits(arms: number): number[] {
+  const each = Math.floor(100 / arms)
+  const extra = 100 - each * arms
+  return Array.from({ length: arms }, (_, i) => each + (i < extra ? 1 : 0))
 }
 
 /** The history `change` strings a planned experiment must end up with, in order. */

@@ -1,10 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { JsonValue } from 'openchameleon'
+import { isTree } from './old-json.js'
 
 type Tree = { readonly [key: string]: JsonValue }
-
-const isTree = (value: JsonValue): value is Tree =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** The overlay that serves `base` as it is: nothing to merge into an object, else the value again. */
 export function unchanged(base: JsonValue): JsonValue {
@@ -14,8 +12,8 @@ export function unchanged(base: JsonValue): JsonValue {
 /** `overlay` merged over `base` by the library's rule, for what has to be looked at here. */
 export function mergedOver(base: JsonValue, overlay: JsonValue): JsonValue {
   if (!isTree(base) || !isTree(overlay)) return overlay
-  const entries = new Map<string, JsonValue>(Object.entries(base))
-  for (const [key, value] of Object.entries(overlay)) {
+  const entries = new Map<string, JsonValue>(Object.entries(base as Tree))
+  for (const [key, value] of Object.entries(overlay as Tree)) {
     const under = entries.get(key)
     entries.set(key, under === undefined ? value : mergedOver(under, value))
   }
@@ -31,12 +29,12 @@ export function overlayFor(base: JsonValue, served: JsonValue): JsonValue | unde
   if (!isTree(base) || !isTree(served)) return isTree(base) ? served : structuredClone(served)
   if (Object.keys(base).some((key) => !Object.hasOwn(served, key))) return undefined
   const overlay: [string, JsonValue][] = []
-  for (const [key, value] of Object.entries(served)) {
+  for (const [key, value] of Object.entries(served as Tree)) {
     if (!Object.hasOwn(base, key)) {
       overlay.push([key, value])
       continue
     }
-    const under = base[key] as JsonValue
+    const under = (base as Tree)[key] as JsonValue
     if (isDeepStrictEqual(under, value)) continue
     const inner = overlayFor(under, value)
     if (inner === undefined) return undefined

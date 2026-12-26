@@ -1,4 +1,5 @@
 import type { JsonValue } from 'openchameleon'
+import { isTree } from './old-json.js'
 
 /** One arm of an old experiment: the control or a variation. */
 export interface OldArm {
@@ -69,9 +70,6 @@ export interface OldInstance {
 }
 
 type Tree = Record<string, unknown>
-
-const isTree = (value: unknown): value is Tree =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Text or a number the old library accepted as a name or an id, as text; `undefined` when it is neither. */
 function textOf(value: unknown): string | undefined {
