@@ -55,7 +55,8 @@ test('a tracked file or link with a pointer fails; a clean one and a deleted one
   writeFileSync(join(root, 'AGENTS.md'), `see ${FOLDER}/${PLANNING_DOC} for the plan`)
   writeFileSync(join(root, 'README.md'), 'plain words, nothing to follow')
   writeFileSync(join(root, 'deleted.md'), 'deleted below, and not staged')
-  symlinkSync(`${FOLDER}/${PLANNING_DOC}`, join(root, 'dangling'))
+  const links = process.platform !== 'win32' // making one there can need a privilege
+  if (links) symlinkSync(`${FOLDER}/${PLANNING_DOC}`, join(root, 'dangling'))
   const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   for (const args of [
     ['init', '-q'],
@@ -67,6 +68,6 @@ test('a tracked file or link with a pointer fails; a clean one and a deleted one
   rmSync(join(root, 'deleted.md'))
   assert.deepEqual(
     scanTracked(root, []).map((h) => h.f),
-    ['AGENTS.md', 'dangling'],
+    links ? ['AGENTS.md', 'dangling'] : ['AGENTS.md'],
   )
 })

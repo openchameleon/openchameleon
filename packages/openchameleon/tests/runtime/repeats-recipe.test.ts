@@ -16,7 +16,7 @@ const LIBRARY = new URL('../../src/index.ts', import.meta.url).href
 
 let folder: string
 let send: ReturnType<typeof vi.fn<(event: ExposureEvent) => Promise<void>>>
-let shared: Map<string, string>
+let shared: Map<string, number> // each key with its time to live, in seconds
 let sharedIsDown: boolean
 let started: Chameleon[]
 
@@ -32,8 +32,8 @@ beforeEach(async () => {
   }
   vi.stubGlobal('analytics', { send })
   vi.stubGlobal('redis', {
-    get: (key: string) => answer(() => shared.get(key) ?? null),
-    set: (key: string, value: string) => answer(() => shared.set(key, value)),
+    get: (key: string) => answer(() => (shared.has(key) ? '1' : null)),
+    set: (key: string, _value: string, { EX }: { EX: number }) => answer(() => shared.set(key, EX)),
   })
 })
 
@@ -44,9 +44,9 @@ afterEach(async () => {
 })
 
 /** Starts the recipe, as a new process would, and returns what serves one user and waits for the callback. */
-async function start(recipe: number): Promise<(id: string) => Promise<void>> {
+async function start(recipe: number): Promise<(id: string, name?: string) => Promise<void>> {
   const adapter = controlledAdapter()
-  await adapter.put('paywall', doc({ state: 'live' }))
+  for (const name of ['paywall', 'checkout']) await adapter.put(name, doc({ state: 'live' }))
   vi.stubGlobal('s3', () => adapter)
   const block = tsBlocksUnder(await readFile(GUIDE, 'utf8'), 'Drop repeated exposures')[recipe]
   if (block === undefined) throw new Error('the guide no longer prints this recipe')
@@ -61,11 +61,8 @@ async function start(recipe: number): Promise<(id: string) => Promise<void>> {
     chameleon: Chameleon
   }
   started.push(chameleon)
-  const instance = chameleon.getInstance('paywall', {
-    default: { layout: 'classic', trialDays: 7 },
-  })
-  return async (id) => {
-    instance.getVariation(id)
+  return async (id, name = 'paywall') => {
+    chameleon.getInstance(name, { default: { layout: 'classic', trialDays: 7 } }).getVariation(id)
     await new Promise((resolve) => setImmediate(resolve)) // every promise of the callback has settled
   }
 }
@@ -80,6 +77,12 @@ describe.each([
     expect(send.mock.calls.map(([event]) => event.unitId)).toEqual(['user-1', 'user-2'])
   })
 
+  it('sends a user once for each experiment they are in', async () => {
+    const serve = await start(recipe)
+    for (const name of ['paywall', 'checkout', 'paywall']) await serve('user-1', name)
+    expect(send.mock.calls.map(([event]) => event.instance)).toEqual(['paywall', 'checkout'])
+  })
+
   it('sends again after a send that failed: nothing was marked', async () => {
     const serve = await start(recipe)
     send.mockRejectedValueOnce(new Error('analytics is down'))
@@ -89,11 +92,12 @@ describe.each([
 })
 
 describe('the recipe that drops repeats in a shared store', () => {
-  it('sends a user once for two servers', async () => {
+  it('sends a user once in 24 hours for two servers', async () => {
     const [first, second] = [await start(1), await start(1)]
     await first('user-1')
     await second('user-1')
     expect(send).toHaveBeenCalledTimes(1)
+    expect([...shared.values()]).toEqual([24 * 60 * 60])
   })
 
   it('sends every exposure while the shared store is down', async () => {
