@@ -47,6 +47,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Fixed
 
+- `openchameleon validate` no longer counts the payloads of a `continueFrom` file twice against the size limits.
+- `DOCUMENT_TOO_LARGE` says the way out when not even archiving fits and that the CLI is capped at 1 MiB, and the messages for a store, instance or experiment that is not found say what to check.
 - **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
 - The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for up to half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
 - `openchameleon update` no longer writes a change and then ends with an unexpected error, when a long payload loses a key named like a built-in method (`toString`).
@@ -66,7 +68,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 2. Save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which includes the payloads) or a copy of the file, and keep it.
 3. Move each 0.2.0 document out of the store's folder. Servers still on 0.2.0 then serve their defaults; the new version would not start while one is there.
 4. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
-5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, so if one ran on 0.2.0, create a new name with `continueFrom` the imported one and activate that. `continueFrom` cannot reach an experiment in a 0.2.0 document.
+5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, and a live one arrives live, so if it ran on 0.2.0, create a new name with `continueFrom` the imported one and `openchameleon swap <instance> <imported> <new>`. Do the import, the create and the swap before the 0.3.0 servers start: exposures of the imported name carry the 0.2.0 keys, and your analytics would drop them. `continueFrom` cannot reach an experiment in a 0.2.0 document.
 
 ## [0.2.0] — 2026-12-08
 
