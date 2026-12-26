@@ -31,10 +31,11 @@ The library itself never reads old data, and nothing here is reachable from it.
  readOldStore(source) ◄───────────────────────────────────────────────────────────────────────────────┘
    │  <folder>/index.json (+ archive.json) ─► readOldInstance ─► OldInstance { seed, experiments, unreadable }
    ▼
+ readOldLive(source) ─► the old side of the proof, read apart from the converter
  PLAN, for every instance, before any write (--skip leaves one out):
    convertInstance ─► names, arms, overlays, planHistory, oldCounts + the instance seed
    buildDocument ───► the library on a throwaway store; seed, counts and times put in; opened again
-   checkPayloads ───► (live) every arm, base and stored locales: old served payload = new?
+   prove ───────────► (live) seed, 10,000 positions, every arm's base and old locales: old = new?
    ─► blockers: a live experiment that cannot be carried
  CHECK (--check-ids): checkIds ─► old arithmetic (old-assign) against the real getVariation, id by id
    │
@@ -65,7 +66,7 @@ falsy payload was served as nothing, so the app used its default.
 Verified in the extracted `aws-chameleon@2.0.4` source (public npm code, read only, never run):
 
 ```text
- <bucket>/index.json                                  the bucket's own index: { activeInstances: [...] }   not read
+ <bucket>/index.json                                  the bucket's own index: { activeInstances: [...] }   required
  <bucket>/<instance>/index.json                       main index of one instance (read)
  <bucket>/<instance>/archive.json                     { instanceName, experiments: { 'name-id': record } } (read when present)
  <bucket>/<instance>/<name>-<id>/<variation>-<id>.json   one payload per arm; repeats the index                not read
@@ -84,23 +85,73 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 
 ## The files
 
-| File              | Does                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `source.ts`       | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file)   |
-| `s3-source.ts`    | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes      |
-| `read-old.ts`     | `readOldStore`: finds the `<folder>/index.json` files, reads them and `archive.json`, notes what could not be read |
-| `old-format.ts`   | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked        |
-| `keys.ts`         | `toKey` and `uniqueKey`: the one key rule                                                                          |
-| `translations.ts` | `parsePath` and `pathsToOverlay`: an old path map to an overlay                                                    |
-| `history-plan.ts` | `planHistory`: the entries and times of an imported experiment's history, and what was not carried                 |
-| `counts.ts`       | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                      |
-| `convert.ts`      | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance             |
-| `equal-splits.ts` | the placeholder percentages `createExperiment` is given before the old counts replace them                         |
-| `build.ts`        | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again with the library  |
-| `old-assign.ts`   | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library      |
-| `verify.ts`       | `checkPayloads` and `checkIds`: old against the real `getVariation`, on a copy of the document                     |
-| `silent.ts`       | a logger that says nothing, for libraries opened on throwaway copies                                               |
-| `report.ts`       | the report types, `reportText`, `mapJson`, `mapCsv`                                                                |
+| File                | Does                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `source.ts`         | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file) |
+| `s3-source.ts`      | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes    |
+| `old-json.ts`       | one old file as parsed JSON or why not; the root index's `activeInstances`                                       |
+| `read-old.ts`       | `readOldStore`: every instance, and every one that should be there and is not                                    |
+| `old-format.ts`     | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked      |
+| `keys.ts`           | `toKey` and `uniqueKey`: the one key rule                                                                        |
+| `locale-tag.ts`     | a tag in the form the library matches on (`_` read as `-`)                                                       |
+| `translations.ts`   | `overlayFor`: the smallest overlay that gives a served payload again                                             |
+| `history-plan.ts`   | `planHistory`: the entries and times of an imported experiment's history, and what was not carried               |
+| `counts.ts`         | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                    |
+| `convert.ts`        | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance           |
+| `equal-splits.ts`   | the placeholder percentages `createExperiment` is given before the old counts replace them                       |
+| `build.ts`          | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                 |
+| `shape-mismatch.ts` | the first place a payload leaves the default's shape: a path and two kinds, never a value                        |
+| `old-live.ts`       | the proof's old side: what each instance served, from the old JSON alone                                         |
+| `old-assign.ts`     | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library    |
+| `verify.ts`         | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy               |
+| `silent.ts`         | a logger that says nothing, for libraries opened on throwaway copies                                             |
+| `report.ts`         | the report types, `reportText`, `mapJson`, `mapCsv`                                                              |
+
+## The proof
+
+```text
+ old store JSON ──► readOldLive: seed, arms in order, table, served translations ─┐
+                                                                                  ├─► prove ─► same? ─► may write
+ finished document bytes ──► opened with the library (getVariation, force) ───────┘
+   1. old seed >>> 0 = the document's seed
+   2. one id for each of the 10,000 positions: old arithmetic arm = getVariation arm
+   3. every arm, base and every old locale tag: served payload deep-equal to the old one
+```
+
+Both libraries hash an id and scale it to 10,000 positions the same way, so 1 and 2 give the same arm for every text id
+of 1 to 256 bytes. Each old live experiment, counted from the old store, is proven, left out with `--skip`, or named by
+a blocker. The one difference accepted in 3 is a tag that is the same locale as one the arm was translated for
+(`en-US` beside `en-us`): it now gets that translation.
+
+## Every blocker
+
+Nothing is written while there is one. The way forward that always works: copy the old bucket to a folder (on a disk
+that keeps upper and lower case), edit the copy, and import with `--from-dir`; the live store stays untouched. Any
+instance can be left out on purpose with `--skip`.
+
+| Code                      | When it happens                                                                | The operator sees                          | What to do                                                        |
+| ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------- |
+| `INSTANCE_MISSING`        | listed as live in the root index, or files left, with no `index.json`          | the instance, "the copy is incomplete"     | copy the whole bucket again onto a disk that keeps case           |
+| `INDEX_UNREADABLE`        | `index.json` not UTF-8 JSON, not an instance, another instance's, over 32 MiB  | the instance and which                     | repair or restore it in a copy                                    |
+| `ARCHIVE_UNREADABLE`      | `archive.json` not UTF-8 JSON, without experiments, over 32 MiB                | the file and why                           | repair it, or remove it from the copy to go on without it         |
+| `EXPERIMENT_UNREADABLE`   | the live record lacks the old format's fields                                  | the `name-id`                              | repair the record in a copy                                       |
+| `SEED_NOT_CARRIED`        | `hashSeed` is not a number                                                     | the experiment                             | stop it in the old library and start a new one                    |
+| `SPLITS_NOT_CARRIED`      | the table does not sum to 100 or is not whole numbers                          | the experiment and why                     | the same                                                          |
+| `NO_DEFAULT`              | `--defaults` has no entry                                                      | the instance                               | add it                                                            |
+| `INVALID_PAYLOAD`         | a payload, or an overlay merged over it, is not the default's shape or refused | arm, locale, first differing path, 2 kinds | change the default, or `validate` in code and `--custom-validate` |
+| `LOCALES_COLLIDE`         | two tags of one arm are one locale and served different payloads               | both tags and the arm                      | keep one, or make them the same, in a copy                        |
+| `PAYLOAD_DIFFERS`         | the new document would serve another payload                                   | arm and locale                             | change that payload or translation in a copy                      |
+| `EXPERIMENT_EXISTS`       | the target holds a different experiment under the name                         | the experiment                             | import into an empty prefix, or remove it from the target         |
+| `ANOTHER_EXPERIMENT_LIVE` | the target instance already has a live experiment                              | the experiment                             | deactivate it in the target                                       |
+| `ASSIGNMENT_DIFFERS`      | the seed or a position differs: a defect of the import                         | how many positions                         | do not apply; report it                                           |
+| `LIVE_NOT_PROVEN`         | the old store served something the import did not prove: a defect              | the instance                               | the same                                                          |
+| a library code            | the library refuses the document in the target (`INVALID_DOCUMENT` and so on)  | the library's message                      | fix the target                                                    |
+
+Errors, not blockers (exit 1, nothing written): no readable root `index.json`, or no instance ("the folder, bucket or
+prefix is wrong, or the copy is incomplete"); a `--check-ids` file that is UTF-16 or holds NUL bytes.
+
+What the import cannot see: an instance that was never live and is missing whole from a copy, and a change made to the
+old store after it was read.
 
 ## Key rules and conversion rules
 
@@ -110,8 +161,8 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 - **Collisions (`uniqueKey`).** The first name to ask keeps the plain key; later ones get `-2`, `-3`... (the plain key
   is cut to leave room, so a key never passes 64 characters). Instances ask in folder order, experiments in the order of
   their old `name-id` strings, arms in their old order, so one bucket always gives one answer.
-- **Seed.** The instance's `hashSeed`, copied to every experiment; 1 when absent; refused when it is not a whole
-  number from 0 to 4,294,967,295. It is read, never recomputed from the name.
+- **Seed.** The instance's `hashSeed`, copied to every experiment as `seed >>> 0`, the 32-bit value the old hash used
+  for any number; 1 when absent; refused when it is not a number. It is read, never recomputed from the name.
 - **Counts.** `oldCounts` follows the old floating-point running bound: an arm's run ends at
   `min(9999, floor(bound)) + 1`, never before the previous end, and its count is the difference.
 
@@ -121,15 +172,14 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
  [50,40]    bounds 5000, 9000      ends 5001, 9001          999 positions had no arm: refused
 ```
 
-- **Overlays.** Objects down to the first array stay objects, the first array is taken whole from a clone of the payload
-  with the translations applied. A path is walked through own properties only, never `__proto__`, `constructor` or
-  `prototype`. A path that does not resolve, a value that is not text or an array of text, and a tag that is not a
-  well-formed locale are counted and left out. Missing locales are filled with `{}` so the arms cover the same set.
-  Tags are stored canonical (`en-us` becomes `en-US`; two tags for one locale keep the first). **Serving is not identical
-  to the old library's:** it matched the requested locale string to a stored tag exactly (`es-MX` with only `es` stored
-  got the base payload); the new library compares canonical tags and falls back from a region to its language
-  (`es-MX` gets the `es` overlay). The library is not changed for this; `convertInstance` adds a note per instance
-  listing the tags that are not canonical or have no region.
+- **Overlays.** Taken from `translatedVariationsMap[arm][locale].data`, what the old library served: the smallest
+  overlay that merged over the arm's payload gives it again (`overlayFor`). Left out and reported: a payload that lacks
+  a key the base has, a tag that is not well-formed, and texts with no finished translation (never served). An arm with
+  no translation for a locale another arm has gets an overlay that gives its own payload. Two tags that are one locale
+  are merged when their payloads are equal and refused (`LOCALES_COLLIDE`) when not. **Serving differs** for requests the
+  old library did not match exactly: `es-MX` with only `es` stored now gets `es`, `en_US` is `en-US`; `convertInstance`
+  notes the tags concerned per instance. A request with `locale: undefined` or `null` got nothing from the old library
+  and now gets the arm.
 - **History.** `create` at `createdAt`; per live span `activate`/`deactivate`; per archived span `archive`/`unarchive`;
   events sorted by time (ties in the order added), each checked against the lifecycle's state table and dropped with a
   note when it does not fit; a span left open on an experiment that is not live (or not archived) is dropped. The one
@@ -138,10 +188,8 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
   the import is not carried. A draft that was archived and unarchived arrives stopped, which the lifecycle makes of an
   unarchived experiment, and says so. Times the format cannot hold (not a finite number, before 1970, after year 9999)
   are not carried.
-- **Nothing by halves.** A blocker is a live experiment that cannot be carried: seed, table, unreadable record or index,
-  no default, a refusal by the library, a payload that would differ, a different experiment under its name, or another
-  live experiment in the target instance. With one, nothing is written. A stopped, draft or archived experiment that
-  cannot be carried is reported and left out.
+- **Nothing by halves.** With a [blocker](#every-blocker), nothing is written. A stopped, draft or archived experiment
+  that cannot be carried is reported and left out.
 - **Safe to run again.** An experiment the target holds exactly as planned (times that are the import's own aside) is
   `alreadyImported`.
 
@@ -149,7 +197,7 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 
 ```text
  existing bytes (from the target)?  ──► OpenChameleon.manage(...) on a scratch copy: invalid = the instance is skipped
- fresh scratch store ──► OpenChameleon.create({ storage }) ──► getInstance(name, { default })
+ fresh scratch store ──► OpenChameleon.create({ storage }) ──► getInstance(name, { default, validate? })
    createExperiment(...) for each, the live one first   ──► names, locales, size, payloads against the default
    activate / deactivate / archive / unarchive, the live one last
  read the scratch document ──► put in: seed, counts, each history entry's `at`
@@ -157,8 +205,9 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
  OpenChameleon.manage(...) on the finished bytes ──► must open, and each new experiment must read back as planned
 ```
 
-The library's public calls cannot say a seed, counts or a past time, so they are put into the document and the
-library opens the finished bytes, applying every rule again. No way to choose a seed was added to the library.
+`validate` is one that accepts anything, and only for an instance named with `--custom-validate`. The library's public
+calls cannot say a seed, counts or a past time, so they are put into the document and the library opens the finished
+bytes, applying every rule again. No way to choose a seed was added to the library.
 
 ## What it stores and where
 
@@ -178,6 +227,7 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
  seed:       17          counts 5001/4999  (50.01/49.99 %)
  overlays:   control.locales.es = { headline: { title: ... }, cta: [ ... ] }   big-button.locales.es = {}
  history:    create@old createdAt, activate@old activatedAt                                        ─► state live
+ proof:      1 live, 1 proven
  check:      100000 ids, 0 in another arm, 0 payloads different; known: arm control es-<a region>
 ```
 
@@ -211,7 +261,8 @@ None. The command runs when a person or a job runs it. A script should treat exi
 
 ## Tests
 
-`tests/import/*.test.ts` (one file per piece; `counts.test.ts` compares the counts with an independent copy of the old
+`tests/commands/import-proof.test.ts` (the converter broken on purpose: seed, counts, payloads, a locale, a lost
+instance, each must stop the run), `tests/import/*.test.ts` (one file per piece; `counts.test.ts` compares the counts with an independent copy of the old
 loop for every 2- and 3-arm table and equal splits of 2 to 100 arms), `tests/commands/import.test.ts` (the command
 through the mocked S3 client with fixtures written in the 2.0.4 format) and `tests/commands/import-keeps-users.test.ts`
 (old-format stores imported, then thousands of ids compared between the old arithmetic and the real `getVariation`,

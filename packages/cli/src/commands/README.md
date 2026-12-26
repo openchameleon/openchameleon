@@ -154,6 +154,8 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
   failed check or an apply that skipped, refused or failed something; 2 for a write that kept conflicting; 4 for a
   store problem. A store problem on the old store aborts the run (exit 4); one reading the target stops it before any
   write; a refused write is reported and the instances after it become `notAttempted`.
+  Every run proves each old live experiment against the finished document; `--custom-validate <old instance>` skips the
+  shape check for an instance whose code passes its own `validate`.
 
 ```text
  plan all instances ─► blockers? ─► check ids ─► differs? ─► write one document at a time ─► check again

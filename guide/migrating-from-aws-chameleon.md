@@ -477,7 +477,7 @@ changed shape, and it is never `null`:
 | `r.experiment_name`                       | `v.experiment`                                                                                |
 | `r.variation_id`, `r.experiment_id`       | gone: names are unique, so names are the ids ([section 5](#5-ids-stored-outside-the-library)) |
 | `if (r)`                                  | `if (v.variation)`                                                                            |
-| `{ locale: null }` dropped the user       | `locale: null` means no locale; the user stays in the experiment and gets the base payload    |
+| `{ locale: null }` or `undefined`: `null` | `null` and `undefined` mean no locale; the user stays in the arm and gets the base payload    |
 
 ```ts
 import type { Chameleon } from 'openchameleon'
@@ -517,7 +517,7 @@ Things that bite when a call site is ported mechanically:
   name, serving any state a server holds and never recording an exposure. See
   [the usage guide](usage.md#do-not-count-staff-and-test-accounts).
 - **`es-MX` now falls back to `es`.** A locale is matched on its canonical tag, then on the language alone,
-  then the base payload. The old library matched the exact string.
+  then the base payload, and an underscore is read as a hyphen (`es_MX`). The old library matched the exact string.
 - **`instanceName`.** The old handle's `instanceName` property is `instance.name` now (verified in code).
 
 ## 5. Ids stored outside the library
@@ -917,7 +917,8 @@ through an array (`cta[0].label`) becomes the whole `cta` array in the overlay. 
 cover the same locales (`LOCALES_INCOMPLETE` otherwise); an overlay of `{}` means "the base payload".
 
 **Which overlay a request gets.** `getVariation(id, { locale })` matches the way the library reads locale tags, not
-by exact string. Verified in the serve code: the requested tag is made canonical (`es-mx` and `es-MX` are the same
+by exact string. Verified in the serve code: the requested tag is made canonical (an underscore is read as a hyphen,
+and `es-mx`, `es_MX` and `es-MX` are the same
 tag, as `Intl.getCanonicalLocales` writes it, and a stored overlay's key is made canonical the same way); the arm's
 overlay for that tag is used if there is one; otherwise, for a tag with a region or script (`es-MX`), the overlay
 for its language alone (`es`); otherwise the arm's base payload. So `es-MX` gets an `es` overlay where the old
@@ -1492,13 +1493,14 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
 2. **Run it as a dry run, with your ids.** Without `--apply` nothing is written to any store; the report lists, per
    instance and experiment, the old name and the new, the state, the seed, counts and shares carried, a status
    (`ready`, `alreadyImported`, `skipped` with the reason, `exists`) and its warnings. Add `--check-ids ids.txt` (one
-   id per line) to compare the old arm and payloads with the new ones; it exits 1 when anything differs. It never
+   id per line, UTF-8) to compare the old arm and payloads with the new ones; it exits 1 when anything differs. It never
    prints a payload, a translation, a default, an old template or an id.
 3. **Read the report and the map.** `--map <path>` writes `<path>.json` and `<path>.csv`
    ([section 5](#5-ids-stored-outside-the-library)); it is written on a dry run too, and it refuses to overwrite an
    existing file. Keep it under version control until the last row that needs it is gone.
 4. **Run it again with `--apply`.** While any live experiment cannot be carried exactly, nothing is written and the
-   report says what to do; `--skip <old instance>` leaves one out on purpose. Each instance's document is created
+   report says what to do; `--skip <old instance>` leaves one out on purpose. To change anything old, copy the bucket
+   to a folder on a disk that keeps upper and lower case, edit the copy and import it with `--from-dir`. Each instance's document is created
    only if it does not exist; when the target already holds one, the new experiments are added after those already in
    it, against the version read, so nothing already there changes. A second run reports `alreadyImported` and
    succeeds; a different experiment under the same name is `exists` and never overwritten. A write that loses to
@@ -1510,13 +1512,22 @@ bucket counts (the equal split when the old library ran one: no table, a table o
 `0`), the state (the live experiment arrives live), translations as overlays, an arm with no translation for a locale another arm
 has gets `{}`, and the history with the old times ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)).
 
+**Proof on every run.** Apart from the converter, the import reads the old store's JSON again and compares it with the
+finished documents: every live experiment keeps the same arm for every text id of 1 to 256 bytes, and every arm the same
+payload for the base and every old locale tag. An instance listed as live and missing from the source, an unreadable
+`archive.json`, or a source with no root `index.json` stops the run.
+
+**Payload shapes.** A payload must have the shape of the default, unless your code passes its own `validate` to
+`getInstance`; say so with `--custom-validate <old instance>`, and then the code must pass it or every user gets the
+default. A changed default is also what users see whenever no experiment is live.
+
 **What it does not carry.** The `template` and `skipTemplateValidation` (the default comes from `--defaults`), the
-ids (the name is the id; they are in the map), `variationsMap`, the variation files and the bucket's own
-`index.json` (they repeat what the instance index holds), any old time the new format cannot hold, the operator of an
-old change, and the arm of an id your code passed as a number. `translatedVariationsMap` is not imported but compared:
-it is what the old library served for a locale, so a live experiment whose new payloads differ from it is refused. Old
-locale tags that are not canonical or have no region are noted per instance, because the new library falls back from a
-region to its language and the old one matched the tag exactly.
+ids (the name is the id; they are in the map), `variationsMap` and the variation files (they repeat what the instance
+index holds), any old time the new format cannot hold, the operator of an old change, the arm of an id your code passed
+as a number or one over 256 bytes, and a locale that had texts but no finished translation, which nobody was served.
+Translations are taken from `translatedVariationsMap`, which is what users were served. Old locale tags that are not
+canonical or have no region are noted per instance, because the new library falls back from a region to its language
+and the old one matched the tag exactly.
 
 **The state each experiment arrives in** (verified in `convert.ts` and `history-plan.ts`):
 

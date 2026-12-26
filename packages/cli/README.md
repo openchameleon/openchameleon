@@ -442,19 +442,20 @@ id where `aws-chameleon` put it. When that cannot be done exactly for any live e
 openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --map migration
 ```
 
-| Flag                    | Meaning                                                                                                                                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--from-bucket <name>`  | The old bucket. Give this or `--from-dir`.                                                                                                                                                       |
-| `--from-prefix <path>`  | Where in the old bucket the instance folders are. Default: the root.                                                                                                                             |
-| `--from-region <name>`  | The old bucket's region. Default: the AWS SDK's choice.                                                                                                                                          |
-| `--from-endpoint <url>` | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                 |
-| `--from-dir <folder>`   | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                   |
-| `--defaults <file>`     | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                    |
-| `--map <path>`          | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                       |
-| `--apply`               | Create the documents. Without it nothing is written anywhere.                                                                                                                                    |
-| `--skip <old instance>` | Leave that instance out on purpose. Repeatable. The report lists what was left out.                                                                                                              |
-| `--check-ids <file>`    | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)). |
-| the usual store flags   | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` records nothing here: the import makes no change of its own.  |
+| Flag                               | Meaning                                                                                                                                                                                                         |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--from-bucket <name>`             | The old bucket. Give this or `--from-dir`.                                                                                                                                                                      |
+| `--from-prefix <path>`             | Where in the old bucket the instance folders are. Default: the root.                                                                                                                                            |
+| `--from-region <name>`             | The old bucket's region. Default: the AWS SDK's choice.                                                                                                                                                         |
+| `--from-endpoint <url>`            | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                                |
+| `--from-dir <folder>`              | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                                  |
+| `--defaults <file>`                | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                                   |
+| `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                                      |
+| `--apply`                          | Create the documents. Without it nothing is written anywhere.                                                                                                                                                   |
+| `--skip <old instance>`            | Leave that instance out on purpose. Repeatable. The report lists what was left out.                                                                                                                             |
+| `--custom-validate <old instance>` | Your code passes its own `validate` to `getInstance` for this instance, so payloads need not have the shape of the default. Repeatable. The code **must** then pass `validate`, or every user gets the default. |
+| `--check-ids <file>`               | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)).                |
+| the usual store flags              | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` records nothing here: the import makes no change of its own.                 |
 
 The old bucket is opened so that a write to it cannot be expressed: the code that reads it can list and read
 objects and has no write call. The credentials for it need `s3:GetObject` and `s3:ListBucket`. The store the
@@ -484,20 +485,21 @@ have is noted, to catch a typo.
 
 ### What each old thing becomes
 
-| In the old bucket (`aws-chameleon` 2.0.4)                           | In OpenChameleon                                                                                                               |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| an instance folder, `<instance>/index.json` and `archive.json`      | an instance whose name is the folder name made a valid key                                                                     |
-| an experiment's free-text `name`                                    | the experiment's name (a key) and its `label` (the old text, with any control character turned into a space)                   |
-| an experiment's `id`, an arm's `id`                                 | nothing: the name is the id. They are in the map, with the old `name-id` strings                                               |
-| `control`, `variations[]` (`name`, `data`)                          | the control and the variations, each name made a key, the payload as it is                                                     |
-| `splits`                                                            | bucket counts that hold the same ids as the old bounds ([below](#seed-and-counts))                                             |
-| `translationsMap`                                                   | each arm's `locales`: one overlay per locale, in the payload's shape ([below](#translations))                                  |
-| `createdAt`, `activatedDeactivatedAtMap`, `archivedUnarchivedAtMap` | the experiment's history, with the old times ([below](#state-and-history))                                                     |
-| in `index.json`, `activeExperiment`; in `archive.json`; neither     | live (arrives live), archived, or draft or stopped by whether it was ever activated                                            |
-| `template`, `skipTemplateValidation`                                | not imported: the default comes from `--defaults`                                                                              |
-| `hashSeed`                                                          | the seed of every experiment of the instance; `1` when none is stored                                                          |
-| `translatedVariationsMap`                                           | not imported: it is what the old library served for a locale, so it is what a live experiment's new payloads are compared with |
-| `variationsMap`, the variation files, the bucket's own `index.json` | not read: they repeat what the index holds, and the old library served from the index                                          |
+| In the old bucket (`aws-chameleon` 2.0.4)                           | In OpenChameleon                                                                                             |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| an instance folder, `<instance>/index.json` and `archive.json`      | an instance whose name is the folder name made a valid key                                                   |
+| an experiment's free-text `name`                                    | the experiment's name (a key) and its `label` (the old text, with any control character turned into a space) |
+| an experiment's `id`, an arm's `id`                                 | nothing: the name is the id. They are in the map, with the old `name-id` strings                             |
+| `control`, `variations[]` (`name`, `data`)                          | the control and the variations, each name made a key, the payload as it is                                   |
+| `splits`                                                            | bucket counts that hold the same ids as the old bounds ([below](#seed-and-counts))                           |
+| `translatedVariationsMap`                                           | each arm's `locales`: one overlay per locale, taken from what users were served ([below](#translations))     |
+| `createdAt`, `activatedDeactivatedAtMap`, `archivedUnarchivedAtMap` | the experiment's history, with the old times ([below](#state-and-history))                                   |
+| in `index.json`, `activeExperiment`; in `archive.json`; neither     | live (arrives live), archived, or draft or stopped by whether it was ever activated                          |
+| `template`, `skipTemplateValidation`                                | not imported: the default comes from `--defaults`                                                            |
+| `hashSeed`                                                          | the seed of every experiment of the instance; `1` when none is stored                                        |
+| `translationsMap`                                                   | not imported: a locale with texts and no finished translation was never served, and the report says so       |
+| the bucket's own `index.json`                                       | required: every instance it lists as live must be there, or the copy is incomplete                           |
+| `variationsMap`, the variation files                                | not read: they repeat what the index holds, and the old library served from the index                        |
 
 **Names.** A name that is not a valid key (1 to 64 characters of lowercase letters, digits, `_` and `-`,
 starting with a letter or digit) becomes one by one rule: accents are dropped, letters lower-cased, every run
@@ -536,28 +538,43 @@ are half-open. So an arm's run ends one position later than its old bound, and 5
 
 A table of another length than the arms ran an equal split too. Percentages below 0 or above 100 that sum to 100 are
 carried by the same rule. A table that does not sum to 100, or holds something other than whole numbers, cannot be
-carried, and neither can a `hashSeed` that is not a whole number from 0 to 4,294,967,295.
+carried. Any finite `hashSeed` is carried: the old hash used whatever number it was given (1.5, -7, `Date.now()`) as a
+32-bit value, and that value is copied. A `hashSeed` that is not a number cannot be carried.
 
 **Ids must be text.** The old library hashed an id that was not a string as if it were empty, so every number landed
 in one and the same arm (measured with the published 2.0.4 package and `murmurhash` 2.0.1). The new library hashes a
-number as its digits. No import can reproduce that: check what your code passes to `getVariation`.
+number as its digits. No import can reproduce that: check what your code passes to `getVariation`. An id over
+256 bytes (as UTF-8) now gets the default.
 
 #### Nothing by halves
+
+**The way forward that always works:** copy the old bucket to a folder, on a disk that keeps upper and lower case,
+edit the copy, and import it with `--from-dir`. The old store stays as it is.
+
+**The proof, on every run.** The old side is read again from the old store's own JSON, apart from the converter, and the
+new side is the finished document opened with the library. For every live experiment the two seeds are one 32-bit value
+and all 10,000 positions give the same arm, which proves the same arm for every text id of 1 to 256 bytes; and every arm
+serves the same payload for the base and for every old locale tag. Every instance that served an experiment is proven,
+left out with `--skip`, or stops the run. A source with no root `index.json`, or with no instance, is an error.
 
 While any **live** experiment cannot be carried exactly, `--apply` writes nothing at all, not even the other
 instances; a dry run says the same; both exit 1. Each one is listed with its reason and what to do:
 
-| Code                                      | The live experiment cannot be carried because                                           |
-| ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a whole number from 0 to 4,294,967,295                     |
-| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                                  |
-| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                                |
-| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, so it may hold one                           |
-| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                              |
-| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                                |
-| `PAYLOAD_DIFFERS`                         | an arm's base or stored locale would be served differently (a tag such as `en_US`, say) |
-| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                                  |
-| `ANOTHER_EXPERIMENT_LIVE`                 | the target instance already has another live experiment                                 |
+| Code                                      | The live experiment cannot be carried because                              |
+| ----------------------------------------- | -------------------------------------------------------------------------- |
+| `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index      |
+| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance  |
+| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read, so archived experiments would be lost    |
+| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                      |
+| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                     |
+| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                   |
+| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                 |
+| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                   |
+| `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts |
+| `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                 |
+| `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: a defect of the import, so report it                     |
+| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                     |
+| `ANOTHER_EXPERIMENT_LIVE`                 | the target instance already has another live experiment                    |
 
 `--skip <old instance>` leaves an instance out on purpose. A stopped, draft or archived experiment that cannot be
 carried is only reported and left out. Every instance is worked out and checked before the first write.
@@ -568,7 +585,8 @@ carried is only reported and left out. Every instance is worked out and checked 
 openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt
 ```
 
-For every live experiment and every id in the file, the arm the old library gave (its own arithmetic, kept apart from
+This is an end-to-end check beside the proof. The file is UTF-8 (a byte-order mark and CRLF are fine; UTF-16 is
+refused). For every live experiment and every id in the file, the arm the old library gave (its own arithmetic, kept apart from
 the new library's) is compared with the arm the real `getVariation` gives from the new document; and each arm's
 payload, for the base and every stored locale, with what the old bucket held. Before an import it checks what the
 import would write; with a document already in the target, it checks that one. It writes nothing by itself, never
@@ -588,24 +606,25 @@ really did, use ids whose arm your analytics recorded.
 
 #### Translations
 
-An old locale was a map from a path such as `cta[0].label` to the translated text. The overlay keeps objects as
-objects down to the first array, and an array in an overlay replaces the base payload's whole, so a path through
-an array becomes the whole translated array:
+The old library stored each finished translated payload and served exactly that, so each overlay is taken from it: the
+smallest overlay that, merged over the arm's payload by the library's rule, gives that payload again. Objects merge key
+by key; an array or a plain value is replaced whole.
 
 ```text
- payload      { headline: { title: 'Try it free' }, cta: [{ label: 'Start' }, { label: 'Skip' }], price: 5 }
- old map (es) { 'headline.title': 'Pruébalo gratis', 'cta[0].label': 'Empezar', 'cta[1].label': 'Omitir' }
- overlay (es) { headline: { title: 'Pruébalo gratis' }, cta: [{ label: 'Empezar' }, { label: 'Omitir' }] }
+ payload       { headline: { title: 'Try it free' }, cta: [{ label: 'Start' }], price: 5 }
+ served (es)   { headline: { title: 'Pruébalo gratis' }, cta: [{ label: 'Empezar' }], price: 5 }
+ overlay (es)  { headline: { title: 'Pruébalo gratis' }, cta: [{ label: 'Empezar' }] }
 ```
 
-The arms of an experiment must cover the same locales. An arm with no translation for a locale that another
-arm has served its base payload in the old library, which is what an empty overlay `{}` means, so it gets
-one and the report says so. A path that leads nowhere in the payload, a value that is not text, and a locale
-tag that is not well-formed are left out and counted in the report; two tags that are the same locale in
-different spelling keep the first. Locale tags are stored in their canonical form.
+The arms of an experiment must cover the same locales. An arm with no translation for a locale that another arm has
+served its base payload, so it gets an overlay that gives that payload. Reported and left out: a locale with texts but no
+finished translation (never served), a translated payload that lacks a key the base payload has (no overlay can express
+it), and a tag that is not well-formed. An underscore is read as a hyphen (`en_US` is `en-US`). Two tags of one arm that
+are one locale are merged when they served the same payload, and refused when they did not.
 
 **Serving differs from the old library in one way.** The old library swapped in a locale's version only when the
-requested string matched a stored tag exactly, so `es-MX` or `ES` with only `es` stored got the base payload.
+requested string matched a stored tag exactly, so `es-MX` or `ES` with only `es` stored got the base payload, and a
+request with `locale: undefined` or `null` got nothing at all. That request now gets the arm.
 OpenChameleon compares canonical tags and falls back from a region to its language, so `es-MX` now gets the `es`
 overlay and `en-US` matches a stored `en-us`. The library is not changed for this; the import notes, per instance, every
 locale tag that is not canonical or has no region, since those are the ones whose serving changes, so you can check
@@ -692,15 +711,15 @@ gone: it is how an application that stored `Paywall Test (2020)-1587` finds `pay
 | Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                         |
 | ---- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    |                                                              | nothing live blocked: a dry run, or an `--apply` after which every experiment is `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                                                   |
-| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object                                                                                                                                                                                                                                                                                     |
+| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                |
 | 1    | (the report's blockers, check and statuses)                  | a live experiment that cannot be carried, or a failed `--check-ids` (dry run or not); or an `--apply` after which anything was skipped, refused (`exists`) or failed                                                                                                                                                                         |
 | 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                |
 | 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                             |
 | 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists or whose folder is not there; any flag of `import` on another command |
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
-does not match the default), `INDEX_UNREADABLE` (an `index.json` that is not valid UTF-8 JSON, is not an object or is over
-32 MiB), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
+does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
+`index.json` that is not valid UTF-8 JSON, is not an instance, or is over 32 MiB), `INSTANCE_MISSING`, `ARCHIVE_UNREADABLE`, `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
 library refused a change to that experiment while the document was built, so it is skipped and the rest are imported),
 `NOT_ATTEMPTED` (an earlier step failed, so this instance was not attempted), `BLOCKED` (nothing was written because of
 a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by halves](#nothing-by-halves), and the library's

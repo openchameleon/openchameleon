@@ -3,6 +3,8 @@
  * purpose, and every break has to stop the run with nothing written.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as Build from '@/import/build.js'
+import type * as ReadOld from '@/import/read-old.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldInstanceSpec } from '../helpers/old-bucket.js'
 
@@ -22,7 +24,7 @@ const sabotage = vi.hoisted(() => ({
 }))
 
 vi.mock('@/import/build.js', async (original) => {
-  const real = await original<typeof import('@/import/build.js')>()
+  const real = await original<typeof Build>()
   return {
     ...real,
     buildDocument: async (input: Parameters<typeof real.buildDocument>[0]) => {
@@ -36,7 +38,7 @@ vi.mock('@/import/build.js', async (original) => {
 })
 
 vi.mock('@/import/read-old.js', async (original) => {
-  const real = await original<typeof import('@/import/read-old.js')>()
+  const real = await original<typeof ReadOld>()
   return {
     ...real,
     readOldStore: async (source: Parameters<typeof real.readOldStore>[0]) => {
