@@ -79,10 +79,7 @@ function assignmentOf(old: OldExperiment, seed: number | null, warnings: string[
     refused: { code, message },
   })
   if (seed === null) {
-    return refuse(
-      'SEED_NOT_CARRIED',
-      'the stored hashSeed is not a whole number from 0 to 4,294,967,295',
-    )
+    return refuse('SEED_NOT_CARRIED', 'the stored hashSeed is not a number')
   }
   const result = oldCounts(1 + old.variations.length, old.splits)
   if (!result.ok) return refuse('SPLITS_NOT_CARRIED', result.message)

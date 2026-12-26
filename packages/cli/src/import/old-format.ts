@@ -58,8 +58,9 @@ export interface OldInstance {
   /** True when every leaf of the template is blank (`''`, `0`, `false`, `null`, `[]` or `{}`). */
   readonly templateIsBlank: boolean
   /**
-   * The seed the old library hashed with: the stored `hashSeed`, or 1 when none is stored. `null`
-   * when the stored value is not a whole number from 0 to 4,294,967,295, so it cannot be copied.
+   * The seed the old library hashed with: the stored `hashSeed`, or 1 when none is stored. The old
+   * hash used any number as a 32-bit value, so a finite one is that value; `null` when the stored
+   * value is not a finite number, so it cannot be copied.
    */
   readonly seed: number | null
   readonly experiments: readonly OldExperiment[]
@@ -138,8 +139,7 @@ function servedOf(map: unknown): OldExperiment['served'] {
 function seedOf(index: Tree): number | null {
   if (!Object.hasOwn(index, 'hashSeed')) return 1
   const seed = index.hashSeed
-  if (typeof seed !== 'number' || !Number.isInteger(seed)) return null
-  return seed >= 0 && seed <= 0xffffffff ? seed + 0 : null
+  return typeof seed === 'number' && Number.isFinite(seed) ? seed >>> 0 : null
 }
 
 const UNREADABLE =

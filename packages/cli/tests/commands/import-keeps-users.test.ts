@@ -178,6 +178,58 @@ describe('import: every user keeps their arm', () => {
     }
   })
 
+  // MurmurHash3 as the old library ran it: the seed is whatever number was stored, and the first
+  // bit operation on it keeps its low 32 bits.
+  const word = (value: bigint): bigint => BigInt.asUintN(32, value)
+  const spin = (value: bigint, by: bigint): bigint => word((value << by) | (value >> (32n - by)))
+  function independentHash(text: string, seed: number): number {
+    const data = new TextEncoder().encode(text)
+    const mix = (k: bigint) => word(spin(word(k * 0xcc9e2d51n), 15n) * 0x1b873593n)
+    let h = word(BigInt(Math.trunc(seed)))
+    const whole = data.length - (data.length % 4)
+    const block = (from: number, to: number) =>
+      data.slice(from, to).reduceRight((sum, byte) => (sum << 8n) | BigInt(byte), 0n)
+    for (let i = 0; i < whole; i += 4) {
+      h = word(spin(h ^ mix(block(i, i + 4)), 13n) * 5n + 0xe6546b64n)
+    }
+    if (whole < data.length) h ^= mix(block(whole, data.length))
+    h ^= BigInt(data.length)
+    h = word((h ^ (h >> 16n)) * 0x85ebca6bn)
+    h = word((h ^ (h >> 13n)) * 0xc2b2ae35n)
+    return Number(h ^ (h >> 16n))
+  }
+
+  it.each([1.5, -7, -1, 5e9, 1_735_000_000_000, 2 ** 32 + 5])(
+    'carries the finite seed %d as the 32-bit value the old hash used',
+    async (seed) => {
+      seedOld(h, 'old/', 'odd', {
+        hashSeed: seed,
+        active: 'Halves-1',
+        experiments: [experiment('Halves', 1, 2, { splits: [50, 50], ...running })],
+      })
+      await h.write('defaults.json', JSON.stringify({ ...DEFAULTS, odd: { title: '' } }))
+      const outcome = await imp('--apply')
+      expect(outcome.code, outcome.stdout).toBe(0)
+      const handle = await h.manage('odd', 'new/')
+      expect(handle.getAllExperiments()).toHaveLength(1)
+      const chameleon = await OpenChameleon.create({
+        storage: createStorage({ bucket: FAKE_BUCKET, prefix: 'new/' }, { client: h.fake.client }),
+        logger: SILENT,
+      })
+      try {
+        const instance = chameleon.getInstance<JsonValue>('odd', { default: { title: '' } })
+        for (const id of IDS.slice(0, 2000)) {
+          // The old table [50, 50] gave the control every position up to 5,000.
+          const position = Math.floor((independentHash(id, seed) / 2 ** 32) * 10000)
+          const wanted = position <= 5000 ? 'control' : 'variant-1'
+          expect(instance.getVariation(id).variation, id).toBe(wanted)
+        }
+      } finally {
+        await chameleon.close()
+      }
+    },
+  )
+
   it('reports the seed, the counts and the shares', async () => {
     const outcome = await imp('--json')
     const report = outcome.json() as {
@@ -202,7 +254,7 @@ describe('import: nothing by halves', () => {
     ['a table that left users out', broken, 'SPLITS_NOT_CARRIED', {}],
     [
       'a seed that cannot be carried',
-      { ...STORES.unseeded?.spec, hashSeed: -1 } as OldInstanceSpec,
+      { ...STORES.unseeded?.spec, hashSeed: '17' } as OldInstanceSpec,
       'SEED_NOT_CARRIED',
       {},
     ],
