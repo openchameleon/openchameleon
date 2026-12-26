@@ -219,15 +219,14 @@ Figure — one pr-text run (expected)
 ## Required checks
 
 The jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
-Until a maintainer adds them to `main`'s branch protection, they report and do not gate. The names to add are exactly:
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#merging) lists the ones a merge needs today. These report and do not gate until a
+maintainer adds them to `main`'s branch protection, by exactly these names:
 
-- `dependency audit (prod, high)`
-- `consumer install (node 22)`, `consumer install (node 24)` and `consumer install (node 22.0.0)`
-- `platforms (macos-latest)` and `platforms (windows-latest)`
+- `consumer install (node 22.0.0)`
+- `platforms (windows-latest)`
 - `s3 conformance (MinIO)`
-- `pull request text`
-
-`CONTRIBUTING.md` lists the checks a merge needs today (`build & test (node 22)`, `(node 24)` and `(node 26)`).
+- `platforms (macos-latest)`: think twice before requiring this one. GitHub has few macOS machines, and a job that gets none
+  in 15 minutes is cancelled, which would hold up a merge for no fault of the change.
 
 ## codeql.yml
 

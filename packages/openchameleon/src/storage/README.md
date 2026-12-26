@@ -400,10 +400,11 @@ exclusive create of an empty lock instead, and the moved file is removed only on
 the path; if that create fails too, the moved file stays and the write fails.
 
 One gap remains: between B moving F aside and putting it back, the path holds no lock, and any writer
-arriving between those two system calls (on Windows each may be waited for) creates a lock of its own and
-gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking it, and any writer
-arriving in that window. Then two writers are inside, and the first one's release removes the other's
-lock.
+arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs
+a crash (the original stale lock), a second writer breaking it, and any writer arriving in that window. Then
+two writers are inside, and the first one's release removes the other's lock. When several writers do arrive
+together after a crash it is not rare: measured with six writers within 15 ms of each other, two got in 86
+times in 1,500.
 
 Also in that gap (inferred from reading the code): if B dies, or its `stat` of the moved copy
 throws, after moving F aside, F stays under its `.stale-` name and the path holds no lock until F's
@@ -463,8 +464,9 @@ Windows refuses two things that other systems allow: replacing a file while anot
 opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
 (`EPERM`, `EACCES` or `EBUSY`). So on Windows each file call that is refused is made again every 10 ms for up to half a
 second, and only then does the refusal stand. A write keeps its lock while it waits, so another writer gets `conflict`, as
-always; removing old leftovers is the one thing it does not wait for, so the lock is held for a few seconds at the
-very most, well short of the ten after which another writer may break it. A real missing permission is reported after half a second, or up to a second and a half for a write.
+always. What could repeat without a bound, removing old leftovers, is not waited for, so waiting adds at most about 2.5
+seconds to the time the lock is held, well short of the ten after which another writer may break it. A real missing
+permission is reported after half a second, or up to a second and a half for a write.
 
 ### Known limits
 

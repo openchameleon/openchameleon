@@ -120,16 +120,19 @@ describe('ci.yml', () => {
     // The file adapter's tests run twice: on Node 24, then on the oldest Node the test runner supports.
     const nodes = stepsUsing(j, 'actions/setup-node').map((s) => String(s.with['node-version']))
     assert.deepEqual(nodes, ['24', '22.12.0'])
-    const tests = r.filter((x) => x.includes('vitest.mjs run'))
-    assert.equal(tests.length, 2)
-    for (const step of tests) {
-      const files = step.match(/packages\/\S+\.test\.ts/g)
-      assert.deepEqual(files, [
-        'packages/openchameleon/tests/storage/file-adapter.test.ts',
-        'packages/openchameleon/tests/runtime/file-adapter.test.ts',
-      ])
-      for (const file of files) assert.ok(readFileSync(join(ROOT, file)).length > 0, file)
-    }
+    const files = ['storage', 'runtime'].map(
+      (folder) => `packages/openchameleon/tests/${folder}/file-adapter.test.ts`,
+    )
+    for (const file of files) assert.ok(readFileSync(join(ROOT, file)).length > 0, file)
+    const command = `node node_modules/vitest/vitest.mjs run --maxWorkers=2 ${files.join(' ')}`
+    const tests = j.steps.filter((s) => s.run?.includes('vitest.mjs run'))
+    assert.deepEqual(
+      tests.map((s) => [s.if, s.run.trim()]),
+      [
+        ['${{ !cancelled() }}', command],
+        ['${{ !cancelled() }}', `node --version && ${command}`],
+      ],
+    )
   })
 
   test('no job and no step may fail without failing the run', () => {

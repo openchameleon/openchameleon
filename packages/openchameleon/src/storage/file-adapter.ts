@@ -241,8 +241,7 @@ async function acquireLock(lockPath: string): Promise<boolean> {
  * instead, and the moved file is removed only after a lock is back at the path.
  *
  * The one gap left: between B taking F away and putting it back, the path holds no lock, and any
- * writer arriving between those two system calls (on Windows each may be waited for) creates a lock
- * of its own and gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking
+ * writer arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking
  * it, and any writer arriving in that window. Then two writers are inside, and the first one's
  * release removes the other's lock.
  *
