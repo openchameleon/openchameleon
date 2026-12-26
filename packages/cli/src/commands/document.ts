@@ -13,11 +13,14 @@ export interface OpenDocument {
 
 /**
  * Read an instance's document once, for a command that only reads. A bad name is `INVALID_NAME`, a
- * store or document problem is the library's `StartupError`, and no document is `NOT_FOUND`.
+ * store or document problem is the library's `StartupError`, and no document is `NOT_FOUND`, whose
+ * message leaves the name out when `nameless`: `explain` takes a user's id, which swapped arguments
+ * would put there.
  */
 export async function openDocument(
   storage: () => Promise<IStorageAdapter>,
   name: string,
+  { nameless = false }: { readonly nameless?: boolean } = {},
 ): Promise<OpenDocument> {
   if (!isValidName(name)) {
     throw new ValidationError(
@@ -31,7 +34,7 @@ export async function openDocument(
   if (pinned.bytes === undefined) {
     throw new NotFoundError(
       'NOT_FOUND',
-      `the instance '${name}' has no document in this store: run openchameleon list`,
+      `the instance ${nameless ? '' : `'${name}' `}has no document in this store: run openchameleon list`,
     )
   }
   return { handle, key, bytes: pinned.bytes }

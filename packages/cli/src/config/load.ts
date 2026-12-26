@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Flags } from '../args.js'
 import { UsageError } from '../errors.js'
+import { quoted } from '../text.js'
 
 /** The file the CLI looks for in the current folder when `--config` is not given. */
 export const CONFIG_FILE = 'openchameleon.config.json'
@@ -54,18 +55,18 @@ function credentialFieldsOfFile(config: unknown): string[] {
   return found
 }
 
-async function readConfig(path: string, explicit: boolean): Promise<unknown> {
+async function readConfig(path: string, name: string, explicit: boolean): Promise<unknown> {
   let text: string
   try {
     text = await readFile(path, 'utf8')
   } catch (error) {
     if (!explicit && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw new UsageError(`cannot read the config file '${path}'`)
+    throw new UsageError(`cannot read the config file ${name}`)
   }
   try {
     return JSON.parse(text) as unknown
   } catch {
-    throw new UsageError(`the config file '${path}' is not valid JSON`)
+    throw new UsageError(`the config file ${name} is not valid JSON`)
   }
 }
 
@@ -86,40 +87,41 @@ function refuseUserInfo(endpoint: string, where: string): void {
 }
 
 /** The environments map of a config file, checked: credential fields refused, anything else unknown refused. */
-function environmentsOf(config: unknown, path: string): Record<string, Target> {
+function environmentsOf(config: unknown, name: string): Record<string, Target> {
   const credentials = credentialFieldsOfFile(config)
   if (credentials.length > 0) {
     throw new UsageError(
-      `the config file '${path}' must not hold credentials: remove the field '${credentials[0]}' ` +
+      `the config file ${name} must not hold credentials: remove the field '${credentials[0]}' ` +
         '(credentials come from the AWS environment, profile or role)',
     )
   }
-  if (!isObject(config)) throw new UsageError(`the config file '${path}' must hold a JSON object`)
+  if (!isObject(config)) throw new UsageError(`the config file ${name} must hold a JSON object`)
   for (const key of Object.keys(config)) {
-    if (key !== 'environments') throw new UsageError(`unknown field '${key}' in '${path}'`)
+    if (key !== 'environments') throw new UsageError(`unknown field '${key}' in ${name}`)
   }
   const { environments } = config
   if (!isObject(environments) || Object.keys(environments).length === 0) {
     throw new UsageError(
-      `the config file '${path}' needs an 'environments' object with at least one environment`,
+      `the config file ${name} needs an 'environments' object with at least one environment`,
     )
   }
   const result: Record<string, Target> = {}
-  for (const [name, value] of Object.entries(environments)) {
-    if (!isObject(value)) throw new UsageError(`environment '${name}' must be an object`)
+  for (const [environment, value] of Object.entries(environments)) {
+    if (!isObject(value)) throw new UsageError(`environment '${environment}' must be an object`)
     for (const [key, field] of Object.entries(value)) {
       if (!(FIELDS as readonly string[]).includes(key)) {
-        throw new UsageError(`unknown field '${key}' in environment '${name}'`)
+        throw new UsageError(`unknown field '${key}' in environment '${environment}'`)
       }
       if (typeof field !== 'string') {
-        throw new UsageError(`field '${key}' of environment '${name}' must be a string`)
+        throw new UsageError(`field '${key}' of environment '${environment}' must be a string`)
       }
     }
-    if (typeof value.endpoint === 'string') refuseUserInfo(value.endpoint, `environment '${name}'`)
+    if (typeof value.endpoint === 'string')
+      refuseUserInfo(value.endpoint, `environment '${environment}'`)
     if (typeof value.bucket !== 'string' || value.bucket === '') {
-      throw new UsageError(`environment '${name}' needs a 'bucket'`)
+      throw new UsageError(`environment '${environment}' needs a 'bucket'`)
     }
-    result[name] = {
+    result[environment] = {
       bucket: value.bucket,
       prefix: typeof value.prefix === 'string' ? value.prefix : '',
       ...(typeof value.region === 'string' ? { region: value.region } : {}),
@@ -132,20 +134,20 @@ function environmentsOf(config: unknown, path: string): Record<string, Target> {
 function chooseEnvironment(
   environments: Record<string, Target>,
   wanted: string | undefined,
-  path: string,
+  name: string,
 ): Target {
   const names = Object.keys(environments)
   if (wanted !== undefined) {
     const found = Object.hasOwn(environments, wanted) ? environments[wanted] : undefined
     if (found === undefined) {
-      throw new UsageError(`no environment '${wanted}' in '${path}': it has ${names.join(', ')}`)
+      throw new UsageError(`no environment '${wanted}' in ${name}: it has ${names.join(', ')}`)
     }
     return found
   }
   const [only] = names
   if (names.length === 1 && only !== undefined) return environments[only] as Target
   throw new UsageError(
-    `'${path}' has ${names.length} environments, so --env is required: ${names.join(', ')}`,
+    `${name} has ${names.length} environments, so --env is required: ${names.join(', ')}`,
   )
 }
 
@@ -197,17 +199,19 @@ export function endpointAdvice(endpoint: string): string[] {
 export async function resolveTarget(flags: Flags, cwd: string): Promise<Resolved> {
   const explicit = flags.config !== undefined
   const path = resolve(cwd, flags.config ?? CONFIG_FILE)
-  const config = await readConfig(path, explicit)
+  // The config path as messages show it, judged by what was typed.
+  const name = quoted(flags.config ?? CONFIG_FILE, path)
+  const config = await readConfig(path, name, explicit)
   let base: Target | undefined
   if (config !== undefined) {
-    base = chooseEnvironment(environmentsOf(config, path), flags.env, path)
+    base = chooseEnvironment(environmentsOf(config, name), flags.env, name)
   } else {
     if (flags.env !== undefined) {
-      throw new UsageError(`--env needs a config file, and none was found (looked for '${path}')`)
+      throw new UsageError(`--env needs a config file, and none was found (looked for ${name})`)
     }
     if (flags.bucket === undefined) {
       throw new UsageError(
-        `no config file found (looked for '${path}'): create one, pass --config, or pass --bucket for a one-off command`,
+        `no config file found (looked for ${name}): create one, pass --config, or pass --bucket for a one-off command`,
       )
     }
   }

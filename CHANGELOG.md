@@ -60,6 +60,9 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Security
 
+- A locale tag may have at most 35 characters, stored, written or requested.
+- The file adapter's `write` answers `failed` for anything at a document's name that is not a regular file, and opening a file never waits on a FIFO.
+- The CLI does not print back an unknown command, config path or experiment name that holds `=`, `@` or `://`, and `explain` names no instance when it finds none.
 - Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
 
 ### Upgrading from 0.2.0

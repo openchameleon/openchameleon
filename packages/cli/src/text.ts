@@ -53,3 +53,8 @@ export function columns(rows: readonly (readonly string[])[]): string[] {
       .trimEnd(),
   )
 }
+
+/** A typed word as a message may show it: not when it could hold a credential. */
+export function quoted(word: string, shown: string = word): string {
+  return /=|@|:\/\//.test(word) ? '(not shown)' : `'${shown}'`
+}

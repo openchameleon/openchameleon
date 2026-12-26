@@ -6,7 +6,7 @@ import { EXIT, UsageError, failureOf } from './errors.js'
 import type { Io } from './io.js'
 import { createStorage } from './storage.js'
 import { VERSION } from './version.js'
-import { jsonText, safe } from './text.js'
+import { jsonText, quoted, safe } from './text.js'
 import { usageText } from './usage.js'
 
 /** The flags only `import` takes, with the spelling a user typed. */
@@ -53,7 +53,7 @@ function operatorOf(env: Io['env']): string | undefined {
 function findCommand(word: string): Command {
   const command = COMMANDS.find((candidate) => candidate.name === word)
   if (command !== undefined) return command
-  throw new UsageError(`unknown command '${word}': run openchameleon --help for the list`)
+  throw new UsageError(`unknown command ${quoted(word)}: run openchameleon --help for the list`)
 }
 
 function checkArguments(command: Command, args: readonly string[]): void {

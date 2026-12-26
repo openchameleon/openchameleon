@@ -6,7 +6,7 @@ import { ConfirmationError } from '../errors.js'
 import { pin, type Pinned } from '../pinned-store.js'
 import { scratchStore } from '../scratch-store.js'
 import type { CheckedArm } from '../shape-mismatch.js'
-import { safe } from '../text.js'
+import { quoted, safe } from '../text.js'
 import type { Context } from './command.js'
 
 /** One thing a change alters, as it is now and as it will be. `null` is "not there". */
@@ -232,7 +232,7 @@ export function locate(experiments: readonly Listed[], instance: string, name: s
   if (found === undefined) {
     throw new NotFoundError(
       'NOT_FOUND',
-      `the instance '${instance}' has no experiment named '${name}'${namesText(experiments)}${experiments.length === 0 ? ': run openchameleon list' : ''}`,
+      `the instance '${instance}' has no experiment named ${quoted(name, safe(name))}${namesText(experiments)}${experiments.length === 0 ? ': run openchameleon list' : ''}`,
     )
   }
   return found

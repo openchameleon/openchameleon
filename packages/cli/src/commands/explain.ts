@@ -105,7 +105,7 @@ export const explain: Command = {
   async run({ args, flags, io, storage }) {
     const [instance, id] = args as [string, string]
     const defaultValue = await readDefault(io.cwd, flags.default)
-    const document = await openDocument(storage, instance)
+    const document = await openDocument(storage, instance, { nameless: true })
     const live = document.handle.getActiveExperiment()
     const assignment = await assign(document, instance, id, ANY_PAYLOAD)
     const refusal =
