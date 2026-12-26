@@ -16,7 +16,7 @@ you already run.
 npm install openchameleon
 ```
 
-**Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`), the
+**Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`) and the
 command line (`@openchameleon/cli`) are on npm and tested, and their public surfaces may still change in a minor
 release before 1.0. These pages are from `main`, which can be ahead of that release: read
 [the pages as released in 0.2.0](https://github.com/openchameleon/openchameleon/tree/v0.2.0) for what you install. The [package reference](packages/openchameleon/README.md)
@@ -38,8 +38,8 @@ in your bucket, and each exposure goes to your own analytics.
 
 **Use something else if:**
 
-- you want a dashboard and statistics out of the box: this library assigns and records, and the analysis is yours;
-- you need targeting rules (by country, plan or other attributes): there are none, so your code decides who to ask;
+- you want a dashboard and statistics out of the box: this library assigns users and hands you each exposure, and the analysis is yours;
+- you need targeting rules (by country, plan or other attributes): there are none, so your code decides who is in the test;
 - your tests run only in the browser: this is a Node.js library for servers;
 - a change must reach every server within a second: servers re-read the bucket every 30 seconds by default, nothing is
   pushed, and a much shorter interval means many more list requests.
