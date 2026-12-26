@@ -36,7 +36,7 @@ The library itself never reads old data, and nothing here is reachable from it.
    │  <folder>/index.json (+ archive.json) ─► readOldInstance ─► OldInstance { seed, experiments, unreadable }
    ▼
  readOldLive(source) ─► the old side of the proof, read apart from the converter
- planRun: every instance, before any write (--skip leaves out an instance or one experiment):
+ planRun: every instance, before any write (--skip leaves out an instance or one record):
    convertInstance ─► names, arms, overlays, planHistory, oldCounts + the instance seed
    buildDocument ───► the library on a throwaway store; seed, counts and times put in; opened again
    prove ───────────► (live) seed, 10,000 positions, every arm's base and old locales: old = new?
@@ -48,7 +48,7 @@ The library itself never reads old data, and nothing here is reachable from it.
    └─ yes ─► target.write(key, bytes, version | create-only) per instance ─► conflict: plan again (3 times)
              then, with --check-ids, check again against the stored documents
    ▼
- exitCodeOf + summaryOf ─► Report ─► reportText / --json ;  --map ─► writeMap (temporary name, then its own)
+ --map ─► writeMap (temporary name, then its own) ─► exitCodeOf + summaryOf ─► Report ─► reportText / --json
 ```
 
 ## How the old library assigned
@@ -104,7 +104,7 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 | `convert.ts`        | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance           |
 | `build.ts`          | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                 |
 | `shape-mismatch.ts` | the first place a payload leaves the default's shape: a path and two kinds, never a value                        |
-| `skips.ts`          | `skipsOf`: what `--skip` names, instances and single experiments                                                 |
+| `skips.ts`          | `skipsOf`: what `--skip` names, whole instances and single records; a value that names nothing is a usage error  |
 | `plan.ts`           | `plan`: one instance worked out (document, blockers, what to prove); reads the target, writes nothing            |
 | `plan-run.ts`       | `planRun`: every instance planned before the first write, and every old live experiment accounted for            |
 | `target.ts`         | `readExisting`: the document the target already has                                                              |
@@ -130,16 +130,19 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 ```
 
 Both libraries hash an id and scale it to 10,000 positions the same way, so 1 and 2 give the same arm for every text id
-of 1 to 256 bytes. Each old live experiment, counted from the old store, is proven, left out with `--skip`, or named by
-a blocker. The one difference accepted in 3 is a tag that is the same locale as one the arm was translated for
+of 1 to 256 bytes. Each old live experiment, counted from the old store, is proven, left out with `--skip`, or blocked, and the
+summary's three counts add up to their number. The one difference accepted in 3 is a tag that is the same locale as one the arm was translated for
 (`en-US` beside `en-us`): it now gets that translation.
 
 ## Every blocker
 
 Nothing is written while there is one. What a rerun finds in the target is one of them: it never stops or replaces
-anything there. The way forward that always works: copy the old bucket to a folder (on a disk
+anything there. The report lists them under `NOTHING CAN BE WRITTEN until each of these is dealt with`, and counts on
+a line of its own (`live only in the new store`) those about an experiment the new store has live
+(`ANOTHER_EXPERIMENT_LIVE`). The way forward that always works: copy the old bucket to a folder (on a disk
 that keeps upper and lower case), edit the copy, and import with `--from-dir`; the live store stays untouched. Any
-instance, or one experiment of it, can be left out on purpose with `--skip`.
+instance, or one experiment of it, can be left out on purpose with `--skip`, and the summary names every live
+experiment left out, whose users will get the default.
 
 | Code                      | When it happens                                                                | The operator sees                          | What to do                                                        |
 | ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------- |
@@ -160,13 +163,18 @@ instance, or one experiment of it, can be left out on purpose with `--skip`.
 | a library code            | the library refuses the document in the target (`INVALID_DOCUMENT` and so on)  | the library's message                      | fix the target                                                    |
 
 Not a blocker but left out (the rest is written, and the run exits 1 until `--skip <instance>/<name-id>` or a fix): an
-experiment that is not live and cannot be carried, and a name-id filed in both files (`DUPLICATE_RECORD`).
+experiment that is not live and cannot be carried, and a name-id filed in both files (`DUPLICATE_RECORD`). One that the
+new store has live is not listed there: its blocker says what to do.
+
+`--skip` of a name-id filed twice leaves out the `archive.json` record alone: the old library served the `index.json`
+one, which is converted, proven and written. A live one filed twice, or an `index.json` record that cannot be carried
+beside an archived copy, goes only with `--skip <instance>`, and the summary's `do:` line says so.
 
 Errors, not blockers (exit 1, nothing written): no readable root `index.json`, or no instance ("the folder, bucket or
 prefix is wrong, or the copy is incomplete"); a `--check-ids` file that is UTF-16 or holds NUL bytes.
 
-What the import cannot see: an instance that was never live and is missing whole from a copy, and a change made to the
-old store after it was read.
+What the import cannot see: an instance that was never live and is missing whole from a copy, a change made to the old
+store after it was read, and an instance deleted from the old store after an import, which stays live in the new one.
 
 ## Key rules and conversion rules
 
@@ -233,7 +241,7 @@ bytes, applying every rule again. No way to choose a seed was added to the libra
 Nothing on its own. It reads the old store, the `--defaults` file, the `--check-ids` file (streamed; no id is kept or
 printed) and the target's documents, writes `<prefix><instance>.json` to the target only with `--apply`, and
 `<path>.json` and `<path>.csv` to the local disk only with `--map`. Before anything is read it checks that neither file
-exists and the folder can be written to; at the end each is written under a temporary name and then linked to its own,
+exists and the folder can be written to; once every instance has its outcome, and before the summary is made, each is written under a temporary name and then linked to its own,
 so no half file is left and an existing one is never overwritten. The old store is never changed: `OldSource` has no write and a test checks the calls the client saw.
 
 ## A worked example
@@ -252,27 +260,28 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
 
 ## Errors a user can see
 
-| Where                                                                                                | What the user sees                                                                                                                                                                                      | Exit               |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| both or neither of the source flags                                                                  | `USAGE`: give the old store with exactly one of --from-bucket or --from-dir                                                                                                                             | 64                 |
-| `--from-dir` with a bucket-only flag                                                                 | `USAGE`: --from-prefix, --from-region and --from-endpoint go with --from-bucket, not --from-dir                                                                                                         | 64                 |
-| `--from-endpoint` unusable                                                                           | `USAGE`, from the config module's endpoint rules (no value repeated)                                                                                                                                    | 64                 |
-| a flag of `import` on another command                                                                | `USAGE`: --apply is only for import (and so on for each)                                                                                                                                                | 64                 |
-| `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                             | 64                 |
-| `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                           | 64                 |
-| `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                          | 1                  |
-| the old store refuses, cannot be reached or listed                                                   | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` or `STORAGE_FAILED`, the message saying "old store"                                                                                                          | 4                  |
-| the target cannot be read                                                                            | the same codes, for the target                                                                                                                                                                          | 4                  |
-| the target refuses a write                                                                           | the report with `failed` and `notAttempted`; `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` (4), `DOCUMENT_TOO_LARGE` (1)                                                                 | 4 or 1             |
-| a write that keeps losing to another writer                                                          | the report with `CONFLICT`                                                                                                                                                                              | 2                  |
-| something skipped, refused or failed, dry run or `--apply`                                           | the report's statuses and its `SUMMARY`, each with a `do:` line                                                                                                                                         | 1                  |
-| a live experiment that cannot be carried (dry run or not)                                            | the report's `blockers`, each with what to do; nothing written                                                                                                                                          | 1                  |
-| `--check-ids` differs or holds no id                                                                 | the report's `check`; nothing written by that run                                                                                                                                                       | 1                  |
-| the map cannot be written after the run                                                              | a warning on stderr; the report is still printed                                                                                                                                                        | 1                  |
-| `--check-ids` file not there                                                                         | `USAGE`, before anything is read                                                                                                                                                                        | 64                 |
-| per item (report only)                                                                               | `NO_DEFAULT`, `INVALID_PAYLOAD`, `INDEX_UNREADABLE`, `EXPERIMENT_UNREADABLE`, `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, the library's `INVALID_DOCUMENT`, `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE`... | 0 or 1             |
-| a store problem reading the target, or a defect, partway through                                     | the report with that instance `failed` and the rest `notAttempted`; the map is still written                                                                                                            | 4 (1 for a defect) |
-| a defect (the history the library wrote is not the planned one, the finished bytes do not read back) | `UNEXPECTED`                                                                                                                                                                                            | 1                  |
+| Where                                                                                                | What the user sees                                                                                                                                                                                      | Exit                         |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| both or neither of the source flags                                                                  | `USAGE`: give the old store with exactly one of --from-bucket or --from-dir                                                                                                                             | 64                           |
+| `--from-dir` with a bucket-only flag                                                                 | `USAGE`: --from-prefix, --from-region and --from-endpoint go with --from-bucket, not --from-dir                                                                                                         | 64                           |
+| `--from-endpoint` unusable                                                                           | `USAGE`, from the config module's endpoint rules (no value repeated)                                                                                                                                    | 64                           |
+| a flag of `import` on another command                                                                | `USAGE`: --apply is only for import (and so on for each)                                                                                                                                                | 64                           |
+| `--skip` or `--custom-validate` names nothing in the old store                                       | `USAGE`, quoting the value, before anything is planned or written                                                                                                                                       | 64                           |
+| `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                             | 64                           |
+| `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                           | 64                           |
+| `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                          | 1                            |
+| the old store refuses, cannot be reached or listed                                                   | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` or `STORAGE_FAILED`, the message saying "old store"                                                                                                          | 4                            |
+| the target cannot be read                                                                            | the same codes, for the target                                                                                                                                                                          | 4                            |
+| the target refuses a write                                                                           | the report with `failed` and `notAttempted`; `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` (4), `DOCUMENT_TOO_LARGE` (1)                                                                 | 4 or 1                       |
+| a write that keeps losing to another writer                                                          | the report with `CONFLICT`                                                                                                                                                                              | 2                            |
+| something skipped, refused or failed, dry run or `--apply`                                           | the report's statuses and its `SUMMARY`, each with a `do:` line                                                                                                                                         | 1                            |
+| a live experiment that cannot be carried (dry run or not)                                            | the report's `blockers`, each with what to do; nothing written                                                                                                                                          | 1                            |
+| `--check-ids` differs or holds no id                                                                 | the report's `check`; nothing written by that run                                                                                                                                                       | 1                            |
+| the map cannot be written after the run                                                              | a warning on stderr; the report is still printed, its `SUMMARY` ending `the map could not be written`; its exit code is the process's                                                                   | 1, or the run's own if not 0 |
+| `--check-ids` file not there                                                                         | `USAGE`, before anything is read                                                                                                                                                                        | 64                           |
+| per item (report only)                                                                               | `NO_DEFAULT`, `INVALID_PAYLOAD`, `INDEX_UNREADABLE`, `EXPERIMENT_UNREADABLE`, `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, the library's `INVALID_DOCUMENT`, `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE`... | 0 or 1                       |
+| a store problem reading the target, or a defect, partway through                                     | the report with that instance `failed` and the rest `notAttempted`; the map is still written                                                                                                            | 4 (1 for a defect)           |
+| a defect (the history the library wrote is not the planned one, the finished bytes do not read back) | `UNEXPECTED`                                                                                                                                                                                            | 1                            |
 
 ## Alerts
 
@@ -282,7 +291,8 @@ None. The command runs when a person or a job runs it. A script should treat exi
 ## Tests
 
 `tests/commands/import-rerun.test.ts` (reruns after a change, the exit rule with the dry run against the real run,
-`--skip`, the summary, the map), `tests/import/library-rules.test.ts` (the two library rules the import repeats, the
+`--skip`, a name-id filed twice, the summary, the map,
+writes that fail), `tests/import/library-rules.test.ts` (the two library rules the import repeats, the
 shape comparison and the locale reading, against the library over random values),
 `tests/commands/import-proof.test.ts` (the converter broken on purpose: seed, counts, payloads, a locale, a lost
 instance, each must stop the run), `tests/import/*.test.ts` (one file per piece; `counts.test.ts` compares the counts with an independent copy of the old

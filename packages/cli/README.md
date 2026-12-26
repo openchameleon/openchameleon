@@ -465,8 +465,16 @@ Do these in order. `prod/` and `production` stand for your old prefix and your e
    openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt --map migration --apply
    ```
 
-8. **Check what is stored**, before and again after you switch your code. Run step 6 once more: it must exit 0 and end
-   with `to be written: 0 experiments in 0 instances`, and the check must say `passed`. Then list the instances:
+8. **Check what is stored**, before and again after you switch your code. Run step 6 once more. It must exit 0, and
+   the first line under `SUMMARY` must read `to be written: 0 experiments in 0 instances; already there: <n>`. The
+   check's own last line, above `SUMMARY`, says what it found:
+
+   - `check: passed, 0 assignments and 0 payloads differ`: every live experiment was compared.
+   - `check: 1 live experiment not compared (left out with --skip); 29 compared, 0 differ`: you left a live one out with
+     `--skip`, so there is nothing to compare for it. The `SUMMARY` names it; its users get the default.
+   - `check: FAILED, ...` (exit 1): something differs. Do not switch.
+
+   Then list the instances:
 
    ```sh
    openchameleon list --env production
@@ -476,7 +484,11 @@ Do these in order. `prod/` and `production` stand for your old prefix and your e
    ([rolling out](../../guide/migrating-from-aws-chameleon.md#15-rolling-out)). Run step 6 once more when the last one
    has moved.
 
-A run that is stopped or fails part way is finished by running the same command again.
+A run that is stopped or fails part way is finished by running the command again. A run that got as far as its report
+has written the map even when it failed, and the map never overwrites, so give the second `--apply` a new `--map` name.
+
+If you changed anything in a copy of the old bucket, every later step, reruns included, reads that copy: give
+`--from-dir` with it in place of `--from-bucket` and `--from-prefix`. The old bucket still has the unchanged data.
 
 ```text
   old bucket (read only)                                          your store (the usual flags)
@@ -488,23 +500,23 @@ A run that is stopped or fails part way is finished by running the same command 
 ```
 
 ```sh
-openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --map migration
+openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --map migration --apply
 ```
 
-| Flag                               | Meaning                                                                                                                                                                                                         |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--from-bucket <name>`             | The old bucket. Give this or `--from-dir`.                                                                                                                                                                      |
-| `--from-prefix <path>`             | Where in the old bucket the instance folders are. Default: the root.                                                                                                                                            |
-| `--from-region <name>`             | The old bucket's region. Default: the AWS SDK's choice.                                                                                                                                                         |
-| `--from-endpoint <url>`            | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                                |
-| `--from-dir <folder>`              | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                                  |
-| `--defaults <file>`                | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                                   |
-| `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                                      |
-| `--apply`                          | Create the documents. Without it nothing is written anywhere.                                                                                                                                                   |
-| `--skip <what>`                    | Leave out on purpose an instance (`<old instance>`) or one experiment (`<old instance>/<old name-id>`, split at the first `/`). Repeatable. The report lists what was left out.                                 |
-| `--custom-validate <old instance>` | Your code passes its own `validate` to `getInstance` for this instance, so payloads need not have the shape of the default. Repeatable. The code **must** then pass `validate`, or every user gets the default. |
-| `--check-ids <file>`               | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)).                |
-| the usual store flags              | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` records nothing here: the import makes no change of its own.                 |
+| Flag                               | Meaning                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--from-bucket <name>`             | The old bucket. Give this or `--from-dir`.                                                                                                                                                                                                                                                                                                                                                      |
+| `--from-prefix <path>`             | Where in the old bucket the instance folders are. Default: the root.                                                                                                                                                                                                                                                                                                                            |
+| `--from-region <name>`             | The old bucket's region. Default: the AWS SDK's choice.                                                                                                                                                                                                                                                                                                                                         |
+| `--from-endpoint <url>`            | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                                                                                                                                                                                                                |
+| `--from-dir <folder>`              | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                                                                                                                                                                                                                  |
+| `--defaults <file>`                | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                                                                                                                                                                                                                   |
+| `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                                                                                                                                                                                                                      |
+| `--apply`                          | Create the documents. Without it nothing is written anywhere.                                                                                                                                                                                                                                                                                                                                   |
+| `--skip <what>`                    | Leave out on purpose an instance (`<old instance>`, with every record in it) or one experiment (`<old instance>/<old name-id>`; the longest instance name the old store has is read first, so a name may hold `/`). Of a `name-id` filed in both `index.json` and `archive.json`, only the archived copy is left out. Repeatable. A value that names nothing in the old store is a usage error. |
+| `--custom-validate <old instance>` | Your code passes its own `validate` to `getInstance` for this instance, so payloads need not have the shape of the default. Repeatable. The code **must** then pass `validate`, or every user gets the default. A name the old store does not have is a usage error.                                                                                                                            |
+| `--check-ids <file>`               | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)).                                                                                                                                                                                                |
+| the usual store flags              | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` records nothing here: the import makes no change of its own.                                                                                                                                                                                                 |
 
 The old bucket is opened so that a write to it cannot be expressed: the code that reads it can list and read
 objects and has no write call. The credentials for it need `s3:GetObject` and `s3:ListBucket`. The store the
@@ -632,9 +644,13 @@ import into a new empty prefix.
 
 A stopped, draft or archived experiment that cannot be carried does not block: the rest is written, it is listed under
 `LEFT OUT`, and the run exits 1 until you fix it or accept the loss with `--skip <old instance>/<old name-id>`. A
-name-id filed in both `index.json` and `archive.json` is such a case (`DUPLICATE_RECORD`): only the `index.json` record
-is imported, and `--skip` of that name-id leaves out both. Every instance is worked out and checked before the first
-write.
+`name-id` filed in both `index.json` and `archive.json` is such a case (`DUPLICATE_RECORD`): the `index.json` record is
+imported, and `--skip` of that `name-id` leaves out the archived copy alone, which is what is lost. To leave out a live
+experiment filed twice, or an `index.json` record that cannot be carried beside an archived copy, skip the instance.
+Every instance is worked out and checked before the first write.
+
+A rerun compares what the old store holds now. An instance deleted from the old store after your first import is not in
+it any more, so nothing notices: it **stays live in the new store** until you deactivate it there.
 
 #### Checking with your own ids
 
@@ -724,8 +740,11 @@ The report lists, per instance and experiment, the old name and the new, whether
 had and the state it arrives in, the seed, counts and shares carried, and its status: `ready` (a dry run),
 `created`, `alreadyImported`, `nothing` (an instance with nothing to add), `exists`, `skipped` (with the reason),
 `leftOut` (`--skip`) or, after a blocked or failed run, `failed` and `notAttempted`. After the long list, the report
-ends with a `SUMMARY`: what will be or was written, the live experiments proven, each blocker and each thing left out
-with a `do:` line and the flag to paste, every `--custom-validate` flag at once, and the exit code. `--json` also lists
+ends with a `SUMMARY`: what will be or was written; how many experiments were live in the old store, and how many of
+those are proven, blocked and left out with `--skip` (the three add up to the first); how many live only in the new
+store stop the run; the name of every live experiment left out with `--skip`, whose users will get the default; each
+blocker and each thing left out without being asked, with a `do:` line and the flag to paste; every `--custom-validate`
+flag at once; and the exit code. `--json` also lists
 `blockers`, the same facts under `summary` and, with `--check-ids`, `check` with `notCompared`.
 Under each are warnings (a name that took a suffix, a locale an arm did not have, an equal split the old library ran)
 and what was not carried. **It never prints a payload, a translation, a default or an
@@ -771,21 +790,22 @@ on experiment rows, and in the JSON on each experiment). It lists what was skipp
 names it would have had. A CSV cell that a spreadsheet would read as a formula (it starts with `=`, `+`, `-` or
 `@`) gets a leading `'`; the JSON holds the exact value. The map never overwrites: if either file exists, or the folder of the path is not there or cannot be written to, the
 command exits 64 with nothing read and nothing written. The files are written at the end, each under a temporary name
-beside it and then given its name, so a run that is stopped or fails leaves no half map and the same command works
-again. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
-again. If the map cannot be written after the import, a warning says so and the exit is 1. Keep it under version control until the last row that needs it is
+beside it and then given its name, so no half map is left. A run that ends with a report writes the map, a failed one too, so the next run needs a new
+`--map` name. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
+again. If the map cannot be written after the import, a warning says so, the `SUMMARY` ends with `the map could not be written`,
+and a run that would have exited 0 exits 1. Keep it under version control until the last row that needs it is
 gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
 
 ### Errors you can see
 
-| Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                         |
-| ---- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    |                                                              | everything asked for is carried or already there, dry run or `--apply`: every experiment is `ready`, `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                               |
-| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                |
-| 1    | (the report's blockers, check and statuses)                  | a blocker (nothing written), a failed `--check-ids` (nothing written), or something left out without `--skip` (the rest is written), dry run or `--apply`                                                                                                                                                                                    |
-| 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                |
-| 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                             |
-| 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists or whose folder is not there; any flag of `import` on another command |
+| Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    |                                                              | everything asked for is carried or already there, dry run or `--apply`: every experiment is `ready`, `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                                                                                                      |
+| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                                                                                       |
+| 1    | (the report's blockers, check and statuses)                  | a blocker (nothing written), a failed `--check-ids` (nothing written), or something left out without `--skip` (the rest is written), dry run or `--apply`                                                                                                                                                                                                                                                           |
+| 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                                                                                       |
+| 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                                                                                                    |
+| 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists or whose folder is not there; a `--skip` or `--custom-validate` that names nothing in the old store; any flag of `import` on another command |
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an

@@ -1274,8 +1274,9 @@ What it needs from you:
   reproduce that.
 - **No experiment change in either library after the import**, until you no longer want to go back
   ([rolling back](#rolling-back)). A change in the old library is not carried by itself: running the import again adds
-  new experiments, and stops with a blocker for one that was stopped, replaced or edited, since it never changes
-  anything in the new store.
+  new experiments, and stops with a blocker for a live one that was stopped, replaced or edited, since it never changes
+  anything in the new store. An edited experiment that is not live is reported `exists` and left as it is, and the run
+  exits 1 until you `--skip` it. An instance deleted from the old store is not noticed, and stays live in the new one.
 - **Proof.** `--check-ids` compares the old arm with the new one for your own ids
   ([checking with your own ids](../packages/cli/README.md#checking-with-your-own-ids)). It reads the seed and table
   from the old bucket, not from your running servers, so where your analytics recorded arms, compare a sample with
@@ -1511,7 +1512,7 @@ the report and the errors are in the
 [CLI README](../packages/cli/README.md#importing-an-aws-chameleon-bucket).
 
 ```sh
-openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --map migration
+openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
 ```
 
 1. **Write the defaults file.** The old `template` was only a shape check, so the import cannot know what your
@@ -1520,18 +1521,19 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
    no default is reported and not imported, and a dry run lists them all, so one pass fills the file in.
 2. **Run it as a dry run, with your ids.** Without `--apply` nothing is written to any store; the report lists, per
    instance and experiment, the old name and the new, the state, the seed, counts and shares carried, a status
-   (`ready`, `alreadyImported`, `skipped` with the reason, `exists`) and its warnings. Add `--check-ids ids.txt` (one
+   (`ready`, `alreadyImported`, `nothing`, `skipped` with the reason, `exists`, `leftOut`) and its warnings. Add `--check-ids ids.txt` (one
    id per line, UTF-8) to compare the old arm and payloads with the new ones; it exits 1 when anything differs. It never
    prints a payload, a translation, a default, an old template or an id.
-3. **Read the report and the map.** `--map <path>` writes `<path>.json` and `<path>.csv`
-   ([section 5](#5-ids-stored-outside-the-library)); it is written on a dry run too, and it refuses to overwrite an
-   existing file. Keep it under version control until the last row that needs it is gone.
-4. **Run it again with `--apply`.** While any live experiment cannot be carried exactly, nothing is written and the
+3. **Read the report.** It ends with a `SUMMARY` that says what to do, with the flag to paste; add those flags to every
+   later run.
+4. **Run it again with `--apply` and `--map <path>`.** The map, `<path>.json` and `<path>.csv`
+   ([section 5](#5-ids-stored-outside-the-library)), refuses to overwrite an existing file, so a second `--apply` needs a
+   new name. Keep it under version control until the last row that needs it is gone. While any live experiment cannot be carried exactly, nothing is written and the
    report says what to do; `--skip <old instance>` or `--skip <old instance>/<old name-id>` leaves something out on
    purpose. The command exits 0 only when everything asked for is carried or already there, as a dry run does. The
    report ends with a summary, and the CLI README has
    [the whole day step by step](../packages/cli/README.md#the-day-step-by-step). To change anything old, copy the bucket
-   to a folder on a disk that keeps upper and lower case, edit the copy and import it with `--from-dir`. Each instance's document is created
+   to a folder on a disk that keeps upper and lower case, edit the copy and import it with `--from-dir`; every later run then reads that copy too. Each instance's document is created
    only if it does not exist; when the target already holds one, the new experiments are added after those already in
    it, against the version read, so nothing already there changes. A second run reports `alreadyImported` and
    succeeds; a different experiment under the same name is `exists` and never overwritten, and a live experiment in the
