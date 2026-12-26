@@ -3,6 +3,10 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as Files from 'node:fs/promises'
+import { storageFailure, type IStorageAdapter } from 'openchameleon/adapter-kit'
+import { actionOf, leftOutAction } from '@/import/advice.js'
+import { exitCodeOf } from '@/import/outcome.js'
+import { createStorage } from '@/storage.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
 import { arm } from '../helpers/seed.js'
@@ -468,6 +472,122 @@ describe('import: what a rerun says', () => {
     expect(outcome.stdout).toContain('DOCUMENT_TOO_LARGE')
     expect(outcome.stdout).toContain('nobody is in')
     expect(outcome.stdout).not.toContain('maxDocumentBytes')
+  })
+})
+
+const target = () =>
+  createStorage({ bucket: FAKE_BUCKET, prefix: 'new/' }, { client: h.fake.client })
+
+const run = (storage: IStorageAdapter, ...extra: string[]) =>
+  h.runWith(
+    storage,
+    'import',
+    ...['--from-bucket', FAKE_BUCKET, '--from-prefix', 'old/'],
+    ...['--bucket', FAKE_BUCKET, '--prefix', 'new/', '--defaults', 'defaults.json', '--apply'],
+    ...extra,
+  )
+
+/** The real target with another `write`. */
+const writing = (write: IStorageAdapter['write']): IStorageAdapter => {
+  const real = target()
+  return {
+    capabilities: real.capabilities,
+    read: (key, options) => real.read(key, options),
+    list: (prefix, options) => real.list(prefix, options),
+    write,
+  }
+}
+
+describe('import: a write that does not go through', () => {
+  it('writes nothing after a conflict when the new plan is blocked', async () => {
+    seedOld(h, 'old/', 'paywall', {
+      active: 'Test-1',
+      experiments: [experiment('Test', running), experiment('Draft')],
+    })
+    const real = target()
+    let writes = 0
+    const outcome = await run(
+      writing(async (key, bytes, ifMatch) => {
+        writes += 1
+        if (writes === 1) {
+          const other = await h.manage('paywall', 'new/')
+          await other.createExperiment(
+            { name: 'mine' },
+            arm('a', { title: 'a' }),
+            [arm('b', { title: 'b' })],
+            [50, 50],
+          )
+          await other.activateExperiment({ name: 'mine' })
+        }
+        return real.write(key, bytes, ifMatch)
+      }),
+    )
+    expect(outcome.code, outcome.stdout).toBe(2)
+    expect(writes).toBe(1)
+  })
+
+  it.each([
+    ['tooLarge', 1, 'DOCUMENT_TOO_LARGE'],
+    ['failed', 4, 'STORAGE_FAILED'],
+    ['thrown', 4, 'STORAGE_FAILED'],
+  ] as const)('ends a %s write with exit %i', async (kind, code, reason) => {
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    let writes = 0
+    const outcome = await run(
+      writing(() => {
+        writes += 1
+        return kind === 'thrown'
+          ? Promise.reject(new Error('boom'))
+          : Promise.resolve(storageFailure(kind))
+      }),
+    )
+    expect(outcome.code, outcome.stdout).toBe(code)
+    expect(outcome.stdout).toContain(reason)
+    expect(writes).toBe(1)
+  })
+
+  it('checks your ids against the bytes the store holds, not the ones it was sent', async () => {
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    await h.write('ids.txt', Array.from({ length: 50 }, (_, i) => `id-${i}`).join('\n'))
+    const real = target()
+    const outcome = await run(
+      writing((key, bytes, ifMatch) => {
+        const text = new TextDecoder().decode(bytes).replace('"seed":17', '"seed":18')
+        return real.write(key, new TextEncoder().encode(text), ifMatch)
+      }),
+      '--check-ids',
+      'ids.txt',
+    )
+    expect(outcome.code, outcome.stdout).toBe(1)
+    expect(outcome.stdout).toContain('check: FAILED')
+  })
+})
+
+describe('import: the exit rule and the advice', () => {
+  it.each(['notAttempted', 'failed', 'skipped'] as const)(
+    'exits 1 for an instance that is %s, whatever else is fine',
+    (status) => {
+      const instance = {
+        oldName: 'a',
+        newName: 'a',
+        renamed: false,
+        status,
+        action: null,
+        warnings: [],
+        experiments: [],
+      }
+      expect(exitCodeOf({ instances: [instance], blockers: [] }, undefined)).toBe(1)
+    },
+  )
+
+  it('calls a failed proof a bug, and does not tell anyone to restart what nobody is in', () => {
+    for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN']) {
+      expect(actionOf(code, 'a')).toContain('This is a bug in the import')
+    }
+    for (const code of ['SEED_NOT_CARRIED', 'SPLITS_NOT_CARRIED']) {
+      expect(leftOutAction(code, 'a', 'b-1')).toContain('create it again by hand')
+      expect(leftOutAction(code, 'a', 'b-1')).not.toContain('stop the experiment')
+    }
   })
 })
 
