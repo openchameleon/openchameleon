@@ -13,9 +13,26 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Changed
 
 - **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2 (`algorithmVersion` 2 in exposure events), with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
-- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2, so `create()` rejects with `UNKNOWN_FORMAT_VERSION`, also with `startup: 'serve-defaults'`, until each 0.2.0 document is moved out of the store's folder.
+- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2, so `create()` rejects with `UNKNOWN_FORMAT_VERSION` until each 0.2.0 document is moved out of the store's folder (with `startup: 'serve-defaults'` it starts, and those instances serve their defaults).
 - **Breaking: `continueFrom` takes no splits.** It copies the earlier experiment's seed and stored split, including one that whole percentages cannot express (such as 50.01 and 49.99). Pass `undefined` for `splits` (leave it out of the CLI's experiment file); giving splits as well is refused with `CONTINUE_FROM_MISMATCH`.
 - `updateExperiment` accepts a result's `splits` handed back exactly, as unchanged.
+- **`startup: 'serve-defaults'` serves what it can.** A refused or unread document no longer rejects `create()` or keeps every instance on its default: what loaded is served, and the rest serve their defaults and record no exposure. `onStart` is called at the first listing of the store that answers. The default, `'fail-fast'`, still rejects.
+- `CONFIG_STALE` names the instances that are refused or unread when only some are, also in a new `instances` field.
+
+### Added
+
+- Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
+
+### Fixed
+
+- **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. Deactivate an experiment before deleting its instance's file.
+- With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
+- A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
+- The `STORE_UNREACHABLE` message says the bucket or folder may be missing, and that the file adapter never creates its folder.
+
+### Security
+
+- A document whose locales would multiply its payload past a limit is refused, and a locale overlay with no keys no longer copies the payload.
 
 ### Upgrading from 0.2.0
 

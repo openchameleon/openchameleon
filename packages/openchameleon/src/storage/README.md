@@ -58,7 +58,8 @@ CommonJS and ES modules alike; the legacy `node10` setting does not read subpath
   equals `ifNoneMatch` is `unchanged`, not `tooLarge` (no bytes are sent, so the cap is not at
   risk; a store that answers a conditional read itself, like S3 with a 304, does this already).
   Otherwise check the declared length, and stop reading past `maxBytes` and return
-  `tooLarge`, so an oversized object never fills memory. A missing object is `notFound`. A
+  `tooLarge`, so an oversized object never fills memory. A body that ends before the length the store
+  declared is `failed`, never a shorter document. A missing object is `notFound`. A
   `maxBytes` that is not a positive whole number (`NaN`, zero, a negative, a fraction, `Infinity`),
   or no options at all, is a defect in the caller, like a foreign key: return `failed` without
   reading, because a comparison against `NaN` is never true and would let the read run unbounded.
@@ -443,7 +444,7 @@ Listings ignore it, and the next write to the same key removes it once it is old
   SHA-256 can equal, so the runtime's follow-up `read`, which passes the version it holds (a
   SHA-256 or none), answers `tooLarge`: at a refresh only that
   instance is refused (`DOCUMENT_REFUSED`) while every other instance keeps serving, and at startup
-  `create()` rejects with `INVALID_DOCUMENT` naming it, instead of `STORE_UNREACHABLE`; a file over 2 GiB
+  `create()` rejects with `INVALID_DOCUMENT` naming it (`serve-defaults` resolves instead), instead of `STORE_UNREACHABLE`; a file over 2 GiB
   no longer fails the listing. With no `maxBytes`, every file is
   hashed in full. It keeps regular files whose name is a valid
   instance name plus `.json`; anything with such a name that is not a regular file (a link, a folder, a

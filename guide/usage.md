@@ -290,14 +290,39 @@ the table below.
 | `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                  |
 | `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                             |
 
-**Booting while the store is down.** With `startup: 'serve-defaults'`, an outage of the store (the
-bucket unreachable, timing out or refusing the read) at startup no longer stops the app: `create()`
-resolves, every `getVariation` answers the default you gave `getInstance`, and no exposure is recorded.
-The refresh keeps retrying on its schedule, and the first pass that reads every file switches to the
-stored experiments and calls `onStart`. The usual alerts tell the team: `REFRESH_FAILED` at once,
-`CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval), `CONFIG_RECOVERED` at the switch. An invalid file or one of another format version, or
-a bad option, still rejects. The first read gets 5 seconds: if the bucket hangs, `create()` resolves within 5 s on defaults (without the option it waits the full 90 seconds at the default interval before rejecting), and a first read slower than 5 s also boots on defaults and goes live at the next refresh. Only an app whose users can safely see the default while the store is down
-should choose it; the default stays fail-fast.
+**Booting while the store is down.** With `startup: 'serve-defaults'`, `create()` resolves even when
+the store or a file cannot be read, and serves what it can. If the bucket cannot be listed, every
+`getVariation` answers the default you gave `getInstance`. If it can, each file that was read and
+accepted is live, and an instance whose file is refused (invalid, or another format version) or could
+not be read serves its default; unread files are tried again at each refresh. No exposure is recorded
+for an instance on its default. `onStart` is called at the first listing that answers. The usual
+alerts tell the team: `REFRESH_FAILED` or `DOCUMENT_REFUSED` at once, `CONFIG_STALE` at the tenth
+unsuccessful pass counting the startup one (about 4.5 minutes after boot at the default interval).
+A bad option still rejects. The first pass gets 5 seconds: what was read by then is served (without
+the option `create()` waits the full 90 seconds at the default interval before rejecting). Only an
+app whose users can safely see the default should choose it; the default stays fail-fast.
+
+**Give the experiments a bucket or prefix of their own.** Every `<name>.json` directly under it that
+fits the instance name rule is read as a document, so a foreign file there is refused, and with the
+default `startup` that stops the next boot.
+
+**After a change, servers differ for a while.** Each server re-reads the store on its own timer, so
+for up to about 33 seconds (the interval plus its 10 % jitter, plus the time a refresh takes) some
+serve the old configuration and some the new:
+
+```
+ 12:00:00  you activate paywall-2026
+ 12:00:05  u1 ─► server A (not refreshed)   default, no exposure
+ 12:00:12  u1 ─► server B (refreshed)       slideshow, exposure recorded
+ 12:00:20  u1 ─► server A                   default again, no exposure
+ 12:00:33  every server has refreshed       slideshow from now on
+```
+
+The same user can flicker between the default and their arm after an activation or a deactivation,
+and can be exposed to both experiments around a swap. The assignment itself never differs between
+servers. In analysis, start the window a minute after a change, and leave out
+users whose first exposure falls inside that minute if seeing both would skew the result. After a
+deactivation or swap, exposures of the old experiment can still arrive for up to that long.
 
 Each refresh makes one listing call per 1,000 keys under the prefix and downloads only files that changed.
 A bucket listing returns up to 1,000 keys per call and walks every key under the prefix, so give the
@@ -386,10 +411,39 @@ What to know about it:
   of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
 - It is never called for the default, for a forced (QA) view or for an invalid id.
 - It never carries the payload, the locale or anything about the user beyond the id you passed.
-- It must be quick: it runs on the request path. Batch or queue inside it if your analytics is slow.
+- It runs inside the request, so it must only hand the event over. Do no network call or file write
+  in it (an `async` function still runs up to its first `await` inside the request); queue the event
+  and send it elsewhere:
 - If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
   request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
 - Delivery is at least once, not exactly once; `exposureKey` makes a duplicate harmless.
+
+```ts
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { sendBatch(events: readonly ExposureEvent[]): Promise<void> }
+
+const queue: ExposureEvent[] = []
+const MAX_QUEUED = 10_000 // bound it: a slow analytics service must not fill the memory
+
+setInterval(() => {
+  const batch = queue.splice(0, 500)
+  if (batch.length > 0) {
+    analytics.sendBatch(batch).catch(() => console.warn('exposures were not sent'))
+  }
+}, 1_000).unref()
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: (event) => {
+    if (queue.length < MAX_QUEUED) queue.push(event)
+  },
+})
+```
+
+This sketch drops a batch that fails and whatever is queued at shutdown; use your analytics client's
+own queue if it has one.
 
 The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
 `revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
@@ -569,7 +623,7 @@ export const chameleon = await OpenChameleon.create({
   logger: console,
   onStart: ({ instances }) => metrics.gauge('chameleon.instances', instances.length),
   onError: ({ code, instance }) => {
-    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE')
+    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE' || code === 'STORE_EMPTY')
       alerts.send(code, instance ?? 'store')
   },
 })
@@ -577,14 +631,17 @@ export const chameleon = await OpenChameleon.create({
 
 (The empty `onExposure` only keeps this example short; a real application sends exposures.)
 
-Alert at least on these two. The others are `REFRESH_FAILED` (the first failed refresh of a streak),
-`CONFIG_RECOVERED`, `INVALID_PAYLOAD`, `INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`
-and `HOOK_FAILED`.
+Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
+`REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED` and `HOOK_FAILED`.
 
-| Code               | What it means                                                                                                                                             | What to do                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `DOCUMENT_REFUSED` | a stored instance file is invalid at a refresh and is not served; users get the last good copy                                                            | read the message, fix the file or the change                                   |
-| `CONFIG_STALE`     | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | check the bucket, the credentials, the network and any `DOCUMENT_REFUSED` line |
+| Code                 | What it means                                                                                                                                             | What to do                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `DOCUMENT_REFUSED`   | a stored instance file is invalid and is not served; users get the last good copy, or the default where there is none                                     | read the message, fix the file or the change                                                |
+| `CONFIG_STALE`       | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | `instances` names the ones at fault when only some are; else check the store and its access |
+| `STORE_EMPTY`        | the store lists no file although this server holds some (error), or had none at startup (warn)                                                            | check the bucket, prefix or folder, and restore deleted files                               |
+| `INSTANCE_REMOVED`   | one instance's file is gone; it serves its default                                                                                                        | restore the file, unless you removed it                                                     |
+| `INSTANCE_NOT_FOUND` | your code asked for an instance with no file (info)                                                                                                       | expected before its first experiment; otherwise check the name                              |
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
 `onError` is called for every warning and error line with the same code, never with an id or a payload.
@@ -890,8 +947,12 @@ it, for this one task:
 aws s3 rm "s3://$BUCKET/prod/paywall.json"
 ```
 
+**Deactivate its experiment first.** Servers then already serve the default. This matters for the
+only file in the store: a server cannot tell its removal from a wrong bucket, so it keeps serving
+what it holds, logging `STORE_EMPTY`, until it restarts.
+
 On a versioned bucket this leaves a delete marker and keeps the older versions, so the file can be
-recovered. Servers drop the instance at their next refresh; code that still asks for it serves its
+recovered. Where other files remain, servers drop the instance at their next refresh; code that still asks for it serves its
 default. If you only want one experiment gone, not the instance, use `archive` and then `delete` on
 that experiment: that rewrites the instance's file and needs no delete permission.
 
@@ -1002,18 +1063,25 @@ move the arm: the arm follows the id you passed to `getVariation`.
 
 ## When something goes wrong
 
+**Who changed the store?** The history inside a document is written by whoever writes the document,
+so it is a convenience, not an audit log. To see who wrote to the bucket, turn on S3 server access
+logs or CloudTrail data events for it (data events are off by default and cost extra).
+
+**An instance serves its default unexpectedly.** Look for `STORE_EMPTY`, `INSTANCE_NOT_FOUND`,
+`INSTANCE_REMOVED` or `DOCUMENT_REFUSED` in the log.
+
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
 
 | Code                     | Usual cause                                                                                                                                                                                                                                 |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), no network, a timeout                                                                                                                                                         |
+| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                               |
 | `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                              |
 | `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) |
 | `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                       |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
-`DOCUMENT_TOO_LARGE` (delete archived experiments, or raise `maxDocumentBytes` on every server and
+`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads; else delete archived experiments, or raise `maxDocumentBytes` on every server and
 writer; when the store itself refused the write, raise the store's limit instead) and the other
 typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
 exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.
