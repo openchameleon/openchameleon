@@ -42,6 +42,8 @@ import type {
   InstanceOptions,
   Logger,
   ManagementHandle,
+  RuntimeStatus,
+  StartInfo,
   Variation,
 } from './types.js'
 
@@ -180,6 +182,13 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   view(): InstanceView {
     return this.read(this.name)
   }
+}
+
+/** Each held instance with the hash of its document, in alphabetical order. */
+function versionsOf(entries: ReadonlyMap<string, SnapshotEntry>): StartInfo['instances'] {
+  return [...entries.values()]
+    .map(({ name, configVersion }) => ({ name, configVersion }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
 }
 
 /** The pass as far as its reads got: a document with no result counts as unread. */
@@ -367,10 +376,11 @@ export class Runtime implements Chameleon {
 
   async #load(): Promise<void> {
     const serveDefaults = this.#options.startup === 'serve-defaults'
+    const startedAt = this.#clock.now()
     const pass = await this.#boundedPass(serveDefaults ? SERVE_DEFAULTS_FIRST_PASS_MS : undefined)
     if (!serveDefaults) assertStartable(pass)
     this.#warnIfNoExposure()
-    this.#finish(pass)
+    this.#finish(pass, startedAt)
   }
 
   #warnIfNoExposure(): void {
@@ -383,9 +393,7 @@ export class Runtime implements Chameleon {
   }
 
   #callOnStart(entries: ReadonlyMap<string, SnapshotEntry>): void {
-    const instances = [...entries.values()]
-      .map(({ name, configVersion }) => ({ name, configVersion }))
-      .sort((a, b) => (a.name < b.name ? -1 : 1))
+    const instances = versionsOf(entries)
     const { onStart } = this.#options
     if (onStart !== undefined) this.#reporter.callHook('onStart', () => onStart({ instances }))
   }
@@ -542,10 +550,11 @@ export class Runtime implements Chameleon {
   }
 
   async #refresh(): Promise<void> {
+    const startedAt = this.#clock.now()
     const pass = await this.#boundedPass()
     if (this.#closed) return
     try {
-      this.#finish(pass)
+      this.#finish(pass, startedAt)
     } catch {
       // Whatever went wrong after the read counts as a failed refresh.
       try {
@@ -593,7 +602,7 @@ export class Runtime implements Chameleon {
   }
 
   /** Apply a pass, at startup or at a refresh: swap in what it read, log, count it, call the hooks. */
-  #finish(pass: Pass): void {
+  #finish(pass: Pass, startedAt: number): void {
     if (!pass.ok) {
       if (pass.failure === 'empty') this.#reportEmpty()
       else this.#fail(pass.failure)
@@ -615,7 +624,7 @@ export class Runtime implements Chameleon {
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
     if (starting) this.#reportStart(pass)
-    this.#count(pass)
+    this.#count(pass, startedAt)
     if (starting) {
       this.#callOnStart(this.#snapshot.entries)
       return
@@ -693,7 +702,7 @@ export class Runtime implements Chameleon {
   }
 
   /** Count the pass as successful or not, naming the documents at fault when only some are. */
-  #count(pass: Pass & { readonly ok: true }): void {
+  #count(pass: Pass & { readonly ok: true }, startedAt: number): void {
     const atFault = [...pass.refused.map(({ name }) => name), ...pass.unread].sort()
     const affected = atFault.length < pass.listed.size - pass.skipped.length ? atFault : []
     if (pass.failed !== undefined) {
@@ -701,7 +710,7 @@ export class Runtime implements Chameleon {
     } else if (pass.refused.length > 0) {
       this.#fail('refused', affected)
     } else {
-      const recovered = this.#staleness.success(this.#clock.now())
+      const recovered = this.#staleness.success(this.#clock.now(), startedAt)
       if (recovered !== null) {
         this.#reporter.emit({
           code: 'CONFIG_RECOVERED',
@@ -844,6 +853,16 @@ export class Runtime implements Chameleon {
   #viewOf(name: string): InstanceView {
     if (!this.#started) return compileInstance(name, undefined, () => true).view
     return this.#snapshot.views.get(name) ?? compileInstance(name, undefined, () => true).view
+  }
+
+  status(): RuntimeStatus {
+    const at = this.#staleness.lastSuccess
+    return {
+      ready: this.#started,
+      lastRefreshAt: at === null ? null : new Date(at).toISOString(),
+      // Until a listing has answered, a document written by this process is held and not served.
+      instances: this.#started ? versionsOf(this.#snapshot.entries) : [],
+    }
   }
 
   getAllInstances(): readonly string[] {

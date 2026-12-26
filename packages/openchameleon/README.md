@@ -417,10 +417,39 @@ live.state // 'live'
   order, as of the last refresh.
 - `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
   in alphabetical order.
+- `chameleon.status()` says what this server holds: `ready`, `lastRefreshAt` and each instance's
+  `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
+  ([below](#what-this-server-holds-status)).
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running finishes its store calls but applies nothing and calls no
   hook. Calls made after `close` keep working on the last snapshot. The timers never keep the process
   alive, but call `close` in scripts and tests so they exit cleanly.
+
+### What this server holds: `status()`
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+chameleon.status()
+// {
+//   ready: true,
+//   lastRefreshAt: '2026-12-26T02:24:18.834Z',
+//   instances: [{ name: 'paywall', configVersion: '224be5e4d7a8b1b9b2607e395290885d9010e02fd39ca5c12267ecfbc81aebb0' }],
+// }
+```
+
+- **`ready`**: a listing of the store has answered, so what is served comes from it and not only from your
+  defaults. Use it as a readiness probe. It says nothing about one instance: if one must be there, look for it
+  in `instances`.
+- **`lastRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
+  refresh that could not read the store, listed nothing while documents are held, or refused or could not
+  read a document does not move it, so its age is what to alert on.
+- **`instances`**: what is served, by name, with the SHA-256 of each document (the `configVersion` of exposure
+  events). Servers that report the same `configVersion` for an instance serve the same document.
+
+The [runtime's table](src/runtime/README.md#what-status-answers) says what it answers in every state.
 
 ## The file adapter: `file()`
 

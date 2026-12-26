@@ -353,6 +353,19 @@ export interface ManageOptions {
   readonly maxDocumentBytes?: number
 }
 
+/** What this server holds and how old it is, for a readiness probe or an alert. */
+export interface RuntimeStatus {
+  /** A listing of the store has answered: what is served comes from it, not only your defaults. */
+  readonly ready: boolean
+  /**
+   * When the last refresh that fully succeeded started (ISO 8601, UTC): the data is at least that
+   * new. `null` when none has yet.
+   */
+  readonly lastRefreshAt: string | null
+  /** Each instance served from a document, in alphabetical order, with the SHA-256 of its bytes. */
+  readonly instances: StartInfo['instances']
+}
+
 /** The running library: what `create` resolves to. */
 export interface Chameleon {
   /** The instance called `name`; the same one every time for the same default. */
@@ -366,6 +379,8 @@ export interface Chameleon {
   getAllInstances(): readonly string[]
   /** The name of every instance whose document has a live experiment, in alphabetical order. */
   getActiveInstances(): readonly string[]
+  /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
+  status(): RuntimeStatus
   /** Stop the refresh loop. Safe to call twice. */
   close(): Promise<void>
 }

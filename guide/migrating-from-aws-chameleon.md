@@ -320,34 +320,29 @@ Only the first call waits; every later call resolves from the same promise, and 
 **A polled "is it initialised" flag.** The old instance had an `isInitialized` property, and applications
 polled it (or called `reinitializeMainIndex()` to force a reload). Neither exists. Readiness is the
 resolution of `create()`: delete the polling loop and `await` the promise. A health endpoint that wants
-more than "started" can use the hooks, which are called after the first load and after every refresh that
-reached the store:
+more than "started" asks `status()`, which answers from memory:
 
 ```ts
 import { OpenChameleon, type Chameleon } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
 let chameleon: Chameleon | undefined
-let lastLoadedAt: number | undefined
-const loaded = (): void => {
-  lastLoadedAt = Date.now()
-}
 
 export async function connect(): Promise<void> {
   chameleon = await OpenChameleon.create({
     storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
     onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
-    onStart: loaded,
-    onRefresh: loaded,
   })
 }
 
-/** True once the library has started. */
-export const started = (): boolean => chameleon !== undefined
+/** True once the store has answered. */
+export const started = (): boolean => chameleon?.status().ready === true
 
-/** True while a read of the store has succeeded in the last five minutes. */
-export const fresh = (now = Date.now()): boolean =>
-  lastLoadedAt !== undefined && now - lastLoadedAt < 300_000
+/** True while a refresh that fully succeeded started in the last five minutes. */
+export function fresh(now = Date.now()): boolean {
+  const at = chameleon?.status().lastRefreshAt
+  return at != null && now - Date.parse(at) < 300_000
+}
 ```
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
@@ -362,27 +357,20 @@ import { s3 } from '@openchameleon/s3'
 declare const log: { warn(message: string, fields: object): void }
 
 let chameleon: Chameleon | undefined
-let lastLoadedAt: number | undefined
 
 export async function connect(): Promise<void> {
   chameleon = await OpenChameleon.create({
     storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
     onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
     startup: 'serve-defaults',
-    onStart: () => {
-      lastLoadedAt = Date.now() // the first listing that answers, which may be well after boot
-    },
-    onRefresh: () => {
-      lastLoadedAt = Date.now()
-    },
     onError: ({ code }) => {
       if (code === 'REFRESH_FAILED') log.warn('experiments are on defaults or stale', { code })
     },
   })
 }
 
-/** True once a read of the store has succeeded, whether at boot or later. */
-export const live = (): boolean => lastLoadedAt !== undefined
+/** True once a listing of the store has answered, whether at boot or later. */
+export const live = (): boolean => chameleon?.status().ready === true
 ```
 
 What the option does, verified in the runtime:

@@ -645,7 +645,32 @@ Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
 `onError` is called for every warning and error line with the same code, never with an id or a payload.
-`onRefresh` runs after every successful refresh, so you can alert when it goes quiet.
+`onRefresh` runs after a refresh that reached the store, so you can alert when it goes quiet.
+
+**Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
+suits a health endpoint:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+/** A readiness probe: true once the store has answered, so users are not only getting defaults. */
+export const ready = (): boolean => chameleon.status().ready
+
+/** For an alert: true when no refresh has fully succeeded in the last five minutes. */
+export function stale(now = Date.now()): boolean {
+  const { lastRefreshAt } = chameleon.status()
+  return lastRefreshAt === null || now - Date.parse(lastRefreshAt) > 300_000
+}
+
+/** To compare across servers: the same value for an instance means the same document. */
+export const versions = () => chameleon.status().instances
+```
+
+`lastRefreshAt` is when the last refresh that fully succeeded started, so a refresh that could not read the
+store or a file, or refused one, does not move it. After you change an experiment, the change is out when
+every server reports the same `configVersion` for that instance.
 
 ### 10. Shut down
 
