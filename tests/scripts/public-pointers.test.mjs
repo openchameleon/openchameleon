@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,11 +49,13 @@ test('no tracked file points somewhere the public cannot follow, or names someth
 })
 
 // The control: a scan that reported nothing whatever it read would pass the test above.
-test('a tracked file with a pointer fails, and a clean one passes', (t) => {
+test('a tracked file or link with a pointer fails; a clean one and a deleted one pass', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'pointer-scan-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   writeFileSync(join(root, 'AGENTS.md'), `see ${FOLDER}/${PLANNING_DOC} for the plan`)
   writeFileSync(join(root, 'README.md'), 'plain words, nothing to follow')
+  writeFileSync(join(root, 'deleted.md'), 'deleted below, and not staged')
+  symlinkSync(`${FOLDER}/${PLANNING_DOC}`, join(root, 'dangling'))
   const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   for (const args of [
     ['init', '-q'],
@@ -62,8 +64,9 @@ test('a tracked file with a pointer fails, and a clean one passes', (t) => {
     const r = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
   }
+  rmSync(join(root, 'deleted.md'))
   assert.deepEqual(
     scanTracked(root, []).map((h) => h.f),
-    ['AGENTS.md'],
+    ['AGENTS.md', 'dangling'],
   )
 })
