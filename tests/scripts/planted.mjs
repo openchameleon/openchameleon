@@ -30,5 +30,12 @@ export const AWS_KEY = 'AKIA' + '1234567890ABCDEF'
 export const NPM_TOKEN = 'npm_' + 'abcdefghijklmnopqrstuvwxyz0123456789'
 export const GITHUB_TOKEN = 'gh' + 'p_' + 'abcdefghijklmnopqrstuvwxyz0123456789'
 
+export const AWS_SESSION_KEY = 'AS' + 'IA' + '1234567890ABCDEF'
+export const GITHUB_PAT = 'github' + '_pat_' + 'abcdefghij_0123456789AB'
+export const SLACK_TOKEN = 'xox' + 'b-' + '1234567890-abcdefghij'
+export const ARMORED_KEY_HEADER = ['-----BEGIN PGP PRIVATE', 'KEY BLOCK-----'].join(' ')
+export const NPMRC_TOKEN = '//registry.npmjs.org/:_auth' + 'Token=abcd1234efgh5678'
+export const NPMRC_PASSWORD = '_pass' + 'word=hunter22'
+
 /** An absolute home path. */
 export const HOME_PATH = '/' + 'Users' + '/someone/projects/thing.ts:1'

@@ -23,7 +23,13 @@ import {
   parseExtraNeedles,
 } from '../../scripts/verify-tarballs.mjs'
 import {
+  ARMORED_KEY_HEADER,
   AWS_KEY,
+  AWS_SESSION_KEY,
+  GITHUB_PAT,
+  NPMRC_PASSWORD,
+  NPMRC_TOKEN,
+  SLACK_TOKEN,
   FOLDER,
   GITHUB_TOKEN,
   HOME_PATH,
@@ -153,10 +159,13 @@ describe('verify-tarballs — what must never reach the registry', () => {
   test('catches each needle class', () => {
     // Each plant is built at run time (planted.mjs), so this file never holds the text its rules flag.
     const cases = {
-      'private key': [`${KEY_HEADER}\nabc`],
-      'AWS access key id': [AWS_KEY],
+      'private key': [`${KEY_HEADER}\nabc`, ARMORED_KEY_HEADER],
+      'AWS access key id': [AWS_KEY, AWS_SESSION_KEY],
       'npm token': [NPM_TOKEN],
-      'GitHub token': [GITHUB_TOKEN],
+      'GitHub token': [GITHUB_TOKEN, GITHUB_PAT],
+      'Slack token': [SLACK_TOKEN],
+      'npm auth token in a config line': [NPMRC_TOKEN],
+      'npm login in a config line': [NPMRC_PASSWORD, `//registry.npmjs.org/:${NPMRC_PASSWORD}`],
       'absolute home path': [`at ${HOME_PATH}`],
       'private/internal repo reference': [`see the acme-${TREE} repo`, `moved to ${FOLDER}/notes`],
       // With and without the extension: a sourcemap once carried three references written each way.
@@ -198,6 +207,9 @@ describe('verify-tarballs — what must never reach the registry', () => {
       'grid-template-columns: 1fr; gap: 8px',
       'finding the right driver',
       'redactSecrets("AKIAIOSFODNN7EXAMPLE")', // AWS's documented example key
+      '//registry.npmjs.org/:_auth' + 'Token=${NODE_AUTH_TOKEN}',
+      '_auth' + '=${NPM_AUTH}',
+      'this._auth = o.auth; this._password = o.password',
     ]
     for (const text of benign) assert.deepEqual(scan(text), [], `false positive on: ${text}`)
   })
@@ -272,7 +284,7 @@ describe('verify-tarballs --from — scan the tarballs that will be published', 
       }
       const out = join(dir, 'out')
       mkdirSync(out)
-      for (const [file, { name, extra }] of Object.entries(tarballs)) {
+      for (const [file, { name, extra, env }] of Object.entries(tarballs)) {
         const src = join(dir, `src-${file}`)
         mkdirSync(join(src, 'package'), { recursive: true })
         writeFileSync(
@@ -280,6 +292,7 @@ describe('verify-tarballs --from — scan the tarballs that will be published', 
           JSON.stringify({ name, version: '1.0.0' }),
         )
         if (extra !== undefined) writeFileSync(join(src, 'package', 'index.js'), extra)
+        if (env !== undefined) writeFileSync(join(src, 'package', env), 'A=1')
         const r = spawnSync('tar', ['-czf', join(out, file), '-C', src, 'package'])
         assert.equal(r.status, 0)
       }
@@ -312,6 +325,17 @@ describe('verify-tarballs --from — scan the tarballs that will be published', 
         const r = scanFrom(d, o)
         assert.equal(r.status, 1)
         assert.match(r.stderr, /a tarball contains absolute home path/)
+      },
+    )
+  })
+
+  test('fails on an env file inside a tarball, whatever it holds', () => {
+    withWorkspace(
+      { 'a-1.0.0.tgz': { name: 'a', env: '.env.local' }, 'b-1.0.0.tgz': { name: 'b' } },
+      (d, o) => {
+        const r = scanFrom(d, o)
+        assert.equal(r.status, 1)
+        assert.match(r.stderr, /a tarball contains env file/)
       },
     )
   })

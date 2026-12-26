@@ -50,11 +50,15 @@ const TREE = 'intern' + 'al'
 const RULES_DOC = 'hand' + 'book'
 
 export const NEEDLES = [
-  { name: 'private key', re: /-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  { name: 'private key', re: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/ },
   // AKIAIOSFODNN7EXAMPLE is the example key AWS's own documentation uses; it is never a credential.
-  { name: 'AWS access key id', re: /\bAKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}\b/ },
+  { name: 'AWS access key id', re: /\b(?:AKIA(?!IOSFODNN7EXAMPLE)|ASIA)[0-9A-Z]{16}\b/ },
   { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{36}\b/ },
-  { name: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/ },
+  { name: 'GitHub token', re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}\b|github_pat_[A-Za-z0-9_]{22,})/ },
+  { name: 'Slack token', re: /(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,}/ },
+  // The two `.npmrc` rules leave out a `${VARIABLE}` reference, which holds no credential.
+  { name: 'npm auth token in a config line', re: /_authToken\s*=\s*(?!\$\{)[^\s$]{8,}/ },
+  { name: 'npm login in a config line', re: /(?:^|:)_(?:auth|password)=(?!\$\{)[^\s$]{4,}/m },
   { name: 'absolute home path', re: /\/(?:Users|home)\/[a-z][a-z0-9._-]*\//i },
   // A public artifact must carry no pointer the public cannot follow — not a private repo link, and not a
   // bare internal citation either, which implies checkable evidence and then withholds it.
@@ -72,6 +76,9 @@ export const NEEDLES = [
   },
   { name: 'reference to a private rules document', re: new RegExp(`\\b${RULES_DOC}\\b`, 'i') },
 ]
+
+/** A file that must not ship whatever it holds: `.env`, `.env.local` and the like, by its name. */
+const ENV_FILE = /(^|\/)\.env[^/]*$/m
 
 /**
  * Parse operator-supplied needles: one case-insensitive regular expression per line; blank lines and `#`
@@ -181,6 +188,9 @@ function scanTarball(file, pkgName, extra) {
     encoding: 'utf8',
   })
   const hits = scan(contents, extra)
+  if (ENV_FILE.test(execFileSync('tar', ['-tzf', file], { encoding: 'utf8' }))) {
+    hits.push('env file')
+  }
   if (hits.length > 0) {
     console.error(
       `verify-tarballs: ${pkgName} tarball contains ${hits.join(', ')} — refusing to publish`,
