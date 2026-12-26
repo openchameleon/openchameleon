@@ -532,55 +532,42 @@ you what differs.
 
 ### The day, step by step
 
-Do these in order. `prod/` and `production` stand for your old prefix and your environment.
+One release swaps the libraries. The [migration guide](../../guide/migrating-from-aws-chameleon.md#the-one-day-move)
+has the whole day: what to do before it, the check with your own code, the mapping of names, and rolling back. These are
+the same steps with the commands. `production` stands for your environment, and `live-2026-01-15/` for a prefix that
+has never been written.
 
-1. **Freeze experiment changes** in the old library and in the new store, until no return to the old library is wanted
-   ([rolling back](../../guide/migrating-from-aws-chameleon.md#rolling-back)).
-2. **Prepare the new store**, once: `openchameleon init --env production`.
-3. **First dry run**, which writes nothing and lists every instance that needs a default:
-
-   ```sh
-   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production
-   ```
-
-4. **Write `defaults.json`** ([below](#the-defaults-file)).
-5. **Dry run until it exits 0.** Read the `SUMMARY` at the end. Do what each `do:` line says, and add the flags it gives
-   (`--custom-validate`, `--skip`) to this command and to every later one:
+1. **Freeze experiment edits**, in the old library and in the new store, until step 7.
+2. **Import into a fresh prefix.** Never the rehearsal's, or one from an attempt you gave up.
 
    ```sh
-   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
+   openchameleon init --env production --prefix live-2026-01-15/
+   openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt
+   openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt --map migration --apply
+   openchameleon list --env production --prefix live-2026-01-15/
    ```
 
-6. **Check your own ids** (`ids.txt`, one per line, [below](#checking-with-your-own-ids)):
-
-   ```sh
-   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt
-   ```
-
-7. **Write**, keeping the map of old names to new:
-
-   ```sh
-   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt --map migration --apply
-   ```
-
-8. **Check what is stored**, before and again after you switch your code. Run step 6 once more. It must exit 0, and
-   the first line under `SUMMARY` must read `to be written: 0 experiments in 0 instances; already there: <n>`. The
-   check's own last line, above `SUMMARY`, says what it found:
+   The first `import` writes nothing and lists every instance that still needs a default in
+   [`defaults.json`](#the-defaults-file). Run it until it exits 0, doing what each `do:` line of its `SUMMARY` says and
+   adding the flags it gives (`--custom-validate`, `--skip`) to every later run. **`--skip` on a live experiment gives
+   its users the default**: check the name against the old library's own list before you paste one.
+   [`ids.txt`](#checking-with-your-own-ids) holds real ids, one per line. The check's last line says what it found:
 
    - `check: passed, 0 assignments and 0 payloads differ`: every live experiment was compared.
    - `check: 1 live experiment not compared (left out with --skip); 29 compared, 0 differ`: you left a live one out with
      `--skip`, so there is nothing to compare for it. The `SUMMARY` names it; its users get the default.
-   - `check: FAILED, ...` (exit 1): something differs. Do not switch.
+   - `check: FAILED, ...` (exit 1): something differs. Do not go on.
 
-   Then list the instances:
+   Compare the list with the old library's own: exit 0 alone does not show an instance the old store no longer lists.
+   The old library writes at the root of its bucket; add `--from-prefix` only for a copy that sits under a prefix.
 
-   ```sh
-   openchameleon list --env production
-   ```
-
-9. **Switch your code**, one instance at a time, behind a switch you can flip back
-   ([rolling out](../../guide/migrating-from-aws-chameleon.md#15-rolling-out)). Run step 6 once more when the last one
-   has moved.
+3. **Check real ids** with your own code's `getInstance`, `validate` included: arm, payload and locale
+   ([how](../../guide/migrating-from-aws-chameleon.md#the-day)).
+4. **Deploy the release without `aws-chameleon`**, reading the same prefix.
+5. **Watch.**
+6. **Soak, still frozen.**
+7. **Unfreeze.** After this, going back loses the edits made in the new store
+   ([rolling back](../../guide/migrating-from-aws-chameleon.md#rolling-back)).
 
 A run that is stopped or fails part way is finished by running the command again. A run that got as far as its report
 has written the map even when it failed, and the map never overwrites, so give the second `--apply` a new `--map` name.
