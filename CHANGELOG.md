@@ -12,6 +12,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Changed
 
+- The migration from `aws-chameleon` is documented as one release on one day ([the guide](https://github.com/openchameleon/openchameleon/blob/main/guide/migrating-from-aws-chameleon.md)).
 - **Breaking: `openchameleon import` keeps every user in their arm, proves it on every run, and lets nothing go missing quietly.** See [Importing](https://github.com/openchameleon/openchameleon/blob/main/packages/cli/README.md#importing-an-aws-chameleon-bucket).
   - A live experiment arrives **live** (it used to arrive stopped), with the old `hashSeed` (1 when none was stored; any finite number is carried) and the exact bucket counts of the old bounds (50/50 becomes 50.01/49.99). Percentages outside 0 to 100 that sum to 100 are carried instead of being replaced by an equal split, and a table that does not sum to 100 is no longer imported. Translations are taken from what users were served.
   - Every live experiment is compared, from the old store's own JSON, with the finished document: the same arm for every text id of 1 to 256 bytes, and the same payload for the base and every old locale. A longer id now gets the default, and ids your code passed to `aws-chameleon` as numbers all got one arm, which cannot be carried.
