@@ -1,5 +1,6 @@
 import type { JsonValue } from 'openchameleon'
-import { isTree } from './old-json.js'
+import { isTree } from './import/old-json.js'
+import { mergedOver } from './import/translations.js'
 
 /** Where a payload first differs from the default's shape, and the two kinds; never a value. */
 export interface Mismatch {
@@ -44,6 +45,32 @@ export function firstMismatch(shape: JsonValue, value: unknown): Mismatch | unde
       }
     }
     for (let i = next.length - 1; i >= 0; i -= 1) stack.push(next[i] as [string, unknown, unknown])
+  }
+  return undefined
+}
+
+/** An arm as a file gives it: its payload and one overlay per locale. */
+export interface CheckedArm {
+  readonly name: string
+  readonly data: unknown
+  readonly locales?: object
+}
+
+/** Which arm, and which locale if any, first differs from the default, in words that hold no value. */
+export function shapeMessage(
+  arms: readonly CheckedArm[],
+  defaultValue: JsonValue,
+): string | undefined {
+  for (const arm of arms) {
+    const payloads: [string, unknown][] = [['', arm.data]]
+    for (const [tag, overlay] of Object.entries(arm.locales ?? {})) {
+      payloads.push([` locale ${tag}`, mergedOver(arm.data as JsonValue, overlay as JsonValue)])
+    }
+    for (const [locale, payload] of payloads) {
+      const found = firstMismatch(defaultValue, payload)
+      if (found === undefined) continue
+      return `arm '${arm.name}'${locale} does not match the shape of the default: at '${found.path}' the default has ${found.expected} and the payload has ${found.found}`
+    }
   }
   return undefined
 }
