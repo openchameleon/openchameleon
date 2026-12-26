@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
 import type * as RealFs from 'node:fs'
 import {
   chmod,
@@ -17,15 +18,16 @@ import {
 import type * as RealFsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { probeKey } from '@/storage/adapter-kit.js'
 import { file } from '@/storage/file-adapter.js'
 import { conformanceChecks, probeStaleWrite } from '@/testing/index.js'
+import { canLink } from '../helpers/links.js'
 
 // Lets a test make `lstat` report a stale answer for one path, as if the file changed after it.
 const staleLstat = vi.hoisted(() => ({
-  paths: new Map<string, { isFile: () => boolean; size: number; dev: number; ino: number }>(),
+  paths: new Map<string, { isFile: () => boolean; size: number; dev: bigint; ino: bigint }>(),
   noFollowOff: false,
   // Names `readdir` reports as regular files, as if they were regular files when it listed the folder.
   direntFiles: new Set<string>(),
@@ -37,13 +39,22 @@ const staleLstat = vi.hoisted(() => ({
   afterStat: null as { path: string; run: () => Promise<void> } | null,
   // Runs once, right after the next rename away from `from` completes.
   afterRename: null as { from: string; run: () => Promise<void> } | null,
+  // Refuses the next `times` calls of one kind on `path` with this code, as Windows does for a moment.
+  // For a rename `path` is the new name; `create` is an exclusive open and `open` any other.
+  refused: null as { call: string; path: string; code: string; times: number } | null,
+  // Makes `lstat` of `path` report another device than the handle of the file has.
+  device: null as { path: string; dev: bigint } | null,
   // Makes every `link` fail with this code, as on a filesystem without hard links.
   linkFails: null as string | null,
-  // Makes every exclusive create (`O_EXCL`) of `path` fail with this code, the folder staying writable.
-  exclusiveCreateFails: null as { path: string; code: string } | null,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof RealFsPromises>()
+  const refuse = (call: string, path: string): void => {
+    const { refused } = staleLstat
+    if (refused?.call !== call || refused.path !== path || refused.times === 0) return
+    refused.times -= 1
+    throw Object.assign(new Error(`${call} refused`), { code: refused.code })
+  }
   return {
     ...real,
     readdir: (async (path: string, ...rest: unknown[]) => {
@@ -59,7 +70,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
           : entry,
       )
     }) as typeof real.readdir,
+    readFile: (async (path: string, ...rest: unknown[]) => {
+      refuse('readFile', path)
+      return (real.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof real.readFile,
     stat: (async (path: string, ...rest: unknown[]) => {
+      refuse('stat', path)
       const answer = await (real.stat as (...args: unknown[]) => Promise<RealFs.Stats>)(
         path,
         ...rest,
@@ -72,6 +88,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return answer
     }) as typeof real.stat,
     rename: (async (from: string, to: string) => {
+      refuse('rename', to)
       await real.rename(from, to)
       const hook = staleLstat.afterRename
       if (hook?.from === from) {
@@ -87,26 +104,28 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof real.link,
     open: (async (path: string, ...rest: unknown[]) => {
       if (staleLstat.replaced?.path === path) staleLstat.replaced.opens += 1
-      const refused = staleLstat.exclusiveCreateFails
       const flags = rest[0]
-      if (
-        refused?.path === path &&
-        typeof flags === 'number' &&
-        (flags & real.constants.O_EXCL) !== 0
-      ) {
-        throw Object.assign(new Error('create refused'), { code: refused.code })
-      }
+      const exclusive = typeof flags === 'number' && (flags & real.constants.O_EXCL) !== 0
+      refuse(exclusive ? 'create' : 'open', path)
       return (real.open as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
     }) as typeof real.open,
     lstat: (async (path: string, ...rest: unknown[]) => {
+      refuse('lstat', path)
       const answer =
         staleLstat.paths.get(path) ??
         (await (real.lstat as (...args: unknown[]) => Promise<RealFs.Stats>)(path, ...rest))
+      if (staleLstat.device?.path === path) {
+        return Object.assign(Object.create(answer), { dev: staleLstat.device.dev })
+      }
       const swap = staleLstat.replaced
       return swap?.path === path && swap.opens >= 1 && swap.opens <= swap.wrongFor
-        ? Object.assign(Object.create(answer), { ino: answer.ino + 1 })
+        ? Object.assign(Object.create(answer), { ino: BigInt(answer.ino) + 1n })
         : answer
     }) as typeof real.lstat,
+    unlink: (async (path: string) => {
+      refuse('unlink', path)
+      await real.unlink(path)
+    }) as typeof real.unlink,
   }
 })
 
@@ -123,13 +142,18 @@ vi.mock('node:fs', async (importOriginal) => {
 // Makes `lstat` of `path` answer "a regular file of this size" with the device and inode of `like`
 // (by default `path` itself), as if the path still held the file the listing first looked at.
 async function stale(path: string, size: number, like: string = path): Promise<void> {
-  const { dev, ino } = await stat(like)
+  const { dev, ino } = await stat(like, { bigint: true })
   staleLstat.paths.set(path, { isFile: () => true, size, dev, ino })
 }
 
 const encoder = new TextEncoder()
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+// Windows has no POSIX permission bits and no /dev/null, and root reads a file whatever its bits say. A
+// test that depends on them is declared with one of these, so it is skipped there and counted as skipped.
+const itWithPermissions = it.skipIf(process.platform === 'win32' || isRoot)
+const itWithDevices = it.skipIf(process.platform === 'win32')
+const itWithLinks = it.skipIf(!canLink)
 
 const folders: string[] = []
 async function tempDir(): Promise<string> {
@@ -142,10 +166,11 @@ afterEach(async () => {
   staleLstat.noFollowOff = false
   staleLstat.direntFiles.clear()
   staleLstat.replaced = null
+  staleLstat.refused = null
+  staleLstat.device = null
   staleLstat.afterStat = null
   staleLstat.afterRename = null
   staleLstat.linkFails = null
-  staleLstat.exclusiveCreateFails = null
   for (const dir of folders.splice(0)) {
     await chmod(dir, 0o755).catch(() => undefined)
     await rm(dir, { recursive: true, force: true })
@@ -221,21 +246,24 @@ describe('what a listing drops (musts the suite cannot reach)', () => {
 })
 
 describe('a listing names the instance documents it skips because they are not regular files', () => {
-  it('lists a symbolic link in skipped, never in entries, and never reads its target', async () => {
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), '{"secret":true}')
-    await symlink(join(outside, 'secret.json'), join(dir, 'paywall.json'))
-    const adapter = file({ dir })
-    await adapter.write('onboarding.json', encoder.encode('{}'))
-    expect(await adapter.list('')).toEqual({
-      ok: true,
-      entries: [{ key: 'onboarding.json', version: sha256('{}') }],
-      skipped: ['paywall.json'],
-    })
-  })
+  itWithLinks(
+    'lists a symbolic link in skipped, never in entries, and never reads its target',
+    async () => {
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), '{"secret":true}')
+      await symlink(join(outside, 'secret.json'), join(dir, 'paywall.json'))
+      const adapter = file({ dir })
+      await adapter.write('onboarding.json', encoder.encode('{}'))
+      expect(await adapter.list('')).toEqual({
+        ok: true,
+        entries: [{ key: 'onboarding.json', version: sha256('{}') }],
+        skipped: ['paywall.json'],
+      })
+    },
+  )
 
-  it('lists a link to a missing target too', async () => {
+  itWithLinks('lists a link to a missing target too', async () => {
     const dir = await tempDir()
     await symlink(join(dir, 'nowhere.json'), join(dir, 'paywall.json'))
     expect(await file({ dir }).list('')).toEqual({
@@ -258,7 +286,7 @@ describe('a listing names the instance documents it skips because they are not r
     expect('skipped' in listing).toBe(false)
   })
 
-  it('does not name a link whose name is not an instance key', async () => {
+  itWithLinks('does not name a link whose name is not an instance key', async () => {
     const dir = await tempDir()
     await symlink(join(dir, 'x'), join(dir, 'Upper.json'))
     await symlink(join(dir, 'x'), join(dir, 'notes.txt'))
@@ -404,20 +432,28 @@ describe('a file that changes after the listing looked at it', () => {
     ).toEqual({ ok: false, kind: 'tooLarge' })
   })
 
-  it('does not follow a file swapped for a symbolic link after the check, in a listing or a read', async () => {
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), 'secret')
-    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
-    await stale(join(dir, 'x.json'), 6, join(outside, 'secret.json'))
-    const adapter = file({ dir })
-    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
-      ok: true,
-      entries: [],
-      skipped: ['x.json'],
-    })
-    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
-  })
+  // The link reports its target's own device and inode, so only `O_NOFOLLOW` can refuse it. The next
+  // test but one is the same swap where the platform, such as Windows, has no such flag.
+  it.skipIf(!canLink || constants.O_NOFOLLOW === undefined)(
+    'does not follow a file swapped for a symbolic link after the check, in a listing or a read',
+    async () => {
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), 'secret')
+      await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+      await stale(join(dir, 'x.json'), 6, join(outside, 'secret.json'))
+      const adapter = file({ dir })
+      expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+        ok: true,
+        entries: [],
+        skipped: ['x.json'],
+      })
+      expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+    },
+  )
 
   it('does not hash or serve a file swapped for a folder after the check', async () => {
     const dir = await tempDir()
@@ -433,23 +469,29 @@ describe('a file that changes after the listing looked at it', () => {
     expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
   })
 
-  it('refuses a file swapped for a link after the check where the platform has no O_NOFOLLOW', async () => {
-    staleLstat.noFollowOff = true
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), 'secret')
-    await writeFile(join(outside, 'original.json'), 'orig')
-    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
-    await stale(join(dir, 'x.json'), 6, join(outside, 'original.json'))
-    const adapter = file({ dir })
-    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
-      ok: true,
-      entries: [],
-      skipped: ['x.json'],
-    })
-    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
-  })
-  it('does not hash or serve a file swapped for a device after the check', async () => {
+  itWithLinks(
+    'refuses a file swapped for a link after the check where the platform has no O_NOFOLLOW',
+    async () => {
+      staleLstat.noFollowOff = true
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), 'secret')
+      await writeFile(join(outside, 'original.json'), 'orig')
+      await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+      await stale(join(dir, 'x.json'), 6, join(outside, 'original.json'))
+      const adapter = file({ dir })
+      expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+        ok: true,
+        entries: [],
+        skipped: ['x.json'],
+      })
+      expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+    },
+  )
+  itWithDevices('does not hash or serve a file swapped for a device after the check', async () => {
     staleLstat.noFollowOff = true
     staleLstat.direntFiles.add('x.json')
     const dir = await tempDir()
@@ -495,6 +537,95 @@ describe('a file that changes after the listing looked at it', () => {
     staleLstat.replaced = { path, wrongFor: Infinity, opens: 0 }
     expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
     expect(staleLstat.replaced.opens).toBe(6)
+  })
+})
+
+describe('a file call that Windows refuses for a moment', () => {
+  const platform = process.platform
+  const onPlatform = (value: string): void => {
+    Object.defineProperty(process, 'platform', { value })
+  }
+  afterEach(() => onPlatform(platform))
+
+  async function holding(text: string) {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const written = await adapter.write('x.json', encoder.encode(text))
+    if (!written.ok) throw new Error('the first write failed')
+    return { dir, adapter, version: written.version, path: join(dir, 'x.json') }
+  }
+
+  it.each([
+    ['stat', '.', 'EPERM'],
+    ['create', 'x.json.lock', 'EACCES'],
+    ['readFile', 'x.json', 'EPERM'],
+    ['rename', 'x.json', 'EPERM'],
+    ['unlink', 'x.json.lock', 'EBUSY'],
+    ['lstat', 'x.json', 'EPERM'],
+    ['open', 'x.json', 'EPERM'],
+  ])('is made again: %s of %s, refused with %s', async (call, name, code) => {
+    onPlatform('win32')
+    const { dir, adapter, version } = await holding('one')
+    staleLstat.refused = { call, path: join(dir, name), code, times: 2 }
+    const next = { ok: true, version: sha256('two') }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual(next)
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject(next)
+    expect(staleLstat.refused.times).toBe(0)
+    expect(await readdir(dir)).toEqual(['x.json'])
+  })
+
+  it.each(['unlink', 'lstat'])('is made once for an old leftover: %s', async (call) => {
+    onPlatform('win32')
+    const { dir, adapter, version } = await holding('one')
+    const leftover = join(dir, '.x.json.dead.tmp')
+    await writeFile(leftover, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(leftover, past, past)
+    staleLstat.refused = { call, path: leftover, code: 'EPERM', times: 5 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toMatchObject({
+      ok: true,
+    })
+    expect(staleLstat.refused.times).toBe(4)
+  })
+
+  it('is given up after half a second, with the document as it was and no lock left', async () => {
+    onPlatform('win32')
+    const { dir, adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'rename', path, code: 'EPERM', times: Infinity }
+    const before = Date.now()
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    expect(Date.now() - before).toBeGreaterThanOrEqual(500)
+    expect(await readdir(dir)).toEqual(['x.json'])
+    expect(await readFile(path, 'utf8')).toBe('one')
+  })
+
+  it.each([
+    ['linux', 'EPERM', 'accessDenied'],
+    ['win32', 'ENOSPC', 'failed'],
+  ])('is not made again on %s after %s', async (system, code, kind) => {
+    onPlatform(system)
+    const { adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'rename', path, code, times: 1 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind,
+    })
+    expect(await readFile(path, 'utf8')).toBe('one')
+  })
+
+  it('reads a file whose path reports another device, as some Node versions on Windows do', async () => {
+    onPlatform('win32')
+    const { adapter, version, path } = await holding('one')
+    staleLstat.device = { path, dev: 12345678901n }
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
+    // Elsewhere another device is another file.
+    onPlatform('linux')
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toEqual({ ok: false, kind: 'failed' })
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [], skipped: ['x.json'] })
   })
 })
 
@@ -727,7 +858,7 @@ describe('the lock', () => {
     staleLstat.afterRename = {
       from: lock,
       run: async () => {
-        staleLstat.exclusiveCreateFails = { path: lock, code: 'EACCES' }
+        staleLstat.refused = { call: 'create', path: lock, code: 'EACCES', times: Infinity }
       },
     }
     staleLstat.linkFails = 'EPERM'
@@ -890,8 +1021,7 @@ describe('a size limit that is not a positive integer', () => {
 })
 
 describe('reading', () => {
-  it('answers tooLarge from the size alone, without reading the file', async () => {
-    if (isRoot) return
+  itWithPermissions('answers tooLarge from the size alone, without reading the file', async () => {
     const dir = await tempDir()
     const adapter = file({ dir })
     await adapter.write('big.json', encoder.encode('0123456789'))
@@ -945,30 +1075,27 @@ describe('failure kinds', () => {
     expect(await adapter.list('')).toEqual({ ok: false, kind: 'unreachable' })
   })
 
-  it.skipIf(isRoot)(
-    'permission denied is accessDenied (skipped when running as root)',
-    async () => {
-      const dir = await tempDir()
-      const adapter = file({ dir })
-      await adapter.write('a.json', encoder.encode('x'))
-      await chmod(join(dir, 'a.json'), 0o000)
-      expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
-        ok: false,
-        kind: 'accessDenied',
-      })
-      await chmod(join(dir, 'a.json'), 0o644)
-      await chmod(dir, 0o555)
-      expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
-        ok: false,
-        kind: 'accessDenied',
-      })
-      expect(await readdir(dir)).toEqual(['a.json'])
-      await chmod(dir, 0o000)
-      expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
-    },
-  )
+  itWithPermissions('permission denied is accessDenied', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('a.json', encoder.encode('x'))
+    await chmod(join(dir, 'a.json'), 0o000)
+    expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    await chmod(join(dir, 'a.json'), 0o644)
+    await chmod(dir, 0o555)
+    expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    expect(await readdir(dir)).toEqual(['a.json'])
+    await chmod(dir, 0o000)
+    expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
+  })
 
-  it.skipIf(isRoot)('an unreadable document makes the listing answer accessDenied', async () => {
+  itWithPermissions('an unreadable document makes the listing answer accessDenied', async () => {
     const dir = await tempDir()
     const adapter = file({ dir })
     await adapter.write('a.json', encoder.encode('x'))
@@ -978,7 +1105,7 @@ describe('failure kinds', () => {
 })
 
 describe('read refuses what is not a regular file', () => {
-  it('a symbolic link is refused and its target is never read', async () => {
+  itWithLinks('a symbolic link is refused and its target is never read', async () => {
     const dir = await tempDir()
     const outside = await tempDir()
     await writeFile(join(outside, 'secret.json'), 'secret')
@@ -1040,7 +1167,13 @@ describe('two concurrent writers lose no update', () => {
       const reports = await Promise.all(
         Array.from({ length: writers }, () => {
           const child = fork(script, [dir, 'counter', String(increments)], {
-            execArgv: ['--experimental-strip-types', '--no-warnings', '--import', hooks],
+            execArgv: [
+              '--experimental-strip-types',
+              '--no-warnings',
+              '--import',
+              // A URL, not a path: `--import` would read `C:...` as a URL with the scheme `c:`.
+              pathToFileURL(hooks).href,
+            ],
             stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
           })
           children.push(child)

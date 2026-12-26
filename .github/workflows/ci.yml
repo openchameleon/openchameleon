@@ -10,9 +10,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No `concurrency` group: a run cancelled by a newer push is reported as unsuccessful, and the minutes it would save are
+# free on a public repository.
 
 jobs:
   build-test:
@@ -138,6 +137,13 @@ jobs:
       # What `pnpm build` runs. Written this way so `scripts/checks/gates.py`, which reads a `pnpm <gate>` step
       # as one of the build and test job's gates, finds gate steps in that one job only.
       - run: pnpm -r run build
+      # 22.0.0 is the oldest version `engines` admits. The build tools do not run on it, so the switch comes after the build.
+      - name: Switch to the oldest Node
+        if: matrix.node == 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.0.0
+          package-manager-cache: false
       # `scripts/scan/install-check.mjs` packs each package with `pnpm pack`, the way `release.yml` does, and
       # installs the tarballs.
       - run: node scripts/scan/install-check.mjs .

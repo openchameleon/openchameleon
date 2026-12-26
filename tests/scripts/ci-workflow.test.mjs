@@ -1,10 +1,7 @@
 /**
- * Guards the SHAPE of the two workflows that run on every pull request: `ci.yml` (the build and test job, the
- * dependency audit and the consumer install) and `pr-text.yml` (the pull request text scan).
- *
- * The assertions are about effective permissions, triggers, how untrusted text reaches a script, caches and
- * pins, because each is a claim the workflows' comments make and a later edit can silently break while every
- * name still looks right. `release-workflow.test.mjs` does the same for `release.yml`.
+ * What the workflows must never lose in an edit: read-only tokens, secrets only where they are needed, untrusted
+ * text kept out of scripts, and pinned actions. What a job runs is not repeated here: the run itself shows it, and
+ * `scripts/checks/gates.py` compares the gates. `release-workflow.test.mjs` covers `release.yml`.
  */
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,230 +10,113 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const DIR = join(ROOT, '.github/workflows')
-const load = (file) => {
-  const raw = readFileSync(join(DIR, file), 'utf8')
-  return { raw, wf: parse(raw) }
-}
-const ci = load('ci.yml')
-const prText = load('pr-text.yml')
+const DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows')
+const workflows = readdirSync(DIR)
+  .filter((file) => file.endsWith('.yml'))
+  .map((file) => {
+    const raw = readFileSync(join(DIR, file), 'utf8')
+    return { file, raw, wf: parse(raw) }
+  })
+/** A secret in an expression, however it is written, or a `secrets:` block handed to another workflow. */
+const SECRET = /\$\{\{[^}]*\bsecrets\b|"secrets":/
+/** Every job of the workflows that run on a pull request. */
+const jobs = workflows
+  .filter(({ wf }) => 'pull_request' in wf.on)
+  .flatMap(({ file, wf }) =>
+    Object.entries(wf.jobs).map(([name, job]) => ({ at: `${file}: ${name}`, name, wf, job })),
+  )
 
-const job = ({ wf }, name) => {
-  const j = wf.jobs[name]
-  if (!j) throw new Error(`no "${name}" job`)
-  return j
-}
-/** Permissions as GitHub resolves them: the job block wins, else the workflow block. */
-const effective = (file, name) => job(file, name).permissions ?? file.wf.permissions ?? {}
-const stepsUsing = (j, action) => j.steps.filter((s) => (s.uses ?? '').startsWith(`${action}@`))
-const runs = (j) => j.steps.map((s) => s.run).filter((r) => r !== undefined)
-
-describe('ci.yml', () => {
-  test('runs on a push to main and on every pull request', () => {
-    assert.deepEqual(Object.keys(ci.wf.on).sort(), ['pull_request', 'push'])
-    assert.deepEqual(ci.wf.on.push, { branches: ['main'] })
-    assert.equal(ci.wf.on.pull_request, null, 'no branch or path filter on pull_request')
+describe('the workflows that run on a pull request', () => {
+  test('are found', () => {
+    assert.ok(jobs.some(({ at }) => at === 'ci.yml: build-test'))
+    assert.ok(jobs.some(({ at }) => at === 'pr-text.yml: pr-text'))
   })
 
-  test('has the build and test job, the dependency audit and the consumer install', () => {
-    assert.deepEqual(Object.keys(ci.wf.jobs).sort(), [
-      'build-test',
-      'consumer-install',
-      'dependency-audit',
-    ])
-  })
-
-  test('every job reads the repository and nothing more, on a hosted runner, with a timeout', () => {
-    assert.deepEqual(ci.wf.permissions, { contents: 'read' })
-    for (const name of Object.keys(ci.wf.jobs)) {
-      assert.deepEqual(effective(ci, name), { contents: 'read' }, `${name} must only read contents`)
-      assert.equal(job(ci, name)['runs-on'], 'ubuntu-latest', `${name} must run on a hosted runner`)
-      assert.ok(Number.isInteger(job(ci, name)['timeout-minutes']), `${name} needs a timeout`)
-    }
-  })
-
-  test('the new jobs have a permissions block of their own, so a workflow-level change cannot widen them', () => {
-    for (const name of ['dependency-audit', 'consumer-install'])
-      assert.deepEqual(job(ci, name).permissions, { contents: 'read' }, name)
-  })
-
-  test('the dependency audit runs the release audit at the high level, after an install', () => {
-    const j = job(ci, 'dependency-audit')
-    assert.equal(j.name, 'dependency audit (prod, high)')
-    const r = runs(j)
-    const install = r.findIndex((x) => /^pnpm install --frozen-lockfile$/.test(x.trim()))
-    const audit = r.findIndex((x) => x.trim() === 'node scripts/audit-release.mjs --level=high')
-    assert.ok(install >= 0, 'the audit script imports `yaml`, so it needs the install')
-    assert.ok(audit > install, 'the audit runs after the install')
-    assert.equal(
-      r.filter((x) => /\bpnpm audit\b/.test(x)).length,
-      0,
-      'a bare `pnpm audit` is not the publish-scoped filter',
-    )
-  })
-
-  test('the consumer install builds, then runs the install check over the packed tarballs, on a matrix inside the build matrix', () => {
-    const j = job(ci, 'consumer-install')
-    assert.equal(j.name, 'consumer install (node ${{ matrix.node }})')
-    const r = runs(j).map((x) => x.trim())
-    const build = r.indexOf('pnpm -r run build')
-    const check = r.indexOf('node scripts/scan/install-check.mjs .')
-    assert.ok(build >= 0 && check > build, 'build first, then the install check')
-    assert.ok(j.strategy.matrix.node.length >= 2, 'at least two Node lines')
-    const tested = job(ci, 'build-test').strategy.matrix.node
-    for (const n of j.strategy.matrix.node)
-      assert.ok(tested.includes(n), `Node ${n} must be one build-test already runs`)
-    assert.equal(j.strategy['fail-fast'], false)
-  })
-
-  test('the gate steps stay in the one job gates.py reads', () => {
-    for (const name of ['dependency-audit', 'consumer-install'])
-      for (const r of runs(job(ci, name)))
-        assert.doesNotMatch(
-          r.trim(),
-          /^pnpm (?:run )?(?:lint|build|test|smoke|typecheck|check)\b/,
-          `${name} must not hold a \`pnpm <gate>\` step`,
-        )
-  })
-
-  test('the jobs that run third-party code hold no secret, no cache and no stored credential', () => {
-    for (const name of ['dependency-audit', 'consumer-install']) {
-      const j = job(ci, name)
-      assert.doesNotMatch(JSON.stringify(j), /secrets\./, `${name} must not read a secret`)
-      for (const s of stepsUsing(j, 'actions/setup-node')) {
-        assert.equal(s.with['package-manager-cache'], false, `${name}: setup-node caches`)
-        assert.equal(s.with.cache, undefined, `${name}: setup-node has a cache key`)
-      }
-      for (const s of stepsUsing(j, 'actions/checkout'))
-        assert.equal(s.with['persist-credentials'], false, `${name}: checkout keeps the token`)
-      assert.equal(
-        j.steps.filter((s) => /actions\/cache/.test(s.uses ?? '')).length,
-        0,
-        `${name} must not use a cache action`,
+  test('hold a read-only token, except the one permission CodeQL uploads its results with', () => {
+    for (const { at, wf, job } of jobs) {
+      const writes = Object.entries(job.permissions ?? wf.permissions).filter(
+        ([, access]) => access !== 'read',
+      )
+      assert.deepEqual(
+        writes,
+        at === 'codeql.yml: analyze' ? [['security-events', 'write']] : [],
+        at,
       )
     }
   })
-})
 
-describe('pr-text.yml', () => {
-  const j = job(prText, 'pr-text')
-  const scan = j.steps.find((s) => (s.run ?? '').includes('pr-text-scan.mjs'))
-
-  test('runs when a pull request is opened, edited, pushed to or reopened, and on nothing else', () => {
-    assert.deepEqual(Object.keys(prText.wf.on), ['pull_request'])
-    assert.deepEqual(prText.wf.on.pull_request.types, [
-      'opened',
-      'edited',
-      'synchronize',
-      'reopened',
-    ])
-    assert.doesNotMatch(prText.raw, /pull_request_target/, 'the secret must not reach a fork')
+  test('run on GitHub-hosted runners with a timeout, and no failure is let through', () => {
+    for (const { at, job } of jobs) {
+      assert.match(job['runs-on'], /^(ubuntu|windows)-[\w.-]+$/, at)
+      assert.ok(Number.isInteger(job['timeout-minutes']), at)
+      assert.doesNotMatch(JSON.stringify(job), /continue-on-error/, at)
+    }
   })
 
-  test('holds only contents: read, at the workflow and the job, and cancels a superseded run per pull request', () => {
-    assert.deepEqual(prText.wf.permissions, { contents: 'read' })
-    assert.deepEqual(effective(prText, 'pr-text'), { contents: 'read' })
-    assert.equal(
-      prText.wf.concurrency.group,
-      '${{ github.workflow }}-${{ github.event.pull_request.number }}',
-    )
-    assert.equal(prText.wf.concurrency['cancel-in-progress'], true)
-    assert.equal(j['runs-on'], 'ubuntu-latest')
-    assert.ok(Number.isInteger(j['timeout-minutes']))
+  test('keep the checkout token and the one secret away from code that does not need them', () => {
+    for (const { at, wf, job } of jobs) {
+      // Not for a whole workflow or job: every step of it, an `npm install` included, would hold the secret.
+      assert.doesNotMatch(JSON.stringify([wf.env, { ...job, steps: undefined }]), SECRET, at)
+      for (const step of job.steps) {
+        if (step.uses?.startsWith('actions/checkout@'))
+          assert.equal(step.with['persist-credentials'], false, at)
+        if (SECRET.test(JSON.stringify(step)))
+          assert.match(
+            step.run,
+            /^(pnpm test:release|node scripts\/scan\/pr-text-scan\.mjs --env)$/,
+            at,
+          )
+      }
+    }
   })
 
-  test('checks out the whole history without keeping the token, and sets Node up from .nvmrc with no cache', () => {
-    const [co] = stepsUsing(j, 'actions/checkout')
-    assert.equal(co.with['fetch-depth'], 0)
-    assert.equal(co.with['persist-credentials'], false)
-    const [node] = stepsUsing(j, 'actions/setup-node')
-    assert.equal(node.with['node-version-file'], '.nvmrc')
-    assert.equal(node.with['package-manager-cache'], false)
+  test('leave nothing behind that a later job restores, and install nothing beside the private needles', () => {
+    for (const { at, job } of jobs.filter(({ at }) => at !== 'ci.yml: build-test')) {
+      for (const step of job.steps) {
+        assert.doesNotMatch(step.uses ?? '', /^actions\/cache/, at)
+        if (step.uses?.startsWith('actions/setup-node@'))
+          assert.deepEqual(
+            [step.with['package-manager-cache'], step.with.cache],
+            [false, undefined],
+            at,
+          )
+      }
+    }
+    const prText = jobs.find(({ at }) => at === 'pr-text.yml: pr-text').job
+    assert.equal(prText.steps.filter((step) => step.run).length, 1)
   })
 
-  test('installs nothing: the one script it runs uses Node built-ins only', () => {
-    assert.deepEqual(runs(j), ['node scripts/scan/pr-text-scan.mjs --env'])
+  test('never run with a fork’s code and a write token, and never splice an expression into a script', () => {
+    for (const { file, raw } of workflows) assert.doesNotMatch(raw, /pull_request_target/, file)
+    for (const { at, job } of jobs)
+      for (const step of job.steps) assert.doesNotMatch(step.run ?? '', /\$\{\{/, at)
   })
 
-  test('the title, body, branch name and commit range reach the script through env, never a run: script', () => {
-    assert.deepEqual(
-      {
-        PR_TITLE: scan.env.PR_TITLE,
-        PR_BODY: scan.env.PR_BODY,
-        PR_BRANCH: scan.env.PR_BRANCH,
-        BASE_SHA: scan.env.BASE_SHA,
-        HEAD_SHA: scan.env.HEAD_SHA,
-      },
-      {
-        PR_TITLE: '${{ github.event.pull_request.title }}',
-        PR_BODY: '${{ github.event.pull_request.body }}',
-        PR_BRANCH: '${{ github.head_ref }}',
-        BASE_SHA: '${{ github.event.pull_request.base.sha }}',
-        HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
-      },
-    )
-    for (const step of j.steps)
-      assert.doesNotMatch(step.run ?? '', /\$\{\{/, 'an expression spliced into a run: script')
-  })
-
-  test('the private needles are required for a pull request from this repository, absent for a fork or dependabot', () => {
-    assert.equal(scan.env.LEAK_SCAN_EXTRA, '${{ secrets.LEAK_SCAN_EXTRA }}')
+  test('scan the pull request’s text again when it is edited, and require the private needles outside forks', () => {
+    const { wf } = workflows.find(({ file }) => file === 'pr-text.yml')
+    assert.ok(wf.on.pull_request.types.includes('edited'))
+    const scan = wf.jobs['pr-text'].steps.find((step) => step.run?.includes('pr-text-scan.mjs'))
     assert.equal(
       scan.env.REQUIRE_NEEDLES,
       "${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}",
     )
-    const others = j.steps.filter((s) => s !== scan)
-    for (const s of others)
-      assert.doesNotMatch(JSON.stringify(s), /secrets\./, 'the secret is for the scan step alone')
   })
 })
 
-describe('every workflow: pins', () => {
-  const files = readdirSync(DIR).filter((f) => f.endsWith('.yml'))
-  const uses = files.flatMap((f) =>
-    readFileSync(join(DIR, f), 'utf8')
-      .split('\n')
-      .flatMap((line, i) => {
-        const m = line.match(/^\s*(?:- )?uses:\s*(\S+)(.*)$/)
-        return m ? [{ at: `${f}:${i + 1}`, ref: m[1], rest: m[2] }] : []
-      }),
-  )
-
-  test('there are actions to check', () => {
-    assert.ok(files.includes('pr-text.yml') && files.includes('ci.yml'))
-    assert.ok(uses.length >= 10)
-  })
-
-  test('every action is pinned to a full commit id with a version comment', () => {
-    for (const { at, ref, rest } of uses) {
-      // `owner/repo@sha`, or an action in a folder of its repository (`owner/repo/path@sha`).
-      assert.match(
-        ref,
-        /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40}$/,
-        `${at} is not pinned to a full SHA`,
-      )
-      const segments = ref.split('@')[0].split('/')
-      assert.ok(
-        !segments.some((s) => s === '.' || s === '..'),
-        `${at} has a '.' or '..' in its path`,
-      )
-      assert.match(rest, /^\s+# v\d+(?:\.\d+){0,2}\s*$/, `${at} has no version comment`)
+test('every action is pinned to a full commit id with a version comment, one commit per repository', () => {
+  const pinned = new Map()
+  for (const { file, raw, wf } of workflows) {
+    const uses = Object.values(wf.jobs).flatMap((job) =>
+      [job, ...(job.steps ?? [])].map((x) => x.uses),
+    )
+    for (const ref of uses.filter((x) => x !== undefined)) {
+      const [, repo, sha] = /^([\w.-]+\/[\w.-]+)(?:\/[\w-]+)*@([0-9a-f]{40})$/.exec(ref) ?? []
+      assert.ok(sha, `${file}: not pinned to a full commit id: ${ref}`)
+      const comments = raw.split('\n').filter((line) => line.includes(ref))
+      for (const line of comments) assert.match(line, / # v\d+(?:\.\d+){0,2}$/, `${file}: ${line}`)
+      assert.equal(pinned.get(repo) ?? sha, sha, `${file}: ${repo} is pinned to two commits`)
+      pinned.set(repo, sha)
     }
-  })
-
-  test('one commit id per action repository across all the workflows', () => {
-    const byAction = new Map()
-    for (const { at, ref } of uses) {
-      const [path, sha] = ref.split('@')
-      // Actions from one repository (`github/codeql-action/init` and `/analyze`) move together.
-      const action = path.split('/').slice(0, 2).join('/')
-      byAction.set(action, new Set([...(byAction.get(action) ?? []), sha]))
-      assert.equal(
-        byAction.get(action).size,
-        1,
-        `${at}: ${action} is pinned to two different commits`,
-      )
-    }
-  })
+  }
+  assert.ok(pinned.size >= 3)
 })

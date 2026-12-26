@@ -291,8 +291,12 @@ pnpm test:s3:minio
 
 It builds the packages, starts a throwaway MinIO in Docker on a random local port with random
 credentials, creates a bucket, runs the suite and the probe (each check on its own prefix), and
-always removes the container. Docker must already be running; the script never starts it and says so
-if it is not. Set `MINIO_IMAGE` to use a different image than `minio/minio`.
+always removes the container. Docker must already be running; the script
+never starts it and says so if it is not.
+
+The image is Chainguard's build of MinIO, pinned by digest (`RELEASE.2026-12-21T00-09-29Z`); set
+`MINIO_IMAGE` to use another. CI runs the same script on every pull request that changes a package. What has been run so far
+is in [the script's README](scripts/README.md).
 
 ## Requirements and license
 

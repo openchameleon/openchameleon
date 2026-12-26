@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for up to half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
+
 ## [0.2.0] — 2026-12-08
 
 ### Added

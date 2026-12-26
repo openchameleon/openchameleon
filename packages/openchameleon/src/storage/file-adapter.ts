@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { link, lstat, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   instanceNameFromKey,
   probeKey,
@@ -31,6 +32,13 @@ const STALE_TEMP_MS = 10_000
 /** Joins a lock's name and the unique suffix of the copy of it that a breaker moved aside. */
 const STALE_MARK = '.stale-'
 
+/** What Windows answers for a file that another process has open, or whose name is still being deleted. */
+const REFUSED = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+/** How long, and how often, a file call that Windows refused is made again before the refusal stands. */
+const REFUSED_FOR_MS = 500
+const REFUSED_PAUSE_MS = 10
+
 /** The size of one read when a file is read up to a limit. */
 const READ_CHUNK_BYTES = 64 * 1024
 
@@ -43,6 +51,35 @@ function errorCode(error: unknown): string | undefined {
     ? String((error as { code: unknown }).code)
     : undefined
 }
+
+/**
+ * A file call that waits out Windows. It refuses to replace a file that another process has open, and
+ * to create or open a name whose file is still being deleted, and both last for a moment. A refused
+ * call has changed nothing, so it is made again. Elsewhere such a refusal is about permissions, and
+ * stands.
+ */
+function patient<F extends (...args: never[]) => Promise<unknown>>(call: F): F {
+  const made = async (...args: Parameters<F>): Promise<unknown> => {
+    const until = Date.now() + REFUSED_FOR_MS
+    for (;;) {
+      try {
+        return await call(...args)
+      } catch (error) {
+        const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
+        if (!refused || Date.now() >= until) throw error
+      }
+      await sleep(REFUSED_PAUSE_MS)
+    }
+  }
+  return made as F
+}
+
+const lstat = patient(fs.lstat)
+const open = patient(fs.open)
+const readFile = patient(fs.readFile)
+const rename = patient(fs.rename)
+const stat = patient(fs.stat)
+const unlink = patient(fs.unlink)
 
 /** Map a file system error to the failure kind the caller sees. `ENOENT` is handled by callers. */
 function kindOf(error: unknown): FailureKind {
@@ -92,7 +129,7 @@ const REPLACED_RETRIES = 5
  * The first `limit` bytes of a regular file, or `null` when the path is not one. Where the platform
  * has `O_NOFOLLOW` the file is opened without following a link. On every platform the opened handle
  * is then compared with a fresh `lstat` of the path: the path must still be a regular file and name
- * the same device and inode as the handle, so a file swapped for a link or a folder after the
+ * the same inode, and except on Windows the same device, as the handle, so a file swapped for a link or a folder after the
  * caller's `lstat` is refused even without `O_NOFOLLOW`. A path that is still a regular file but
  * names another inode was replaced by a writer (the adapter writes by rename) and is opened again,
  * up to {@link REPLACED_RETRIES} times, then refused like a non-regular file (`null`, which callers
@@ -110,11 +147,14 @@ async function readRegularFile(path: string, limit: number): Promise<Uint8Array 
       throw error
     }
     try {
-      const opened = await handle.stat()
+      // As bigints: a file number on Windows is past what a double holds, so two could look equal.
+      // The device is not compared on Windows, where some Node versions report a wrong one for a path.
+      const opened = await handle.stat({ bigint: true })
       if (!opened.isFile()) return null
-      const named = await lstat(path)
+      const named = await lstat(path, { bigint: true })
       if (!named.isFile()) return null
-      if (named.dev !== opened.dev || named.ino !== opened.ino) continue
+      const sameDevice = process.platform === 'win32' || named.dev === opened.dev
+      if (!sameDevice || named.ino !== opened.ino) continue
       if (limit === Infinity) return await handle.readFile()
       const chunks: Buffer[] = []
       let total = 0
@@ -201,8 +241,7 @@ async function acquireLock(lockPath: string): Promise<boolean> {
  * instead, and the moved file is removed only after a lock is back at the path.
  *
  * The one gap left: between B taking F away and putting it back, the path holds no lock, and any
- * writer arriving in those two system calls creates a lock of its own and gets in without ever
- * seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking
+ * writer arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking
  * it, and any writer arriving in that window. Then two writers are inside, and the first one's
  * release removes the other's lock.
  *
@@ -235,7 +274,7 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
   }
   try {
     // `link` never replaces: if the path was taken meanwhile, the lock is not put back over it.
-    await link(stalePath, lockPath)
+    await fs.link(stalePath, lockPath)
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') {
       // No hard links here (FAT, exFAT, some FUSE and SMB mounts) or another device: the moved
@@ -266,7 +305,7 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
   const movedLockPrefix = `.${key}${LOCK_SUFFIX}${STALE_MARK}`
   let names: string[]
   try {
-    names = await readdir(dir)
+    names = await fs.readdir(dir)
   } catch {
     return
   }
@@ -274,8 +313,9 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
     if (!name.startsWith(prefix)) continue
     if (!name.endsWith('.tmp') && !name.startsWith(movedLockPrefix)) continue
     try {
-      const info = await lstat(join(dir, name))
-      if (Date.now() - info.mtimeMs >= STALE_TEMP_MS) await removeQuietly(join(dir, name))
+      // Asked once each: waiting for every one of them could outlast the lock.
+      const info = await fs.lstat(join(dir, name))
+      if (Date.now() - info.mtimeMs >= STALE_TEMP_MS) await fs.unlink(join(dir, name))
     } catch {
       // Gone already, or not ours to remove: the sweep is best effort.
     }
@@ -285,7 +325,8 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
 /** Flush the folder so the rename survives a power loss. Best effort: some platforms refuse. */
 async function syncFolder(dir: string): Promise<void> {
   try {
-    const handle = await open(dir, constants.O_RDONLY)
+    // Asked once: where a folder cannot be opened, every write would wait for nothing.
+    const handle = await fs.open(dir, constants.O_RDONLY)
     try {
       await handle.sync()
     } finally {
@@ -412,7 +453,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         if (maxBytes !== Infinity && !isValidLimit(maxBytes)) return storageFailure('failed')
         const rootFailure = await checkRoot(dir)
         if (rootFailure !== null) return rootFailure
-        const dirents = await readdir(dir, { withFileTypes: true })
+        const dirents = await fs.readdir(dir, { withFileTypes: true })
         const entries: ListEntry[] = []
         const skipped: string[] = []
         for (const dirent of dirents) {

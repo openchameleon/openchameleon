@@ -342,9 +342,10 @@ a method. A body the store refuses for its size is `tooLarge`, as the rule for `
 
 `file({ dir })`, exported from the main `openchameleon` entry, is an adapter over one folder: each
 instance document is `<dir>/<name>.json`. It is for local development, tests, and a document shipped
-with a deploy. It is **one machine only**, on POSIX file systems (Windows is not claimed): it relies on the operating system letting exactly one
+with a deploy. It is **one machine only**, on Linux, macOS or Windows: it relies on the operating system letting exactly one
 process create a file exclusively, and that is not reliable on network file systems such as NFS. For
-anything shared between machines use a bucket.
+anything shared between machines use a bucket. CI runs its tests on Linux and Windows; those about
+permission bits, device files and the `O_NOFOLLOW` flag are skipped on Windows.
 
 ```ts
 import { file } from 'openchameleon'
@@ -399,10 +400,11 @@ exclusive create of an empty lock instead, and the moved file is removed only on
 the path; if that create fails too, the moved file stays and the write fails.
 
 One gap remains: between B moving F aside and putting it back, the path holds no lock, and any writer
-arriving in those two system calls creates a lock of its own and gets in without ever seeing the stale
-one. The gap needs a crash (the original stale lock), a second writer breaking it, and any writer
-arriving in that window. Then two writers are inside, and the first one's release removes the other's
-lock.
+arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs
+a crash (the original stale lock), a second writer breaking it, and any writer arriving in that window. Then
+two writers are inside, and the first one's release removes the other's lock. When several writers do arrive
+together after a crash it is not rare: measured with six writers within 15 ms of each other, two got in 86
+times in 1,500.
 
 Also in that gap (inferred from reading the code): if B dies, or its `stat` of the moved copy
 throws, after moving F aside, F stays under its `.stale-` name and the path holds no lock until F's
@@ -433,7 +435,8 @@ Listings ignore it, and the next write to the same key removes it once it is old
   the cap has one source). The read opens the file without following links and takes at most
   `maxBytes + 1` bytes, so a file that grows after the `lstat` is not read in full; `read` bounds
   its read the same way. The open does not follow links where the platform has `O_NOFOLLOW`. On every
-  platform the opened file's device and inode are compared with a fresh `lstat` of the path, so a
+  platform the opened file's inode is compared with a fresh `lstat` of the path, and its device too except on
+  Windows, where some Node versions report a wrong one for a path. So a
   file swapped for a link or a folder after the first `lstat` is never read. A file replaced by a
   write in between (the adapter writes by rename) is opened again up to 5 times; after that it is
   refused like a non-regular file, reported as `not-a-regular-file` (`read` answers `failed`, `list`
@@ -455,8 +458,22 @@ Listings ignore it, and the next write to the same key removes it once it is old
 - **Keys**: only `<name>.json` and the probe key are accepted. Any other key (nested, `..`, a lock
   file, uppercase) answers `failed` without touching the folder, so a path never leaves `dir`.
 
+### On Windows
+
+Windows refuses two things that other systems allow: replacing a file while another process has it open, and creating or
+opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
+(`EPERM`, `EACCES` or `EBUSY`). So on Windows each file call that is refused is made again every 10 ms for up to half a
+second, and only then does the refusal stand. A write keeps its lock while it waits, so another writer gets `conflict`, as
+always. What could repeat without a bound, removing old leftovers, is not waited for, so waiting adds at most about 2.5
+seconds to the time the lock is held, well short of the ten after which another writer may break it. A real missing
+permission is reported after half a second, or up to a second and a half for a write.
+
 ### Known limits
 
+- **On Windows, a file held longer than half a second fails the call**: by a virus scanner, for example, or by readers that
+  never leave a gap. If what it holds is the lock of a finished write, further writes get `conflict` for up to 10 seconds.
+- **On Windows the folder may not be flushed after a write** (the flush is best effort, and Windows can refuse it), so a power
+  cut in the same moment can bring back the document as it was before.
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
   to replace: it reads it in full, and follows a link to do so. A management write to a name held by
   a huge stray file therefore reads all of it. `maxBytes` bounds `read` and `list`, not `write`.
@@ -470,7 +487,7 @@ Listings ignore it, and the next write to the same key removes it once it is old
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `notFound`     | `read`: the file is missing in a folder that exists                                                                                                                                      |
 | `conflict`     | `write`: a live lock, a stale `ifMatch`, the file gone, or a create when it already exists                                                                                               |
-| `accessDenied` | `EACCES` or `EPERM` on any call (a folder or file the process may not read or write)                                                                                                     |
+| `accessDenied` | `EACCES` or `EPERM` on any call: a folder or file the process may not read or write. On Windows, only when it lasts ([above](#on-windows))                                               |
 | `unreachable`  | `dir` is missing or is not a folder (read, write and list)                                                                                                                               |
 | `tooLarge`     | `read`: the file is larger than `maxBytes` and `ifNoneMatch` is not its `oversize:<bytes>` version                                                                                       |
 | `failed`       | a foreign key or prefix; a `maxBytes` that is not a positive whole number (`list` alone accepts none or `Infinity`); any other file system error; anything thrown inside (never escapes) |
