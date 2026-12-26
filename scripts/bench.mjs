@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { performance } from 'node:perf_hooks'
+import { fileURLToPath, URL } from 'node:url'
 
 const at = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url))
 const RESULTS = at('scripts/bench-results.json')
@@ -76,7 +77,7 @@ function rate(call) {
 }
 
 const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1]
-const heap = () => (global.gc(), global.gc(), process.memoryUsage().heapUsed)
+const heap = () => (globalThis.gc(), globalThis.gc(), process.memoryUsage().heapUsed)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const INSTANCES = 250
@@ -97,7 +98,7 @@ const ids = Array.from({ length: IDS }, (_, n) => uuid(n))
 const otherIds = Array.from({ length: IDS }, (_, n) => `användare-${uuid(n)}`)
 
 async function measure() {
-  if (typeof global.gc !== 'function') throw new Error('run it with node --expose-gc')
+  if (typeof globalThis.gc !== 'function') throw new Error('run it with node --expose-gc')
   const { OpenChameleon, file } = await import('openchameleon')
   const dir = mkdtempSync(join(tmpdir(), 'openchameleon-bench-'))
   const storage = file({ dir })
