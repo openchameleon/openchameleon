@@ -25,14 +25,15 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Fixed
 
-- **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. Deactivate an experiment before deleting its instance's file.
+- **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
+- A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
 - The `STORE_UNREACHABLE` message says the bucket or folder may be missing, and that the file adapter never creates its folder.
 
 ### Security
 
-- A document whose locales would multiply its payload past a limit is refused, and a locale overlay with no keys no longer copies the payload.
+- Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
 
 ### Upgrading from 0.2.0
 

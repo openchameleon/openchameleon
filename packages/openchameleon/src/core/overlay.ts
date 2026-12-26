@@ -15,25 +15,6 @@ export function isEmptyOverlay(overlay: JsonValue): boolean {
   return isObject(overlay) && hasNoKeys(overlay)
 }
 
-/**
- * How many values a merge over this payload can copy: the members of its objects, at every depth
- * reached through objects. An array counts as one, because a merge shares or replaces it whole.
- * Walks with an explicit stack.
- */
-export function copiedValues(payload: JsonValue): number {
-  let count = 0
-  const stack: JsonValue[] = [payload]
-  while (stack.length > 0) {
-    const value = stack.pop()
-    if (!isObject(value)) continue
-    for (const key of Object.keys(value)) {
-      count += 1
-      stack.push(value[key] as JsonValue)
-    }
-  }
-  return count
-}
-
 interface Frame {
   readonly base: Obj
   readonly overlay: Obj

@@ -132,8 +132,13 @@ Worked example, store down at 12:00:00 with a 30 s interval:
 
 A wrong bucket, prefix or folder lists cleanly and holds nothing, so an empty listing is never
 silently believed by a server that holds documents. "Holds" means has loaded or written at least one
-document; an instance document is a listed `<name>.json`, and a name the listing reports in `skipped`
-(a link, say) counts as something there.
+document; an instance document is a listed `<name>.json`. A name the listing reports in `skipped` (a
+link, say) counts as something there only when it is the name of a held document: a listing of no
+documents and an unrelated skipped name is still an empty one, and then only `STORE_EMPTY` is logged.
+
+A store whose last file is deleted therefore keeps serving what servers hold. To retire an
+experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default
+interval), then delete the file.
 
 Two live instances, `alpha` and `beta`. At startup, `beta` is the one at fault:
 
@@ -157,7 +162,6 @@ A refresh of a server that holds both, the same under either option:
 
 - When the only held document is removed, the store lists none, so it is the first row: the copy
   keeps serving and `STORE_EMPTY` repeats until a document is back or the server restarts.
-  **Deactivate an experiment before deleting its instance's file.**
 - When the documents return, `CONFIG_RECOVERED` follows as after any store failure.
 - A server that never held a document (no experiment created yet) logs nothing on its refreshes.
 - `INSTANCE_NOT_FOUND` (info) is written once per name per process, when `getInstance` first asks for
@@ -181,9 +185,10 @@ names the ceiling.
    ▼
  read only what is new or changed:   onboarding (changed), checkout (new)      search is dropped (gone)
    ▼                                  │
- each read answered?                  ├─ the listing failed or timed out: nothing is applied (see below)
-   ▼                                  ├─ a read failed or timed out: that document keeps its last good
- build the new snapshot whole:        │     copy; the others are applied; the refresh counts as failed
+ every read answered, or the deadline ├─ the listing failed or timed out: nothing is applied (see below)
+ reached                              ├─ a read failed or had not answered by the deadline: that document
+   ▼                                  │     keeps its last good copy; the others, and removals, are
+ build the new snapshot whole:        │     applied; the refresh counts as failed
    entries + a fresh view for each    └─ a document refused (size, JSON, a rule): that document keeps its
    registered instance that changed        old copy; the others are applied; DOCUMENT_REFUSED is logged
    ▼
@@ -195,10 +200,15 @@ names the ceiling.
 ```
 
 Each pass over the store (the listing and every read) is raced against a deadline on the injected
-clock of three refresh intervals, never under 30 seconds. At startup an expired deadline rejects
-`create` with `STORE_UNREACHABLE`; at a refresh the pass counts as failed (`REFRESH_FAILED`,
-`CONFIG_STALE` as for any failure) and the next refresh is scheduled. An adapter answer that arrives
-after the deadline is discarded, and the abandoned pass starts no further reads. Anything unexpected thrown after the read, or by the clock or the
+clock of three refresh intervals, never under 30 seconds. A deadline reached before the listing
+answered fails the pass and applies nothing. After it, the pass is applied as far as it got: the
+documents read are installed, instances the listing no longer shows are dropped, and each unanswered
+read counts as failed, so its document keeps the last good copy and is named in `CONFIG_STALE` when
+only some are at fault. At startup a `fail-fast` `create` rejects with `STORE_UNREACHABLE` either
+way; at a refresh the pass is not successful (`REFRESH_FAILED`, no `onRefresh`) and the next refresh
+is scheduled. An adapter answer that arrives after the deadline changes nothing, and the abandoned
+pass starts no further reads. Reads run eight at a time, so eight that never answer hold back the
+reads queued behind them. Anything unexpected thrown after the read, or by the clock or the
 random source while scheduling, is caught: it counts as a failed refresh and scheduling is retried
 after one interval on the real timer, so no rejection escapes and the loop does not stop.
 
@@ -235,7 +245,7 @@ A streak is a run of refreshes that did not fully succeed: the store failed (the
 read), it listed no document although some are held, or a document was refused. Both count toward `CONFIG_STALE` (10 refreshes, 5 minutes at the
 default interval). A store failure earns `REFRESH_FAILED`; a store failure or an emptied store earns, when it ends, `CONFIG_RECOVERED`;
 a streak that was only refused documents ends silently when they are repaired. Serving never stops.
-A failed listing applies nothing. A failed read applies every other document that was read and
+A failed listing applies nothing. A failed or unanswered read applies every other document that was read and
 accepted: the failing document keeps its last good copy, and the refresh counts as failed.
 
 ## The snapshot and what `getVariation` reads
@@ -273,24 +283,18 @@ tag (`es-mx` is held as `es-MX`).
 
 ## Memory
 
-A server keeps one merged payload for each arm and locale of every experiment that is not archived,
-so keys multiplied by locales is what costs memory. Two rules bound it: an overlay with no keys
-serves the arm's own payload object (at the top or nested, nothing is copied), and the document
-check refuses a document whose locales would copy more than `MAX_MERGED_VALUES` (1,000,000) payload
-values (see `../core/README.md`). The bound is per instance, and during a refresh the old and new
-snapshots of a changed instance exist together.
+A server builds, checks and keeps one merged payload for each arm and locale of every experiment that
+is not archived, so payload values multiplied by locales is what costs time and memory. Two rules
+bound it: an overlay with no keys serves the arm's own payload object (at the top or nested, nothing
+is copied), and the document check refuses a document with more than `MAX_LOCALE_PAYLOAD_VALUES`
+(500,000) payload values across its locales: every object member and array element of each arm's
+payload, at any depth, times that arm's overlays that have keys (see `../core/README.md`). The bound
+is per instance, and during a refresh the old and new snapshots of a changed instance exist together.
 
-Heap retained after `getInstance`, two arms, Node 24, measured; the 0.2.0 figures come from a
-separate measurement of that release:
-
-| Payload keys x locales, empty overlays | 0.2.0        | before the fix (this code) | now     |
-| -------------------------------------- | ------------ | -------------------------- | ------- |
-| 3,000 x 300                            | about 153 MB | 113 MiB                    | 0.7 MiB |
-| 3,000 x 1,000                          | about 434 MB | 377 MiB                    | 0.9 MiB |
-| 3,000 x 3,000 (146 KB document)        | not measured | out of a 512 MB heap       | 2.6 MiB |
-
-With one-key overlays at the limit, 1,000 keys x 500 locales retains 48 MiB and 100 x 5,000 retains
-64 MiB (measured); 3,000 x 300 is refused.
+A refused document is logged as `DOCUMENT_REFUSED` with the check `mergedSize`, and a server that
+holds an earlier copy keeps serving it. Management calls cannot change a document over the limit, so
+the operator edits the file, or restores an earlier version of it: fewer locales, smaller payloads,
+or an archived experiment.
 
 ## Management
 
@@ -656,7 +660,7 @@ timers are `unref`ed, so a pending refresh never keeps a process alive.
 | a write                     | the call named an `expectedVersion` and the stored document is no longer that version                                                                                                  | `ConflictError` `CONFLICT`, nothing written: read again with `readExperiments` and decide                                                                                                                                              |
 | a write                     | the change breaks a lifecycle rule or a field rule                                                                                                                                     | `ValidationError`: `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE`, `INVALID_STATE`, `LIVE_CHANGE_REFUSED`, `EXPERIMENT_IS_LIVE`, `NOT_ARCHIVED`, `CONTINUE_FROM_MISMATCH`, `LOCALES_INCOMPLETE`, `INVALID_SPLIT_TABLE`, `INVALID_NAME` |
 | a write                     | a payload fails the instance's shape or `validate` (a `getInstance` handle), or has a forbidden key or is not plain data                                                               | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
-| a write                     | the document would pass `maxDocumentBytes`, or multiply its payload past 1,000,000, or the store answers `tooLarge`                                                                    | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
+| a write                     | the document would pass `maxDocumentBytes`, or pass 500,000 payload values across locales, or the store answers `tooLarge`                                                             | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
 | a write or a read           | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                                                    | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
 | a write or a read           | the store fails, the adapter throws, or the stored document is invalid or of another format                                                                                            | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
 | `getAllArchivedExperiments` | the same read failures as a write                                                                                                                                                      | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |

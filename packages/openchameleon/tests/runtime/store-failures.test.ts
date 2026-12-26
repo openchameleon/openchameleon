@@ -327,3 +327,118 @@ describe('serve-defaults serves what it can', () => {
     await h.chameleon.close()
   })
 })
+
+describe('one read that never answers', () => {
+  const DEADLINE = 3 * INTERVAL
+
+  /** Holds alpha and beta, then changes both and makes beta's read wait for `release`. */
+  async function hungBeta(): Promise<{
+    h: Harness
+    exposures: ExposureEvent[]
+    release: () => Promise<void>
+  }> {
+    const { h, exposures } = await start(putBoth, 'fail-fast')
+    for (const name of NAMES) h.chameleon.getInstance(name, { default: DEFAULT })
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    const read = h.adapter.read.bind(h.adapter)
+    h.adapter.read = async (key, options) => {
+      if (key === 'beta.json') await gate
+      return read(key, options)
+    }
+    for (const name of NAMES) await h.adapter.put(name, doc({ state: 'live', name: 'next' }))
+    await h.clock.advance(INTERVAL)
+    const release = async (): Promise<void> => {
+      open()
+      await h.clock.advance(0)
+      await h.clock.advance(0)
+    }
+    return { h, exposures, release }
+  }
+
+  const experimentOf = (h: Harness, name: string): string | undefined =>
+    h.chameleon.getInstance(name, { default: DEFAULT }).getVariation('u1').experiment ?? undefined
+
+  it('at the deadline applies what was read, keeps the last copy of the rest and names it', async () => {
+    const { h } = await hungBeta()
+    await h.clock.advance(DEADLINE)
+    expect(experimentOf(h, 'alpha')).toBe('next')
+    expect(experimentOf(h, 'beta')).toBe('paywall-2026')
+    expect(lines(h)).toEqual(['warn REFRESH_FAILED'])
+    expect(h.refreshes).toEqual([])
+    for (let i = 0; i < 20 && h.lines('CONFIG_STALE').length === 0; i++) {
+      await h.clock.advance(INTERVAL + DEADLINE)
+    }
+    expect(h.lines('CONFIG_STALE')[0]?.fields.instances).toEqual(['beta'])
+    await h.chameleon.close()
+  })
+
+  it('still drops an instance the listing no longer shows', async () => {
+    const { h } = await hungBeta()
+    await h.chameleon.close()
+    const second = await start(async (a) => {
+      await putBoth(a)
+      await a.put('gamma', doc({ state: 'live' }))
+    }, 'fail-fast')
+    second.h.adapter.read = () => new Promise(() => undefined)
+    await second.h.adapter.put('beta', doc({ state: 'live', name: 'next' }))
+    second.h.adapter.remove('gamma')
+    await second.h.clock.advance(INTERVAL)
+    await second.h.clock.advance(DEADLINE)
+    expect(second.h.lines('INSTANCE_REMOVED').map((l) => l.fields.instance)).toEqual(['gamma'])
+    await second.h.chameleon.close()
+  })
+
+  it('changes nothing when it answers after the deadline', async () => {
+    const { h, release } = await hungBeta()
+    await h.clock.advance(DEADLINE)
+    const view = h.runtime.getInstance('beta', { default: DEFAULT }).view()
+    const before = lines(h)
+    await release()
+    expect(h.runtime.getInstance('beta', { default: DEFAULT }).view()).toBe(view)
+    expect(lines(h)).toEqual(before)
+    await h.chameleon.close()
+  })
+})
+
+/** Make the listing report `keys` as names that are not regular files. */
+function skip(a: ControlledAdapter, keys: readonly string[]): void {
+  const list = a.list.bind(a)
+  a.list = async (prefix) => {
+    const listed = await list(prefix)
+    return listed.ok ? { ...listed, skipped: keys } : listed
+  }
+}
+
+describe('a listing with no document but a skipped name', () => {
+  it('keeps every copy when the skipped name is not one that is held', async () => {
+    const { h, exposures } = await start(putBoth, 'fail-fast')
+    for (const name of NAMES) h.adapter.remove(name)
+    skip(h.adapter, ['zzz.json'])
+    await h.clock.advance(INTERVAL)
+    expect(serving(h, exposures)).toEqual(['alpha', 'beta'])
+    expect(lines(h)).toEqual(['error STORE_EMPTY'])
+    await h.chameleon.close()
+  })
+
+  it('drops the copy of a held name that is itself skipped', async () => {
+    const { h, exposures } = await start(
+      async (a) => a.put('alpha', doc({ state: 'live' })),
+      'fail-fast',
+    )
+    h.adapter.remove('alpha')
+    skip(h.adapter, ['alpha.json'])
+    await h.clock.advance(INTERVAL)
+    expect(serving(h, exposures)).toEqual([])
+    await h.chameleon.close()
+  })
+
+  it('a skipped name is refused, never logged as INSTANCE_REMOVED', async () => {
+    const { h } = await start(putBoth, 'fail-fast')
+    h.adapter.remove('beta')
+    skip(h.adapter, ['beta.json'])
+    await h.clock.advance(INTERVAL)
+    expect(lines(h)).toEqual(['error DOCUMENT_REFUSED beta'])
+    await h.chameleon.close()
+  })
+})

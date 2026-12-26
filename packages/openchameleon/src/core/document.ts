@@ -2,11 +2,11 @@ import { ALGORITHM_VERSION } from './assign.js'
 import { MAX_SEED, isSeed } from './bucket.js'
 import { InvalidSplitTableError, ValidationError } from './errors.js'
 import type { ValidationErrorCode } from './errors.js'
-import { freezeJson, stringifyJson } from './json.js'
+import { countValues, freezeJson, stringifyJson } from './json.js'
 import type { JsonValue } from './json.js'
 import { canonicalLocale, isNonEmptyText, isTextWithoutControls, isValidName } from './names.js'
 import { replayDocument } from './history.js'
-import { copiedValues, isEmptyOverlay } from './overlay.js'
+import { isEmptyOverlay } from './overlay.js'
 import type { HistoryChange, HistoryEntry } from './history.js'
 import { HISTORY_CHANGES } from './history.js'
 import { assertValidCounts } from './splits.js'
@@ -21,10 +21,11 @@ export const FORMAT_VERSION = 2
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
 
 /**
- * The most payload values a document's locales may copy. A server keeps a merged payload per arm
- * and locale, so a small document with many keys and many locales would otherwise take gigabytes.
+ * The most payload values across a document's locales. A server builds, checks and keeps a merged
+ * payload per arm and locale, so a small document with many values and many locales would otherwise
+ * stall it or take gigabytes.
  */
-export const MAX_MERGED_VALUES = 1_000_000
+export const MAX_LOCALE_PAYLOAD_VALUES = 500_000
 
 /** One arm: its name, its base payload and its locale overlays. */
 export interface StoredArm {
@@ -171,11 +172,11 @@ export function armsCoverSameLocales(all: readonly StoredArm[]): boolean {
   return all.every((arm) => tags(arm).join('\n') === first)
 }
 
-/** Each arm's copied values times its overlays that have keys, summed over the arms. */
-function mergedValues(experiment: StoredExperiment): number {
+/** The values in each arm's payload times its overlays that have keys, summed over the arms. */
+function localePayloadValues(experiment: StoredExperiment): number {
   return arms(experiment).reduce((sum, arm) => {
     const overlays = Object.values(arm.locales ?? {}).filter((o) => !isEmptyOverlay(o)).length
-    return overlays === 0 ? sum : sum + copiedValues(arm.data) * overlays
+    return overlays === 0 ? sum : sum + countValues(arm.data) * overlays
   }, 0)
 }
 
@@ -387,16 +388,16 @@ export function validateDocument(raw: unknown): ParseResult {
         replay.problem.message,
       )
     }
-    const merged = experiments.reduce(
+    const localeValues = experiments.reduce(
       (sum, experiment, i) =>
-        replay.views[i]?.state === 'archived' ? sum : sum + mergedValues(experiment),
+        replay.views[i]?.state === 'archived' ? sum : sum + localePayloadValues(experiment),
       0,
     )
-    if (merged > MAX_MERGED_VALUES) {
+    if (localeValues > MAX_LOCALE_PAYLOAD_VALUES) {
       refuse(
         'mergedSize',
         '',
-        `the locales would multiply the payloads into ${merged} payload values, over the limit of ${MAX_MERGED_VALUES}: use fewer locales or smaller payloads, or archive an experiment`,
+        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads, or archive an experiment`,
       )
     }
     let live = -1

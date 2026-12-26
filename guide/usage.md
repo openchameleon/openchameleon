@@ -947,9 +947,10 @@ it, for this one task:
 aws s3 rm "s3://$BUCKET/prod/paywall.json"
 ```
 
-**Deactivate its experiment first.** Servers then already serve the default. This matters for the
-only file in the store: a server cannot tell its removal from a wrong bucket, so it keeps serving
-what it holds, logging `STORE_EMPTY`, until it restarts.
+**Deactivate its experiment, wait until every server has refreshed (about 33 seconds with the default
+interval), then delete.** Servers then already serve the default. A store whose last file is deleted
+keeps serving what servers hold: a server cannot tell that from a wrong bucket, so it logs
+`STORE_EMPTY` until it restarts.
 
 On a versioned bucket this leaves a delete marker and keeps the older versions, so the file can be
 recovered. Where other files remain, servers drop the instance at their next refresh; code that still asks for it serves its

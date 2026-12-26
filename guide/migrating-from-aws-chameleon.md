@@ -1345,8 +1345,12 @@ Runbooks and scripts that read the old bucket with the AWS CLI need the new layo
 | edit `index.json` by hand to change the live experiment | `openchameleon activate`, `deactivate` or `swap`; never edit the document by hand                                                     |
 | check a file before creating an experiment              | `openchameleon validate <file>`: no store, no config file, writes nothing                                                             |
 | copy an older object version back to undo a change      | still works on a versioned bucket: copy the older version of `<prefix><instance>.json` back; servers pick it up at their next refresh |
-| delete an instance's folder                             | delete the one file with your storage tool (`aws s3 rm`); no command or call deletes a file                                           |
+| delete an instance's folder                             | deactivate, wait for every server to refresh, then delete the one file (`aws s3 rm`); see below the table                             |
 | back up the instances                                   | copy the bucket's objects; a versioned bucket keeps every write                                                                       |
+
+No command or call deletes a file. To remove an instance, deactivate its experiment, wait until every
+server has refreshed (about 33 seconds with the default interval), then delete its file with your
+storage tool. A store whose last file is deleted keeps serving what servers hold.
 
 The CLI's verbs are `init`, `list`, `show`, `validate`, `create`, `update`, `activate`, `deactivate`, `archive`,
 `unarchive`, `delete` and `swap`, with `--env`, `--operator` and `--yes` (a script has no terminal to confirm on,
@@ -1701,7 +1705,9 @@ Nothing here has a replacement because it never worked, was a stub, or was a fla
 - `getAllInstancesAndMetaData()` read a field that does not exist on its entries and always threw.
 - `getActiveExperimentVariations()` and the old `deleteExperiment()` returned `{}` and did nothing;
   `deleteInstance()` and `backupInstance()` were marked to do in the old README and are not in the new
-  library. An instance is only its file: delete or copy it with your storage tool.
+  library. An instance is only its file: copy it with your storage tool; to delete it, deactivate, wait
+  until every server has refreshed (about 33 seconds with the default interval), then delete the file. A
+  store whose last file is deleted keeps serving what servers hold.
 - The per-instance seed (`hash_seed`): it correlated users across experiments (every user held the same
   bucket position in every experiment of an instance) and, when changed, silently re-randomised everyone.
 - The silent replacement of invalid splits by an equal split, the 10-experiment cap, the rejection of `0`,

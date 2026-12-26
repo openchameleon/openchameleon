@@ -610,6 +610,7 @@ describe('a name given on its own where { name } is expected', () => {
       ['archiveExperiment', ['a']],
       ['unarchiveExperiment', ['a']],
       ['deleteExperiment', ['a']],
+      ['activateExperiment', [null]],
     ]
     for (const [method, args] of calls) {
       await expect(handle[method]!.apply(handle, args), method).rejects.toThrow(

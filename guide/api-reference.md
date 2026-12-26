@@ -472,30 +472,30 @@ The `check` field of `DOCUMENT_REFUSED` is the rule the document broke: `size`, 
 Every error the library raises is a `ChameleonError` with one of these stable codes. Detail:
 [Errors](../packages/openchameleon/README.md#errors).
 
-| Code                             | Class             | Raised when                                                                                                                       |
-| -------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                             |
-| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                             |
-| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                           |
-| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                              |
-| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                           |
-| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                       |
-| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or multiply its payload past 1,000,000, or the store refuses it |
-| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                      |
-| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                          |
-| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                      |
-| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                    |
-| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                    |
-| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                |
-| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                         |
-| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                 |
-| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                    |
-| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                          |
-| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                           |
-| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named  |
-| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                        |
-| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                        |
-| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                       |
+| Code                             | Class             | Raised when                                                                                                                              |
+| -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                                    |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                                    |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                  |
+| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                                     |
+| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                                  |
+| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                              |
+| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass 500,000 payload values across locales, or the store refuses it |
+| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                             |
+| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                 |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                             |
+| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                           |
+| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                           |
+| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                       |
+| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                                |
+| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                        |
+| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                           |
+| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                                 |
+| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                                  |
+| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named         |
+| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                               |
+| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                               |
+| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                              |
 
 Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes` or `startup` out of range is a
 `RangeError`, a management call given a name on its own where `{ name }` is expected is a `TypeError`, and `s3()` and `s3Reader()` throw a `TypeError` for options that cannot work.

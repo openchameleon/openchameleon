@@ -34,7 +34,6 @@ import type {
   SnapshotEntry,
 } from './snapshot.js'
 import { Staleness } from './staleness.js'
-import type { Setback } from './staleness.js'
 import type {
   Chameleon,
   CreateOptions,
@@ -122,7 +121,7 @@ interface Plan {
   readonly toRead: readonly string[]
 }
 
-/** Whether a pass has been given up, and what it has found if it can be cut short. */
+/** Whether a pass has been given up, and what it has found once it has its listing. */
 interface Progress {
   aborted: boolean
   soFar?: () => Pass
@@ -243,21 +242,27 @@ function assemble(plan: Plan, results: ReadonlyMap<string, Loaded>): Pass {
   }
 }
 
-/** Reject, for `fail-fast`, a first pass that did not read and accept everything. */
-function assertStartable(pass: Pass): void {
-  const failure = pass.ok ? pass.failed : pass
-  if (failure !== undefined) {
-    const cause = failure.cause
-    if (failure.failure === 'accessDenied') {
-      throw startupError(
+/** The `StartupError` for a store that could not be listed or read. */
+function storeError({
+  failure,
+  cause,
+}: {
+  readonly failure: PassFailure
+  readonly cause?: unknown
+}): StartupError {
+  return failure === 'accessDenied'
+    ? startupError(
         'STORE_ACCESS_DENIED',
         'the store refused access: the credentials need read and list on the prefix',
         cause,
       )
-    }
-    throw startupError('STORE_UNREACHABLE', UNREACHABLE_MESSAGE, cause)
-  }
-  if (!pass.ok) return
+    : startupError('STORE_UNREACHABLE', UNREACHABLE_MESSAGE, cause)
+}
+
+/** Reject, for `fail-fast`, a first pass that did not read and accept everything. */
+function assertStartable(pass: Pass): void {
+  if (!pass.ok) throw storeError(pass)
+  if (pass.failed !== undefined) throw storeError(pass.failed)
   const first = pass.refused[0]
   if (first !== undefined && first.loaded.kind === 'refused') {
     const { problem } = first.loaded
@@ -388,8 +393,8 @@ export class Runtime implements Chameleon {
   /**
    * One pass raced against its deadline on the injected clock. Never rejects: a throw, a hang past
    * the deadline or a misbehaving adapter comes back as a failed pass, and a result that arrives
-   * after the deadline is ignored. With `boundMs` (the first pass under `serve-defaults`) a pass
-   * that has its listing comes back with what it has read so far.
+   * after the deadline is ignored. A pass that has its listing comes back at the deadline with what
+   * it has read so far, the rest counted as unread. `boundMs` shortens the deadline.
    */
   #boundedPass(boundMs?: number): Promise<Pass> {
     return new Promise<Pass>((resolve) => {
@@ -409,9 +414,8 @@ export class Runtime implements Chameleon {
       const limit = boundMs === undefined ? deadline : Math.min(boundMs, deadline)
       try {
         this.#deadline = this.#clock.setTimeout(() => {
-          const soFar = boundMs === undefined ? undefined : progress.soFar?.()
           finish(
-            soFar ?? {
+            progress.soFar?.() ?? {
               ok: false,
               failure: 'unreachable',
               cause: new Error(`the store did not answer within ${limit} ms`),
@@ -450,7 +454,8 @@ export class Runtime implements Chameleon {
       if (name !== null) versions.set(name, version)
     }
     // A wrong bucket, prefix or folder lists cleanly and holds nothing: keep what is held.
-    if (current.size > 0 && versions.size === 0 && skipped.length === 0) {
+    // A skipped name that is not held says nothing about the documents that are.
+    if (current.size > 0 && versions.size === 0 && !skipped.some((name) => current.has(name))) {
       return { ok: false, failure: 'empty' }
     }
     const remembered = new Map<string, RefusedDocument>()
@@ -553,20 +558,22 @@ export class Runtime implements Chameleon {
 
   /**
    * Count a refresh that did not fully succeed: the streak, `REFRESH_FAILED` once per streak,
-   * `CONFIG_STALE`. `affected` names the documents a pass could not use.
+   * `CONFIG_STALE`. `reason` is how the store failed, or that it listed no document (`empty`) or
+   * held a refused one (`refused`). `affected` names the documents a pass could not use.
    */
-  #fail(
-    error: StoreFailure,
-    setback: Setback = 'unreadable',
-    affected: readonly string[] = [],
-  ): void {
-    const { refreshFailed, staleAgeMs } = this.#staleness.failure(this.#clock.now(), setback)
+  #fail(reason: StoreFailure | 'empty' | 'refused', affected: readonly string[] = []): void {
+    const now = this.#clock.now()
+    if (reason === 'empty' || reason === 'refused') {
+      this.#reportStale(this.#staleness.failure(now, reason).staleAgeMs, affected)
+      return
+    }
+    const { refreshFailed, staleAgeMs } = this.#staleness.failure(now, 'unreadable')
     if (refreshFailed) {
       this.#reporter.emit({
         code: 'REFRESH_FAILED',
         message:
           'a refresh could not read the store: the last good copy keeps serving, or the default where there is none',
-        fields: { error },
+        fields: { error: reason },
       })
     }
     this.#reportStale(staleAgeMs, affected)
@@ -639,7 +646,7 @@ export class Runtime implements Chameleon {
       message:
         'the store lists no instance document although this server holds some: the last good copy keeps serving. The files were deleted or moved, or the bucket, prefix or folder is wrong',
     })
-    this.#fail('failed', 'empty')
+    this.#fail('empty')
   }
 
   #reportRemoved(names: readonly string[]): void {
@@ -690,9 +697,9 @@ export class Runtime implements Chameleon {
     const atFault = [...pass.refused.map(({ name }) => name), ...pass.unread].sort()
     const affected = atFault.length < pass.listed.size - pass.skipped.length ? atFault : []
     if (pass.failed !== undefined) {
-      this.#fail(pass.failed.failure, 'unreadable', affected)
+      this.#fail(pass.failed.failure, affected)
     } else if (pass.refused.length > 0) {
-      this.#fail('failed', 'refused', affected)
+      this.#fail('refused', affected)
     } else {
       const recovered = this.#staleness.success(this.#clock.now())
       if (recovered !== null) {
