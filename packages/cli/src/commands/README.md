@@ -149,11 +149,13 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
   first write: conversion, the document the target holds, the new document built with the library, and whether a live
   experiment blocks. With `--apply` and no blocker (and a passing `--check-ids`) it writes each document with
   `target.write(key, bytes, version)` (create-only when the target has none). It prints a report that never holds a
-  payload or an id, writes the map files, and returns the report as `json` with an exit code: 0 when nothing live is
-  blocked and, under `--apply`, everything is created, already imported or left out with `--skip`; 1 for a blocker, a
-  failed check or an apply that skipped, refused or failed something; 2 for a write that kept conflicting; 4 for a
+  payload or an id, writes the map files, and returns the report as `json` with an exit code: 0 when everything asked
+  for is carried or already there; 1 for a blocker or a failed check (nothing written), or for something left out
+  without `--skip` (the rest written), the same for a dry run and `--apply`; 2 for a write that kept conflicting; 4 for a
   store problem. A store problem on the old store aborts the run (exit 4); one reading the target stops it before any
   write; a refused write is reported and the instances after it become `notAttempted`.
+  A rerun adds what is missing and changes, stops and overwrites nothing. The command itself only reads its flags and
+  files and puts the report together; planning, writing and the map are in `src/import/`.
   Every run proves each old live experiment against the finished document; `--custom-validate <old instance>` skips the
   shape check for an instance whose code passes its own `validate`.
 

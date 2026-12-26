@@ -73,7 +73,8 @@ The steps in the order to do them. Each links to the section that explains it.
    [section 16](#16-moving-the-experiments).
 10. **Deploy with both libraries side by side**, the new one not yet asked for any user, and prove it
     starts, refreshes and logs: [section 15](#15-rolling-out).
-11. **Cut over one instance at a time**, behind a switch you can flip back:
+11. **Freeze experiment changes in both libraries** and **cut over one instance at a time**, behind a switch you can
+    flip back:
     [section 15](#15-rolling-out) and [section 12](#12-keeping-users-in-their-arm).
 12. **Remove `aws-chameleon`**, its environment variables and the permissions only it needed:
     [section 15](#15-rolling-out).
@@ -1261,7 +1262,7 @@ none was stored) onto each experiment and writes the bucket counts that hold the
 bounds, so 50/50 becomes 5,001/4,999 ([the rule and a table](../packages/cli/README.md#seed-and-counts)).
 
 ```text
- aws-chameleon   [ paywall-test, live ............................... ] deactivate
+ aws-chameleon   [ paywall-test, live, unchanged ..................... ]
                                   import            flip the instance
  OpenChameleon                    [ paywall-test, live, same seed and counts ........ ]
  a user's arm    control ───────────────────────────────────────────────────► control
@@ -1271,8 +1272,10 @@ What it needs from you:
 
 - **Ids passed as text.** The old library gave every number the same arm ([section 4](#4-results)); no import can
   reproduce that.
-- **No change in the old library after the import.** What you create, activate or deactivate there afterwards is not
-  carried. Freeze experiment changes until every instance has flipped, or run the import again.
+- **No experiment change in either library after the import**, until you no longer want to go back
+  ([rolling back](#rolling-back)). A change in the old library is not carried by itself: running the import again adds
+  new experiments, and stops with a blocker for one that was stopped, replaced or edited, since it never changes
+  anything in the new store.
 - **Proof.** `--check-ids` compares the old arm with the new one for your own ids
   ([checking with your own ids](../packages/cli/README.md#checking-with-your-own-ids)). It reads the seed and table
   from the old bucket, not from your running servers, so where your analytics recorded arms, compare a sample with
@@ -1437,13 +1440,13 @@ and share the process's credentials and role. The old library still starts its c
    ([section 2](#2-handles-created-at-module-load-in-commonjs)), with the old one still serving.
 3. **Import the experiments** ([section 16](#16-moving-the-experiments)); each arrives in the state it was in, so
    the live one is live in the new store. Nothing is assigned or recorded until your code calls the new
-   `getVariation`. From here, make no experiment change in the old library.
+   `getVariation`. From here, make no experiment change in either library ([rolling back](#rolling-back)).
 4. **Deploy and watch.** With no call to the new `getVariation` yet, the deployed code must start (`create()`
    resolves), list the instances you imported, refresh without `REFRESH_FAILED` and show no `DOCUMENT_REFUSED` or
    `INVALID_PAYLOAD`. This proves the roles, the region, the prefix and the payload shapes before a single user
    depends on them.
-5. **Flip one instance at a time**, behind a switch you can flip back. Both libraries give a user the same arm, so
-   the flip and a flip back move nobody. A list of instance names in your own configuration is enough:
+5. **Flip one instance at a time**, behind a switch you can flip back. While both stores hold what the import left,
+   both libraries give a user the same arm, so the flip and a flip back move nobody. A list of instance names in your own configuration is enough:
 
 ```ts
 declare function fromOld(
@@ -1463,15 +1466,40 @@ export function variation(instance: string, userId: string) {
 }
 ```
 
-The flip for an instance is adding its name to the list. Deactivate the old experiment in the old library only when
-you no longer want to flip back. Call exactly one library per request. The old library records nothing, but if your
-application has its own recorder around `fromOld`, calling both would record one user twice.
+The flip for an instance is adding its name to the list. Call exactly one library per request. The old library records
+nothing, but if your application has its own recorder around `fromOld`, calling both would record one user twice.
 
-6. **Remove the old library** once every instance is on the new one and has been through a full experiment cycle:
-   uninstall `aws-chameleon`, delete the `CHAMELEON_*` variables, remove `s3:CreateBucket` and the write
-   permission from the serving roles, remove the compatibility shims from [section 4](#4-results) and
+6. **Soak, then end the freeze.** Stay frozen for a period your team chooses, long enough that a problem would have
+   shown: at least a full cycle of your traffic, such as a week or two. Ending the freeze is deciding not to go back.
+7. **Remove the old library** once every instance is on the new one and the freeze has ended: uninstall
+   `aws-chameleon`, delete the `CHAMELEON_*` variables, remove `s3:CreateBucket` and the write permission from the
+   serving roles, remove the compatibility shims from [section 4](#4-results) and
    [section 5](#5-ids-stored-outside-the-library) that you no longer need, and leave the old bucket in place
    (versioned) as the record of the old experiments. Keep it until nothing needs its history.
+
+### Rolling back
+
+Going back is taking the instance's name off the list. It moves nobody **only if nothing changed in either store since
+the import**. Nothing carries a change from the new store back to the old bucket, so keep experiment changes frozen in
+**both** libraries, from the import until the soak ends.
+
+```text
+ import ─► flip instances ─► soak (frozen in BOTH) ─► lift the freeze ─► remove the old library
+   └──────── going back moves nobody ──────────┘   └─► no way back without re-drawing users
+```
+
+If something was changed in the new store anyway and you go back, the old library serves what its bucket still holds:
+
+| Changed in the new store      | After going back                                                                        | To redo by hand in the old library                              |
+| ----------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| an experiment was stopped     | the old library still runs it: users are in arms again                                  | deactivate it                                                   |
+| an imported one was activated | the old library does not run it                                                         | activate it                                                     |
+| a new experiment was started  | the old library does not know it: its users get whatever the old bucket serves, or none | create it again; it draws users afresh, so do not pool the data |
+| payloads or splits changed    | users see the old ones, and a changed split moves them back                             | make the same change                                            |
+
+Exposures your analytics received from the new library stay: for an experiment that was changed, treat the data from
+both sides of the return as separate. If you wrote new names into your own data
+([section 5](#5-ids-stored-outside-the-library)), the old library needs the old ones again.
 
 ## 16. Moving the experiments
 
@@ -1499,11 +1527,16 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
    ([section 5](#5-ids-stored-outside-the-library)); it is written on a dry run too, and it refuses to overwrite an
    existing file. Keep it under version control until the last row that needs it is gone.
 4. **Run it again with `--apply`.** While any live experiment cannot be carried exactly, nothing is written and the
-   report says what to do; `--skip <old instance>` leaves one out on purpose. To change anything old, copy the bucket
+   report says what to do; `--skip <old instance>` or `--skip <old instance>/<old name-id>` leaves something out on
+   purpose. The command exits 0 only when everything asked for is carried or already there, as a dry run does. The
+   report ends with a summary, and the CLI README has
+   [the whole day step by step](../packages/cli/README.md#the-day-step-by-step). To change anything old, copy the bucket
    to a folder on a disk that keeps upper and lower case, edit the copy and import it with `--from-dir`. Each instance's document is created
    only if it does not exist; when the target already holds one, the new experiments are added after those already in
    it, against the version read, so nothing already there changes. A second run reports `alreadyImported` and
-   succeeds; a different experiment under the same name is `exists` and never overwritten. A write that loses to
+   succeeds; a different experiment under the same name is `exists` and never overwritten, and a live experiment in the
+   new store that the old one does not serve blocks the run. A rerun never changes, stops or overwrites anything. A write
+   that loses to
    another writer is built again from the document now there, up to three times (then exit 2).
 5. **Flip your code** ([section 15](#15-rolling-out)).
 

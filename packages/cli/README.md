@@ -429,6 +429,55 @@ old data; this command does, once, and only to read.
 **Every user keeps their arm.** A live experiment arrives live, with the old seed and bucket counts that put each text
 id where `aws-chameleon` put it. When that cannot be done exactly for any live experiment, nothing at all is written.
 
+**Running it again never changes, stops or overwrites anything.** It adds what the store does not have yet, and tells
+you what differs.
+
+### The day, step by step
+
+Do these in order. `prod/` and `production` stand for your old prefix and your environment.
+
+1. **Freeze experiment changes** in the old library and in the new store, until no return to the old library is wanted
+   ([rolling back](../../guide/migrating-from-aws-chameleon.md#rolling-back)).
+2. **Prepare the new store**, once: `openchameleon init --env production`.
+3. **First dry run**, which writes nothing and lists every instance that needs a default:
+
+   ```sh
+   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production
+   ```
+
+4. **Write `defaults.json`** ([below](#the-defaults-file)).
+5. **Dry run until it exits 0.** Read the `SUMMARY` at the end. Do what each `do:` line says, and add the flags it gives
+   (`--custom-validate`, `--skip`) to this command and to every later one:
+
+   ```sh
+   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
+   ```
+
+6. **Check your own ids** (`ids.txt`, one per line, [below](#checking-with-your-own-ids)):
+
+   ```sh
+   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt
+   ```
+
+7. **Write**, keeping the map of old names to new:
+
+   ```sh
+   openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json --check-ids ids.txt --map migration --apply
+   ```
+
+8. **Check what is stored**, before and again after you switch your code. Run step 6 once more: it must exit 0 and end
+   with `to be written: 0 experiments in 0 instances`, and the check must say `passed`. Then list the instances:
+
+   ```sh
+   openchameleon list --env production
+   ```
+
+9. **Switch your code**, one instance at a time, behind a switch you can flip back
+   ([rolling out](../../guide/migrating-from-aws-chameleon.md#15-rolling-out)). Run step 6 once more when the last one
+   has moved.
+
+A run that is stopped or fails part way is finished by running the same command again.
+
 ```text
   old bucket (read only)                                          your store (the usual flags)
   <prefix>/<instance>/index.json   ─┐                          ┌─ <prefix>/<instance>.json
@@ -452,7 +501,7 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
 | `--defaults <file>`                | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                                   |
 | `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                                      |
 | `--apply`                          | Create the documents. Without it nothing is written anywhere.                                                                                                                                                   |
-| `--skip <old instance>`            | Leave that instance out on purpose. Repeatable. The report lists what was left out.                                                                                                                             |
+| `--skip <what>`                    | Leave out on purpose an instance (`<old instance>`) or one experiment (`<old instance>/<old name-id>`, split at the first `/`). Repeatable. The report lists what was left out.                                 |
 | `--custom-validate <old instance>` | Your code passes its own `validate` to `getInstance` for this instance, so payloads need not have the shape of the default. Repeatable. The code **must** then pass `validate`, or every user gets the default. |
 | `--check-ids <file>`               | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)).                |
 | the usual store flags              | `--config`, `--env`, `--bucket`, `--prefix`, `--endpoint` say where the new documents go, as for every other command. `--operator` records nothing here: the import makes no change of its own.                 |
@@ -477,9 +526,10 @@ your app used when `getVariation` returned `null`, and only you know that. Give 
 
 The keys are the old instance names (the folder names in the old bucket). Every payload of the instance is
 checked against its default with the library's own rule, overlays merged over their payload included; an
-experiment that fails is left out, and if it is the live one, nothing at all is written. **An instance with no default is
+experiment that fails is left out, and if it is the live one, nothing at all is written. The summary names at once
+every instance with a payload that does not fit its default, live or not. **An instance with no default is
 reported and not imported** (and stops the whole run when it has a live experiment), and a dry run lists them all, so one pass over the first report is enough to fill
-the file in. The report says whether an instance has an old template and whether it is only a blanked-out shape
+the file in. Payload shapes can only be checked once an instance has a default. The report says whether an instance has an old template and whether it is only a blanked-out shape
 (every leaf empty, `0`, `false` or `[]`), and never prints it. A name in the file that the old bucket does not
 have is noted, to catch a typo.
 
@@ -560,24 +610,31 @@ left out with `--skip`, or stops the run. A source with no root `index.json`, or
 While any **live** experiment cannot be carried exactly, `--apply` writes nothing at all, not even the other
 instances; a dry run says the same; both exit 1. Each one is listed with its reason and what to do:
 
-| Code                                      | The live experiment cannot be carried because                              |
-| ----------------------------------------- | -------------------------------------------------------------------------- |
-| `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index      |
-| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance  |
-| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read, so archived experiments would be lost    |
-| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                      |
-| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                     |
-| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                   |
-| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                 |
-| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                   |
-| `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts |
-| `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                 |
-| `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: a defect of the import, so report it                     |
-| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                     |
-| `ANOTHER_EXPERIMENT_LIVE`                 | the target instance already has another live experiment                    |
+| Code                                      | The run is blocked because                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index                       |
+| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance                   |
+| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read, so archived experiments would be lost                     |
+| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                                       |
+| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                                      |
+| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                                    |
+| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                                  |
+| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                                    |
+| `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts                  |
+| `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                                  |
+| `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: a bug in the import, so report it                                         |
+| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                                      |
+| `ANOTHER_EXPERIMENT_LIVE`                 | the target has a live experiment where the old store serves none, or serves a different one |
 
-`--skip <old instance>` leaves an instance out on purpose. A stopped, draft or archived experiment that cannot be
-carried is only reported and left out. Every instance is worked out and checked before the first write.
+The last one is how a second run notices that an experiment was stopped or replaced in the old library after the first
+import, or that someone started one in the new store. Deactivate it in the new store if the old store is right, or
+import into a new empty prefix.
+
+A stopped, draft or archived experiment that cannot be carried does not block: the rest is written, it is listed under
+`LEFT OUT`, and the run exits 1 until you fix it or accept the loss with `--skip <old instance>/<old name-id>`. A
+name-id filed in both `index.json` and `archive.json` is such a case (`DUPLICATE_RECORD`): only the `index.json` record
+is imported, and `--skip` of that name-id leaves out both. Every instance is worked out and checked before the first
+write.
 
 #### Checking with your own ids
 
@@ -588,14 +645,16 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
 This is an end-to-end check beside the proof. The file is UTF-8 (a byte-order mark and CRLF are fine; UTF-16 is
 refused). For every live experiment and every id in the file, the arm the old library gave (its own arithmetic, kept apart from
 the new library's) is compared with the arm the real `getVariation` gives from the new document; and each arm's
-payload, for the base and every stored locale, with what the old bucket held. Before an import it checks what the
+payload, for the base and every stored locale, with what the old bucket held. A live experiment that is blocked or left
+out is not compared, and the last line then says how many were not instead of `passed`, such as
+`check: 8 live experiments not compared (blocked above); 21 compared, 0 differ`. Before an import it checks what the
 import would write; with a document already in the target, it checks that one. It writes nothing by itself, never
 prints an id, and exits 1 when anything differs or the file holds no id; with `--apply`, a failed check writes
 nothing, and after writing the check runs again against the stored documents. With 100,000 ids and the bucket of
 the example below:
 
 ```text
-check: 100000 ids, 1 live experiment
+check: 100000 ids, 1 live experiment compared
   'paywall' 'paywall-test-2020': 100000 ids compared, 0 in another arm, 0 payloads different
     known and intended, not counted (now translated): arm control es-<a region>
 check: passed, 0 assignments and 0 payloads differ
@@ -649,8 +708,9 @@ live, and a change that does not fit the order of states. The revision of every 
   the version read. Nothing already there is changed. A write that loses to another writer is built again from
   the document that is there now, up to three times.
 - **Running it again is safe.** An experiment the target already holds exactly as the import would write it is
-  `alreadyImported`: success, nothing written, so an interrupted run is finished by running it again. A different
-  experiment under the same name is `EXPERIMENT_EXISTS` and is never overwritten.
+  `alreadyImported`: success, nothing written, so an interrupted run is finished by running it again. It never
+  changes, stops or overwrites anything: a different experiment under the same name is `EXPERIMENT_EXISTS`, and a live
+  experiment the old store no longer serves is `ANOTHER_EXPERIMENT_LIVE`. Both say what to do.
 - The documents are built with the library, so every rule it applies to a write (names, splits, locales, size,
   payloads against the default) applies here, and the finished bytes are opened with the library before the
   write.
@@ -663,8 +723,10 @@ live, and a change that does not fit the order of states. The revision of every 
 The report lists, per instance and experiment, the old name and the new, whether it was renamed, the state it
 had and the state it arrives in, the seed, counts and shares carried, and its status: `ready` (a dry run),
 `created`, `alreadyImported`, `nothing` (an instance with nothing to add), `exists`, `skipped` (with the reason),
-`leftOut` (`--skip`) or, after a blocked or failed run, `failed` and `notAttempted`. `--json` also lists `blockers`
-and, with `--check-ids`, `check`.
+`leftOut` (`--skip`) or, after a blocked or failed run, `failed` and `notAttempted`. After the long list, the report
+ends with a `SUMMARY`: what will be or was written, the live experiments proven, each blocker and each thing left out
+with a `do:` line and the flag to paste, every `--custom-validate` flag at once, and the exit code. `--json` also lists
+`blockers`, the same facts under `summary` and, with `--check-ids`, `check` with `notCompared`.
 Under each are warnings (a name that took a suffix, a locale an arm did not have, an equal split the old library ran)
 and what was not carried. **It never prints a payload, a translation, a default or an
 old template**; only names (the text report shows at most 120 characters of an old name, the JSON and the map hold it whole), states, counts and times. With `--json` it is one document of the same facts.
@@ -707,24 +769,27 @@ exit: 0
 `old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`, `seed`, `counts`, `shares`; the last three
 on experiment rows, and in the JSON on each experiment). It lists what was skipped too, with the
 names it would have had. A CSV cell that a spreadsheet would read as a formula (it starts with `=`, `+`, `-` or
-`@`) gets a leading `'`; the JSON holds the exact value. The map never overwrites: both files are created empty, exclusively, before anything is read or written, so if either exists, or the
-folder of the path is not there, the command exits 64 with nothing read and nothing written, and a run that ends without a report removes them again. Keep it under version control until the last row that needs it is
+`@`) gets a leading `'`; the JSON holds the exact value. The map never overwrites: if either file exists, or the folder of the path is not there or cannot be written to, the
+command exits 64 with nothing read and nothing written. The files are written at the end, each under a temporary name
+beside it and then given its name, so a run that is stopped or fails leaves no half map and the same command works
+again. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
+again. If the map cannot be written after the import, a warning says so and the exit is 1. Keep it under version control until the last row that needs it is
 gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
 
 ### Errors you can see
 
 | Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                         |
 | ---- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    |                                                              | nothing live blocked: a dry run, or an `--apply` after which every experiment is `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                                                   |
+| 0    |                                                              | everything asked for is carried or already there, dry run or `--apply`: every experiment is `ready`, `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                               |
 | 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                |
-| 1    | (the report's blockers, check and statuses)                  | a live experiment that cannot be carried, or a failed `--check-ids` (dry run or not); or an `--apply` after which anything was skipped, refused (`exists`) or failed                                                                                                                                                                         |
+| 1    | (the report's blockers, check and statuses)                  | a blocker (nothing written), a failed `--check-ids` (nothing written), or something left out without `--skip` (the rest is written), dry run or `--apply`                                                                                                                                                                                    |
 | 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                |
 | 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                             |
 | 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists or whose folder is not there; any flag of `import` on another command |
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
-`index.json` that is not valid UTF-8 JSON, is not an instance, or is over 32 MiB), `INSTANCE_MISSING`, `ARCHIVE_UNREADABLE`, `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
+`index.json` that is not valid UTF-8 JSON, is not an instance, or is over 32 MiB), `INSTANCE_MISSING`, `ARCHIVE_UNREADABLE`, `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
 library refused a change to that experiment while the document was built, so it is skipped and the rest are imported),
 `NOT_ATTEMPTED` (an earlier step failed, so this instance was not attempted), `BLOCKED` (nothing was written because of
 a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by halves](#nothing-by-halves), and the library's
