@@ -74,10 +74,14 @@ export const update: Command = {
         'nothing to change: give a file of { "control"?, "variations"?, "splits"? } or --label <text>',
       )
     }
-    if (label !== undefined && context.flags.default !== undefined) {
-      throw new UsageError('--default checks the payloads of a file: --label changes none')
-    }
     const file = path === undefined ? undefined : await readUpdateFile(context.io.cwd, path)
+    const arms = [
+      ...(file?.control === undefined ? [] : [file.control]),
+      ...(file?.variations ?? []),
+    ]
+    if (arms.length === 0 && context.flags.default !== undefined) {
+      throw new UsageError('--default checks payloads, and this change has none')
+    }
     const defaultValue = await readDefault(context.io.cwd, context.flags.default)
     const { plan, result: experiment } = await applyChange(context, instance, {
       plan: (experiments) => {
@@ -104,19 +108,11 @@ export const update: Command = {
           file === undefined ? { label: label as string } : file,
           options,
         ),
-      ...(file === undefined || defaultValue === undefined
-        ? {}
-        : {
-            check: {
-              defaultValue,
-              arms: [
-                ...(file.control === undefined ? [] : [file.control]),
-                ...(file.variations ?? []),
-              ],
-            },
-          }),
+      ...(defaultValue === undefined ? {} : { check: { defaultValue, arms } }),
     })
-    if (file !== undefined && defaultValue === undefined) noteUnchecked(context)
+    if (defaultValue === undefined && arms.length > 0 && plan.differences.length > 0) {
+      noteUnchecked(context)
+    }
     const written = writeResult('update', instance, plan, { experiment })
     return plan.differences.length === 0
       ? { json: written.json, text: `update '${name}' in '${instance}': nothing to change` }

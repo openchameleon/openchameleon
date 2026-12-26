@@ -104,8 +104,8 @@ instance with that default on a `scratchStore`, and the library accepts or refus
 
 ```text
  --default file ─► readDefault ─► onServer(name, { default }) on a throwaway store
-   validate, create   createExperiment with the file's arms (create: before the real store is read)
-   update             the change itself, rehearsed on a copy of the stored document, before any question
+   validate           createExperiment with the file's arms, on an empty store
+   create, update     the change itself, rehearsed on a copy of the stored document, before any question
                       or write, with --yes too
    explain            getVariation: null where the accept-all instance gave an arm means "refused"
         │

@@ -14,7 +14,7 @@ const SCRATCH_INSTANCE = 'validate'
  * experiment made from the same arms and unit, because the real earlier one lives in an
  * instance this command is not given. With a default, the payloads are checked as a server does.
  */
-export async function dryRun(file: ExperimentFile, defaultValue?: JsonValue): Promise<void> {
+async function dryRun(file: ExperimentFile, defaultValue?: JsonValue): Promise<void> {
   if (defaultValue === undefined) {
     await createOn(await OpenChameleon.manage(SCRATCH_INSTANCE, { storage: scratchStore() }), file)
     return

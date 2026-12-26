@@ -51,6 +51,10 @@ interface Place {
   readonly after: unknown
 }
 
+/** The value under a key of its own: a payload may name a key `toString`, which every object inherits. */
+const held = (value: Readonly<Record<string, unknown>>, key: string): unknown =>
+  Object.hasOwn(value, key) ? value[key] : undefined
+
 /**
  * Every place where two values differ, found by walking objects by key and arrays by index. A key or
  * an element that exists on one side only is one change, shown whole; a value that is not an
@@ -62,9 +66,9 @@ function changesBetween(before: unknown, after: unknown, path: string): Place[] 
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     return keys.flatMap((key) => {
       const at = `${path}.${key}`
-      return key in before && key in after
+      return Object.hasOwn(before, key) && Object.hasOwn(after, key)
         ? changesBetween(before[key], after[key], at)
-        : [{ path: at, before: before[key], after: after[key] }]
+        : [{ path: at, before: held(before, key), after: held(after, key) }]
     })
   }
   if (Array.isArray(before) && Array.isArray(after)) {
@@ -323,11 +327,11 @@ export async function applyChange<R>(
 }
 
 /** Run the change on an in-memory copy of the document the snapshot read; the library's refusal, if any, is thrown. */
-async function rehearse<R>(
+export async function rehearse<R>(
   context: Context,
   snapshot: Snapshot,
   instance: string,
-  change: Change<R>,
+  change: Pick<Change<R>, 'call' | 'check'>,
 ): Promise<void> {
   const key = instanceKey(instance)
   const seed =

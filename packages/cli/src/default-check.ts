@@ -1,11 +1,9 @@
 import { OpenChameleon, ValidationError } from 'openchameleon'
 import type { Instance, InstanceOptions, JsonValue, Logger } from 'openchameleon'
 import { readJson } from './experiment-file.js'
+import { SILENT } from './import/silent.js'
 import { scratchStore } from './scratch-store.js'
 import { shapeMessage, type CheckedArm } from './shape-mismatch.js'
-
-const quiet = (): void => undefined
-const SILENT: Logger = { info: quiet, warn: quiet, error: quiet }
 
 /** The `--default` file: exactly the value the code passes to `getInstance` as `default`. */
 export async function readDefault(

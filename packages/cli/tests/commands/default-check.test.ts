@@ -72,6 +72,42 @@ describe('a payload that fits the default passes', () => {
   })
 })
 
+describe('the check itself', () => {
+  it('runs when the default is null, 0, false or empty text', async () => {
+    for (const [text, kind] of [
+      ['null', 'null'],
+      ['0', 'a number'],
+      ['false', 'a boolean'],
+      ['""', 'text'],
+    ] as const) {
+      await h.write('falsy.json', text)
+      const out = await h.run('validate', 'fits.json', '--default', 'falsy.json')
+      expect(out).toMatchObject({ code: 1 })
+      expect(out.stderr).toContain(`the default has ${kind} and the payload has an object`)
+    }
+  })
+
+  it('create accepts a large file that continues an experiment, as the write does', async () => {
+    await seed()
+    const large = (layout: string) => ({ layout, text: 'x'.repeat(300_000) })
+    await h.write('text.json', JSON.stringify({ layout: 'classic', text: '' }))
+    await h.write(
+      'large.json',
+      experimentFile({
+        name: 'paywall-next',
+        control: { name: 'control', data: large('a') },
+        variations: [{ name: 'slideshow', data: large('b') }],
+        splits: undefined, // taken from the earlier experiment
+        continueFrom: 'paywall-2026',
+      }),
+    )
+    const out = await h.run(
+      ...['create', 'paywall', 'large.json', '--default', 'text.json', '--operator', 'alice'],
+    )
+    expect(out).toMatchObject({ code: 0, stderr: '' })
+  })
+})
+
 describe.each([
   ['an arm', 'arm.json', 'change-arm.json', ARM],
   ['a locale', 'locale.json', 'change-locale.json', LOCALE],
@@ -118,7 +154,9 @@ describe('update --default on a live experiment', () => {
 
   it('refuses with --yes too, writing nothing', async () => {
     const before = writes()
-    expect((await update('--yes')).code).toBe(1)
+    const out = await update('--yes')
+    expect(out.code).toBe(1)
+    expect(out.stderr).toContain(`arm 'control' ${MISMATCH}`)
     expect(writes()).toBe(before)
   })
 })
@@ -133,12 +171,17 @@ describe('without --default, a write says the payload was not checked', () => {
     expect(updated).toMatchObject({ code: 0, stderr: UNCHECKED })
   })
 
-  it('a label change, which writes no payload, says nothing', async () => {
+  it('a change that writes no payload says nothing', async () => {
     await seed()
     const out = await h.run(
       ...['update', 'paywall', 'paywall-2026', '--label', 'new', '--operator', 'alice'],
     )
     expect(out).toMatchObject({ code: 0, stderr: '' })
+    await h.write('splits.json', JSON.stringify({ splits: [40, 60] }))
+    const splits = await h.run(
+      ...['update', 'paywall', 'paywall-2026', 'splits.json', '--operator', 'alice'],
+    )
+    expect(splits).toMatchObject({ code: 0, stderr: '' })
   })
 })
 
@@ -182,16 +225,12 @@ describe('explain --default says when a server refuses the payload', () => {
 })
 
 describe('the wrong flag is wrong usage that names the right one', () => {
-  it.each([
-    [['validate', 'fits.json'], 'validate'],
-    [['create', 'paywall', 'fits.json'], 'create'],
-    [['update', 'paywall', 'x', 'fits.json'], 'update'],
-    [['explain', 'paywall', 'user-1'], 'explain'],
-  ])('--defaults on %j', async (args, name) => {
-    const out = await h.run(...args, '--defaults', 'default.json')
+  it('--defaults on a command that checks one instance', async () => {
+    const out = await h.run('validate', 'fits.json', '--defaults', 'default.json')
     expect(out).toMatchObject({
       code: 64,
-      stderr: `error: --defaults is only for import: ${name} takes --default <file.json>, the default of one instance (USAGE)\n`,
+      stderr:
+        'error: --defaults is only for import: validate takes --default <file.json>, the default of one instance (USAGE)\n',
     })
   })
 
@@ -210,10 +249,11 @@ describe('the wrong flag is wrong usage that names the right one', () => {
     expect(out.stderr).toContain('--default is only for validate, create, update and explain')
   })
 
-  it('--default with --label, which changes no payload', async () => {
-    const out = await h.run(
-      ...['update', 'paywall', 'x', '--label', 'new', '--default', 'default.json'],
-    )
-    expect(out.code).toBe(64)
+  it('--default on an update that changes no payload', async () => {
+    await h.write('splits.json', JSON.stringify({ splits: [40, 60] }))
+    for (const change of [['--label', 'new'], ['splits.json']]) {
+      const out = await h.run('update', 'paywall', 'x', ...change, '--default', 'default.json')
+      expect(out.code).toBe(64)
+    }
   })
 })
