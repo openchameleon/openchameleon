@@ -304,7 +304,7 @@ const example: ExposureEvent = {
   variation: 'slideshow',
   unit: 'user', // what the experiment's ids identify
   unitId: 'user-42', // the id as the string the assignment used: 42 and '42' both give '42'
-  revision: 1, // the experiment's revision the user saw
+  revision: 1, // the experiment's revision the user was served
   configVersion: '9b74c9897bac', // SHA-256 of the instance document's bytes that decided it (shortened here)
   algorithmVersion: 2,
   timestamp: '2026-11-26T00:00:01.234Z', // ISO 8601 in UTC with milliseconds
@@ -312,11 +312,12 @@ const example: ExposureEvent = {
 }
 ```
 
-- **At least once.** The library may call `onExposure` on every request for the same user, and your
-  pipeline may retry. Every delivery of one exposure has the same `exposureKey`, which has no
-  revision, `configVersion` or time, so a payload fix is not a new exposure. The library does not
-  de-duplicate, so its memory does not grow with the number of users: drop repeats in your pipeline
-  by `exposureKey`.
+- **Repeats, and no retry.** The library calls `onExposure` once for each `getVariation` that puts an
+  id in an arm, so a user served on every request gives one call per request. It retries nothing: an
+  event your code loses is gone, unless that user is served again. Every repeat of one exposure has
+  the same `exposureKey`, which has no revision, `configVersion` or time, so a payload fix is not a new
+  exposure. The library does not de-duplicate, so its memory does not grow with the number of users:
+  drop repeats in your pipeline by `exposureKey`.
 - **Synchronous and never awaited.** The function is called once, after the result is built. A throw
   or a rejected promise is caught and logged as `ON_EXPOSURE_FAILED` (the error's name and code, never
   its message, which can hold the event); nothing reaches the caller of `getVariation`.

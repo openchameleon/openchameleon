@@ -579,7 +579,7 @@ The event has eleven fields and nothing else (never the payload, the locale or a
   variation: 'slideshow',
   unit: 'user',                       // what the experiment's ids identify
   unitId: 'user-42',                  // the normalized id: 42 and '42' both give '42'
-  revision: 1,                        // the experiment's revision the user saw
+  revision: 1,                        // the experiment's revision the user was served
   configVersion: '9b74c9897bac...',   // SHA-256 of the instance document's bytes that decided it
   algorithmVersion: 2,
   timestamp: '2026-11-26T00:00:01.234Z', // the injected clock, ISO 8601 UTC with milliseconds
@@ -604,8 +604,9 @@ instance per minute, shared with `onError`) and the logger and `onError` run in 
 `getVariation` returns. The line carries the instance, the error's name and its `code` when it has a
 string one, never its message (which can hold the event). Nothing reaches the caller of `getVariation`.
 
-**At least once.** The library may call `onExposure` once per request for the same user, and a team's
-pipeline may retry; every delivery of one exposure has the same `exposureKey`. The library does not
+**Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm,
+so a user gives one call per request; every repeat of one exposure has the same `exposureKey`. A call
+that fails is logged and not made again. The library does not
 de-duplicate, so its memory never grows with the number of users; the usage guide's recipe
 [Drop repeated exposures](../../../../guide/usage.md#drop-repeated-exposures) shows an app how to
 drop repeats.
