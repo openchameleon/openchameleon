@@ -1260,6 +1260,8 @@ describe('import: --apply', () => {
     expect(outcome.stdout).toContain('STORE_UNREACHABLE')
     expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): failed")
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): notAttempted")
+    // The store being down is not a bug of the import, and must not be reported as one.
+    expect(outcome.stdout).not.toContain('LIVE_NOT_PROVEN')
     expect(puts()).toEqual([])
   })
 

@@ -135,7 +135,8 @@ export async function planRun(run: Run): Promise<RunPlan> {
   return {
     unreadable: reports,
     instances,
-    blockers: [...blockers, ...coverage.blockers],
+    // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
+    blockers: [...blockers, ...(failure === undefined ? coverage.blockers : [])],
     proof: coverage.proof,
     failure,
   }
