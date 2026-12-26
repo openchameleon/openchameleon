@@ -91,8 +91,13 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
   if (arm === undefined) {
     throw unresolved('the force option names no variation of that experiment')
   }
-  const prepared = localized(arm.served, arm.servedLocales, locale)
-  return Object.freeze({ ...prepared, forced: true as const })
+  const {
+    data,
+    variation,
+    experiment: servedName,
+  } = localized(arm.served, arm.servedLocales, locale)
+  // Written out, not spread: a spread costs more on every forced call.
+  return Object.freeze({ data, variation, experiment: servedName, forced: true as const })
 }
 
 /**
