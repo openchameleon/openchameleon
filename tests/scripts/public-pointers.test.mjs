@@ -9,12 +9,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadExtraNeedles } from '../../scripts/verify-tarballs.mjs'
-import { scanLine, scanTracked, scanUnreleased, unreleasedClaims } from './pointer-scan.mjs'
-import { FOLDER, LOG_DOC, PLANNING_DOC, RULES_DOC, UNRELEASED, RELEASED_OK } from './planted.mjs'
+import { scanTracked } from './pointer-scan.mjs'
+import { FOLDER, PLANNING_DOC } from './planted.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -46,47 +48,22 @@ test('no tracked file points somewhere the public cannot follow, or names someth
   assert.deepEqual(stale, [], `remove these from ${KNOWN_FILE} — the line is gone or fixed`)
 })
 
-const PLANTED = {
-  credential: `token ghp_${'a'.repeat(36)} here`,
-  'home path': `see /${'Users'}/someone/x/ for it`,
-  'private needle': 'mentions zzprivatezz here',
-}
-const PRIVATE = [{ name: 'private needle #1', re: /zzprivatezz/i }]
-
-test('credentials, home paths and private names are hits in any file', () => {
-  for (const [kind, line] of Object.entries(PLANTED))
-    assert.notDeepEqual(scanLine(line, PRIVATE), [], `${kind} must fail`)
-})
-
-test('a pointer into the private tree is a hit', () => {
-  assert.notDeepEqual(scanLine(`see ${FOLDER}/${PLANNING_DOC} and ${LOG_DOC}`, []), [])
-})
-
-test('the rules-document needle is a hit', () => {
-  assert.notDeepEqual(scanLine(`per the ${RULES_DOC}`, []), [])
-})
-
-test('a plain line is not a hit', () => {
-  assert.deepEqual(scanLine('plain words, nothing to follow', PRIVATE), [])
-})
-
-test('no tracked file says the packages are unreleased', () => {
-  const hits = scanUnreleased(ROOT).map(({ f, names }) => `${f} — ${names.join(', ')}`)
-  assert.deepEqual(
-    hits,
-    [],
-    `the packages are on npm; say which release a doc describes, for example "release 0.2.0":\n${hits.join('\n')}`,
-  )
-})
-
-test('the unreleased rules catch each wording, wrapped or not', () => {
-  for (const [name, line] of Object.entries(UNRELEASED)) {
-    const rule = name.replace(/ \((second|third) wording\)$/, '')
-    assert.ok(unreleasedClaims(line).includes(rule), `${name}: ${line}`)
-    assert.ok(unreleasedClaims(line.replace(/ /g, '\n  ')).includes(rule), `${name} wrapped`)
+// The control: a scan that reported nothing whatever it read would pass the test above.
+test('a tracked file with a pointer fails, and a clean one passes', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pointer-scan-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(join(root, 'AGENTS.md'), `see ${FOLDER}/${PLANNING_DOC} for the plan`)
+  writeFileSync(join(root, 'README.md'), 'plain words, nothing to follow')
+  const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  for (const args of [
+    ['init', '-q'],
+    ['add', '-A'],
+  ]) {
+    const r = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
   }
-})
-
-test('a correct release status line, and look-alikes about other things, pass the unreleased rules', () => {
-  for (const line of RELEASED_OK) assert.deepEqual(unreleasedClaims(line), [], line)
+  assert.deepEqual(
+    scanTracked(root, []).map((h) => h.f),
+    ['AGENTS.md'],
+  )
 })

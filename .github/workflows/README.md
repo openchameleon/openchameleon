@@ -2,9 +2,9 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
+**Status:** `ci.yml`, `adapters.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
 Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the pull request text check, the
-code-scanning workflow and the release workflow.
+storage adapter checks, the code-scanning workflow and the release workflow.
 
 ## Table of contents
 
@@ -16,6 +16,7 @@ code-scanning workflow and the release workflow.
 - [The other jobs of ci.yml](#the-other-jobs-of-ciyml)
   - [dependency audit](#dependency-audit)
   - [consumer install](#consumer-install)
+- [adapters.yml](#adaptersyml)
 - [pr-text.yml](#pr-textyml)
 - [Required checks](#required-checks)
 - [codeql.yml](#codeqlyml)
@@ -30,7 +31,8 @@ code-scanning workflow and the release workflow.
 ## What runs
 
 `ci.yml` has three jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
-26); `dependency audit (prod, high)` and `consumer install` are described below, and [`pr-text.yml`](#pr-textyml) is a workflow of its own. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
+26); `dependency audit (prod, high)` and `consumer install` are described below. [`adapters.yml`](#adaptersyml) and [`pr-text.yml`](#pr-textyml) are workflows of their own. A new push does not cancel
+the run of the one before: a cancelled run is reported as unsuccessful, and the minutes it would save are free here. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
 job's own temporary folder, then installs dependencies from the lockfile and runs the gates.
 
 ```text
@@ -57,7 +59,7 @@ green CI run. The list lives in one place, `scripts.check` in `package.json`.
 | `check:release`     | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, the three packages are at one version, no pending changeset names a private or unknown package. The environment and tag checks run in the release workflow |
 | `typecheck`         | TypeScript, strict                                                                                                                                                                                                                                                                                                               |
 | `test`              | Vitest                                                                                                                                                                                                                                                                                                                           |
-| `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                                  |
+| `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, what the pull request workflows must not lose, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                  |
 | `build`             | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
 | `api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); an intended change is regenerated with `pnpm api:surface` and committed                                                                                                                                         |
 | `smoke`             | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
@@ -92,12 +94,11 @@ that mapping first.
 
 - **A new gate** goes into `scripts.check` in `package.json` and into `ci.yml` in the same change, so
   `pnpm check` and CI never drift apart.
-- **A new job** runs on `ubuntu-latest`, has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
-  unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and `pr-text.yml`
-  and fails on a job without them or with a write scope, and, in every workflow, on an action that is not pinned.
+- **A new job** runs on `ubuntu-latest` (only `windows` runs elsewhere; GitHub has too few macOS machines for a job that every pull request waits for), has a `timeout-minutes` and holds a read-only token; never a self-hosted runner.
+  `tests/scripts/ci-workflow.test.mjs` fails on a job without them, on a secret or an expression where neither belongs, and on an action that is not pinned.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
 - **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
-  workflow (`tests/scripts/ci-workflow.test.mjs` checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
+  workflow (the same test checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
   following an annotated tag to its commit with `git/tags/<sha>`), pick a release at least two weeks
   old, change SHA and comment together.
 - **Lint a workflow change** with [actionlint](https://github.com/rhysd/actionlint) before pushing:
@@ -118,7 +119,7 @@ Figure — the jobs of one ci.yml run (expected)
  pull request or push to main
    ├─ build & test (node 22 | 24 | 26)   the gates of `pnpm check`
    ├─ dependency audit (prod, high)      checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► audit-release.mjs --level=high
-   └─ consumer install (node 22 | 24)    checkout ─► Node ─► pnpm ─► install ─► build ─► install-check.mjs .
+   └─ consumer install (node 22 | 24)    checkout ─► Node ─► pnpm ─► install ─► build ─► [Node 22.0.0] ─► install-check.mjs .
 ```
 
 ### dependency audit
@@ -134,7 +135,9 @@ call three times before it refuses. A red run means a new advisory that reaches 
 
 ### consumer install
 
-Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22 and 24. The script packs each package
+Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .`, on Node 22 and 24. The first installs and loads the
+packages on 22.0.0, the oldest version their `engines` (`>=22`) admits. The build tools do not run there (`tsup` stops with
+`ERR_REQUIRE_ESM`), so that leg builds on a current 22 and then switches Node. It does not run the test suite on 22.0.0. The script packs each package
 with `pnpm pack` (the way `release.yml` packs them, so each `workspace:` range becomes the exact version), installs the
 tarballs with npm into a clean temporary folder outside the checkout, loads every `exports` entry under `import` and
 `require`, and runs each `bin` with `--help` (it must exit 0 and print something). A range left unrewritten in a packed
@@ -143,6 +146,30 @@ them. The tarball install resolves the AWS SDK fresh from the registry with no l
 the install runs with `--ignore-scripts` (no dependency's install script runs), the job holds no secret, and no cache is
 read or written. A failure names the package and the entry; the messages are in
 [`scripts/scan/README.md`](../../scripts/scan/README.md#errors-and-what-a-user-sees).
+
+## adapters.yml
+
+The two storage adapters where they really run. It runs only on a pull request that changes a package, a script, the lockfile or a build setting (Markdown aside), and by hand (`workflow_dispatch`): both jobs need something from outside, a Windows machine or an image from
+another registry, and a failure there must not hold up a change that cannot affect them. Neither is a required check, because a required
+check that does not run blocks the merge.
+
+```text
+Figure — one adapters.yml run (expected)
+
+ pull request that changes a package
+   ├─ windows                    install ─► build ─► smoke ─► install-check.mjs . ─► the file adapter's tests
+   └─ s3 conformance (MinIO)     install ─► build ─► minio-conformance.mjs
+```
+
+**`windows`** shows that the packages build, load and install there, and runs the file adapter's two test files, the part of
+the library that touches the file system. Tests that take away a POSIX permission, use `/dev/null` or need the
+`O_NOFOLLOW` flag are skipped by a condition stated in the test file. The adapter is documented to work on Windows
+([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so another failure there is a fault in
+the library. `.gitattributes` checks every text file out with LF, so a Windows checkout holds the same bytes.
+
+**`s3 conformance (MinIO)`** runs the adapter conformance suite and the stale-write probe against a MinIO in Docker, pinned by
+digest. What each line means is in [`packages/s3/scripts/README.md`](../../packages/s3/scripts/README.md). If the image can no
+longer be pulled, pin the current one there.
 
 ## pr-text.yml
 
@@ -181,14 +208,8 @@ Figure — one pr-text run (expected)
 
 ## Required checks
 
-The three jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
-Until a maintainer adds them to `main`'s branch protection, they report and do not gate. The names to add are exactly:
-
-- `dependency audit (prod, high)`
-- `consumer install (node 22)` and `consumer install (node 24)`
-- `pull request text`
-
-`CONTRIBUTING.md` lists the checks a merge needs today (`build & test (node 22)`, `(node 24)` and `(node 26)`).
+Whether a check blocks a merge is a repository setting, not something a workflow can say.
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#merging) lists the ones a merge needs.
 
 ## codeql.yml
 
@@ -213,12 +234,14 @@ Figure — one CodeQL run (expected)
   default query suite, over everything except the test suites (`tests/` and `packages/*/tests/`, listed under `paths-ignore` in
   the `config` input of the `init` step): they ship nowhere, and their stubs and fixtures are written to look like the inputs the
   queries warn about. The scripts under `scripts/` run in CI and are analysed.
-- **Concurrency:** one run per workflow, event and ref; a newer run cancels an older one on a pull request branch and never on
-  `main`.
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
   SHA with its version in a comment. Both `codeql-action` steps must move together.
-- **Tested:** `tests/scripts/codeql-dependabot.test.mjs` asserts the triggers, that only the `analyze` job holds
-  `security-events: write`, the pins, and that `.github/dependabot.yml` never groups a major update with minor and patch ones.
+- **Tested:** `tests/scripts/ci-workflow.test.mjs` fails if `analyze` holds any write permission other than
+  `security-events: write`, if its checkout keeps the token, if an action is not pinned to a full commit SHA with its
+  version in a comment or the two `codeql-action` steps name different commits, and if an entry of
+  `.github/dependabot.yml` waits less than 7 days before it proposes a new release. No test reads this workflow's
+  triggers, or how `dependabot.yml` groups updates: a major update stays in a group of its own because the comment at
+  the top of that file says so and review holds it.
 - **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
   reports only on the changed lines.
 
@@ -300,8 +323,7 @@ on `ubuntu-latest` (a comment says why where the reason is not obvious). No job 
 | `github-release` | after `publish`, on a tag push (a dry run is a manual run) | `contents: write`                   | the Release. It cannot publish: it has no `id-token`. It runs only when `publish` succeeded, so a partly failed publish creates no Release                                                                                                                                                       |
 
 No job reads a repository variable: there is no switch to forget. `tests/scripts/release-workflow.test.mjs` asserts the
-triggers, the job graph, each job's permissions, that only `publish` holds the environment, and that no `if:` or step reads
-a variable.
+triggers, the job graph, each job's permissions and that only `publish` holds the environment.
 
 One `concurrency` group per ref, never cancelling: a release is never killed in flight, and a second tag or a dry run
 dispatched while a release waits for approval cannot evict it (GitHub keeps one pending run per group).

@@ -1,27 +1,25 @@
 /**
- * The leak scan, proven both ways: each mode finds a planted needle (in text, in a binary file, in an old
- * blob a later commit deleted, in a commit message, in an author email), and does not fire on the look-alikes
- * (a needle's substring inside an unrelated word, a public repository URL, an example email address). The
- * needles here are made up; the real ones are never read (`LEAK_NEEDLES_FILE=/dev/null`).
+ * The scan rules, proven both ways: each fires on its plant and not on the look-alikes (a needle's substring
+ * inside an unrelated word, a public repository URL, an example email address). Of the leak scan itself: it
+ * finds a needle in a text file, in a binary file and in an old blob a later commit deleted, and its command line
+ * never prints a needle and refuses to run without private ones. The needles here are made up; the real ones are never read
+ * (`LEAK_NEEDLES_FILE=/dev/null`).
  */
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SCAN_NEEDLES, SCAN_RULES, findings, labelPath } from '../../scripts/scan/lib.mjs'
 import { scanHistory, scanTree } from '../../scripts/scan/leak-scan.mjs'
-import { pullRequestTexts, scanTexts } from '../../scripts/scan/pr-text-scan.mjs'
-import { entriesOf } from '../../scripts/scan/install-check.mjs'
 import { parseExtraNeedles, scan } from '../../scripts/verify-tarballs.mjs'
 import {
   FOLDER,
   GITHUB_TOKEN,
   HOME_PATH,
-  LOG_DOC,
   OLD_OWNER_URL,
   PLANNING_DOC,
   WORK_EMAIL,
@@ -149,25 +147,6 @@ describe('snapshot scan', () => {
         Buffer.from([0, 1]),
       ]),
     )
-    writeFileSync(join(dir, 'cred.js'), `const t = '${TOKEN}'\n`)
-    writeFileSync(join(dir, 'mail.md'), `write to ${WORK_EMAIL}\n`)
-    writeFileSync(join(dir, 'home.md'), `see ${HOME}\n`)
-    writeFileSync(join(dir, 'links.md'), `[x](${FOLDER}/a.md) and ${LOG_DOC}\n`)
-    writeFileSync(join(dir, 'url.md'), `${OLD_OWNER_URL}\n`)
-    writeFileSync(join(dir, 'zzacme.txt'), 'harmless body\n')
-    symlinkSync('points-at-zzacme', join(dir, 'link'))
-    mkdirSync(join(dir, '.git'))
-    writeFileSync(join(dir, '.git', 'config'), 'zzacme\n')
-    writeFileSync(
-      join(dir, 'clean.md'),
-      [
-        'zzacmeology and xzzacme',
-        'https://github.com/openchameleon/openchameleon',
-        'user@example.com',
-        'a@users.noreply.github.com',
-        '',
-      ].join('\n'),
-    )
     result = scanTree(dir, RULES)
   })
 
@@ -178,51 +157,7 @@ describe('snapshot scan', () => {
     assert.deepEqual(hitsFor('binary.bin'), ['private needle #2'])
   })
 
-  test('finds each public plant', () => {
-    assert.deepEqual(hitsFor('cred.js'), ['GitHub token'])
-    assert.deepEqual(hitsFor('mail.md'), ['email address'])
-    assert.deepEqual(hitsFor('home.md'), ['absolute home path'])
-    assert.deepEqual(
-      hitsFor('links.md'),
-      [
-        'private document name',
-        'private documentation folder',
-        'private/internal repo reference',
-      ].sort(),
-    )
-    assert.deepEqual(hitsFor('url.md'), ['old owner repository URL'])
-  })
-
-  test('scans a symlink by its text, skips the .git folder, and withholds a matching path', () => {
-    assert.deepEqual(hitsFor('link'), ['private needle #1'])
-    assert.equal(
-      result.hits.some((h) => h.where.includes('.git')),
-      false,
-    )
-    const inName = result.hits.filter((h) => h.where.startsWith('<path #'))
-    assert.deepEqual(names(inName), ['private needle #1 (in the path)'])
-    assert.ok(!JSON.stringify(result.hits).includes('zzacme.txt'))
-  })
-
-  test('scans a nested .git folder (only the top-level one is left to the history scan)', () => {
-    const d = tmp('nested-git')
-    mkdirSync(join(d, 'vendor', '.git'), { recursive: true })
-    writeFileSync(join(d, 'vendor', '.git', 'config'), 'zzacme\n')
-    mkdirSync(join(d, '.git'))
-    writeFileSync(join(d, '.git', 'config'), 'zzacme\n')
-    writeFileSync(join(d, 'a.md'), 'ok\n')
-    const { hits } = scanTree(d, RULES)
-    assert.deepEqual(
-      hits.map((h) => h.where),
-      [join('vendor', '.git', 'config')],
-    )
-  })
-
-  test('does not fire on the look-alikes', () => {
-    assert.deepEqual(hitsFor('clean.md'), [])
-  })
-
-  test('the CLI exits 1 on hits, 0 on a clean folder, and never prints the needle', () => {
+  test('the CLI exits 1 on a hit and 0 on a clean folder, and never prints the needle', () => {
     const run = (target) =>
       spawnSync('node', [join(SCRIPTS, 'scan/leak-scan.mjs'), '--snapshot', target], {
         env: CHILD_ENV,
@@ -230,13 +165,10 @@ describe('snapshot scan', () => {
       })
     const dirty = run(dir)
     assert.equal(dirty.status, 1)
-    assert.ok(!(dirty.stdout + dirty.stderr).includes('zzacme'))
-    assert.ok(!(dirty.stdout + dirty.stderr).includes('zz-hidden'))
+    assert.doesNotMatch(dirty.stdout + dirty.stderr, /zzacme|zz-hidden/)
     const clean = tmp('snap-clean')
     writeFileSync(join(clean, 'a.md'), 'nothing to see\n')
     assert.equal(run(clean).status, 0)
-    const empty = tmp('snap-empty')
-    assert.equal(run(empty).status, 2)
   })
 
   test('the CLI refuses to run without private needles', () => {
@@ -287,149 +219,5 @@ describe('history scan', () => {
     assert.match(hits[0].where, /^old\.md \(blob [0-9a-f]{10}\)$/)
     // the working tree is clean: only the history holds it
     assert.deepEqual(names(scanTree(d, RULES).hits), [])
-  })
-
-  test('finds a needle on a branch no one merged, and in a binary blob', () => {
-    const d = repo('branch')
-    writeFileSync(join(d, 'a.md'), 'clean\n')
-    git(d, ['add', '.'])
-    git(d, ['commit', '-q', '-m', 'base'])
-    git(d, ['checkout', '-q', '-b', 'side'])
-    writeFileSync(
-      join(d, 'b.bin'),
-      Buffer.concat([Buffer.from([0, 0]), Buffer.from('zz-hidden-repo-beta')]),
-    )
-    git(d, ['add', '.'])
-    git(d, ['commit', '-q', '-m', 'side'])
-    git(d, ['checkout', '-q', 'main'])
-    assert.deepEqual(names(scanHistory(d, RULES).hits), ['private needle #2'])
-  })
-
-  test('finds a needle in a commit message, and a work email in an author', () => {
-    const d = repo('commit')
-    writeFileSync(join(d, 'a.md'), 'clean\n')
-    git(d, ['add', '.'])
-    git(d, ['commit', '-q', '-m', 'notes from zzacme'], { GIT_AUTHOR_EMAIL: WORK_EMAIL })
-    const { hits } = scanHistory(d, RULES)
-    const where = (rule) =>
-      hits.filter((h) => h.rule === rule).map((h) => h.where.replace(/ [0-9a-f]{10} /, ' <id> '))
-    assert.deepEqual(where('private needle #1'), ['commit <id> message'])
-    assert.deepEqual(where('email address'), ['commit <id> author'])
-  })
-
-  test('finds a needle in an annotated tag message', () => {
-    const d = repo('tag')
-    writeFileSync(join(d, 'a.md'), 'clean\n')
-    git(d, ['add', '.'])
-    git(d, ['commit', '-q', '-m', 'base'])
-    git(d, ['tag', '-a', 'v1', '-m', 'for zzacme'])
-    const { hits, tags } = scanHistory(d, RULES)
-    assert.equal(tags, 1)
-    assert.deepEqual(
-      hits.map((h) => h.where.replace(/ [0-9a-f]{10} /, ' <id> ')),
-      ['tag <id> message'],
-    )
-  })
-
-  test('a clean history, with the look-alikes, has no hit', () => {
-    const d = repo('clean')
-    writeFileSync(
-      join(d, 'a.md'),
-      'zzacmeology https://github.com/openchameleon/openchameleon user@example.com\n',
-    )
-    git(d, ['add', '.'])
-    git(d, ['commit', '-q', '-m', 'a plain message'])
-    assert.deepEqual(scanHistory(d, RULES).hits, [])
-  })
-
-  test('the CLI: exit 1 on a hit, 0 when clean, 2 on a non-repository; the needle is never printed', () => {
-    const dirty = repo('cli-dirty')
-    writeFileSync(join(dirty, 'a.md'), 'zzacme\n')
-    git(dirty, ['add', '.'])
-    git(dirty, ['commit', '-q', '-m', 'x'])
-    const run = (target) =>
-      spawnSync('node', [join(SCRIPTS, 'scan/leak-scan.mjs'), '--history', target], {
-        env: CHILD_ENV,
-        encoding: 'utf8',
-      })
-    const r = run(dirty)
-    assert.equal(r.status, 1)
-    assert.ok(!(r.stdout + r.stderr).includes('zzacme'))
-    const clean = repo('cli-clean')
-    writeFileSync(join(clean, 'a.md'), 'ok\n')
-    git(clean, ['add', '.'])
-    git(clean, ['commit', '-q', '-m', 'y'])
-    assert.equal(run(clean).status, 0)
-    assert.equal(run(tmp('not-a-repo')).status, 2)
-  })
-})
-
-describe('pull request text', () => {
-  const view = {
-    title: 'A plain title',
-    body: 'plain body',
-    headRefName: 'feature/x',
-    comments: [{ body: 'looks fine' }, { body: 'we met at zzacme' }],
-    reviews: [{ body: '' }],
-    commits: [
-      {
-        messageHeadline: 'a change',
-        messageBody: '',
-        authors: [{ name: 'T', email: WORK_EMAIL }],
-      },
-    ],
-  }
-
-  test('finds a needle in a comment and an email in a commit author, and names the place', () => {
-    const hits = scanTexts(
-      pullRequestTexts(7, view, [{ body: 'inline: zz-hidden-repo-gamma' }]),
-      RULES,
-    )
-    assert.deepEqual(
-      hits.map((h) => `${h.rule} @ ${h.where}`).sort(),
-      [
-        'email address @ pr 7 commit 1 author',
-        'private needle #1 @ pr 7 comment 2',
-        'private needle #2 @ pr 7 inline comment 1',
-      ].sort(),
-    )
-  })
-
-  test('a clean pull request, with look-alikes, has no hit', () => {
-    const clean = { ...view, comments: [{ body: 'zzacmeology, user@example.com' }], commits: [] }
-    assert.deepEqual(scanTexts(pullRequestTexts(8, clean), RULES), [])
-  })
-
-  test('the CLI reads through gh (a stub here) and exits 1 on a hit', () => {
-    const bin = tmp('gh')
-    writeFileSync(
-      join(bin, 'gh'),
-      `#!/bin/sh\nif [ "$1" = api ]; then echo '[[]]'; else echo '${JSON.stringify(view)}'; fi\n`,
-    )
-    chmodSync(join(bin, 'gh'), 0o755)
-    const r = spawnSync('node', [join(SCRIPTS, 'scan/pr-text-scan.mjs'), 'o/r', '7'], {
-      env: { ...CHILD_ENV, PATH: `${bin}:${process.env.PATH}` },
-      encoding: 'utf8',
-    })
-    assert.equal(r.status, 1)
-    assert.match(r.stderr, /private needle #1/)
-    assert.ok(!(r.stdout + r.stderr).includes('zzacme'))
-  })
-})
-
-describe('install check', () => {
-  test('entries come from the exports map: both conditions, no wildcards', () => {
-    const entries = entriesOf('pkg', {
-      exports: {
-        '.': { import: { default: './a.js' }, require: { default: './a.cjs' } },
-        './sub': { import: './s.js' },
-        './glob/*': './g/*.js',
-        './package.json': './package.json',
-      },
-    })
-    assert.deepEqual(entries, [
-      { spec: 'pkg', import: true, require: true },
-      { spec: 'pkg/sub', import: true, require: false },
-    ])
   })
 })

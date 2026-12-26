@@ -1,8 +1,8 @@
 // Runs the adapter conformance suite and the stale-write probe against a real S3-compatible store:
 // a throwaway MinIO in Docker. It is not part of `pnpm check` (it needs Docker).
 //
-//   docker run (random local port, random throwaway credentials) -> create a bucket -> run every
-//   check, each on its own prefix -> run the probe -> always remove the container
+//   pull the pinned image -> docker run (random local port, random throwaway credentials) -> create a
+//   bucket -> run every check, each on its own prefix -> run the probe -> always remove the container
 //
 // Run it through the root script `pnpm test:s3:minio`, which builds the packages first. Docker must
 // already be running; this script never starts it.
@@ -18,7 +18,16 @@ import { s3 } from '@openchameleon/s3'
 const run = promisify(execFile)
 const docker = (...args) => run('docker', args, { env: process.env })
 
-const image = process.env.MINIO_IMAGE ?? 'minio/minio'
+// MinIO RELEASE.2026-12-21T00-09-29Z, as built by Chainguard: it pulls without a login, which MinIO's
+// own image does not. The free tier publishes only `latest`, so this pins the digest `latest` had on
+// 2026-12-25. If a pull by it ever fails, pin the current digest of `latest` and run this again.
+const PINNED_IMAGE =
+  'cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7'
+const image = process.env.MINIO_IMAGE ?? PINNED_IMAGE
+
+const PULL_TRIES = 3
+const PULL_PAUSE_MS = 10_000
+
 const name = `openchameleon-s3-minio-${randomBytes(4).toString('hex')}`
 const bucket = 'openchameleon-test'
 // Throwaway credentials for this container only; they are passed to Docker by name through the
@@ -30,7 +39,7 @@ let removed = false
 async function removeContainer() {
   if (removed) return
   removed = true
-  await docker('rm', '-f', name).catch(() => undefined)
+  await docker('rm', '-f', '-v', name).catch(() => undefined)
 }
 
 function isLive(port) {
@@ -51,6 +60,35 @@ function isLive(port) {
   })
 }
 
+/** Make the image local, trying a registry that refuses or throttles a few times. */
+async function pullImage() {
+  const present = await docker('image', 'inspect', image).then(
+    () => true,
+    () => false,
+  )
+  if (present) return true
+  for (let attempt = 1; attempt <= PULL_TRIES; attempt += 1) {
+    try {
+      await docker('pull', '--quiet', image)
+      return true
+    } catch (error) {
+      const said = String(error.stderr ?? error.message).trim()
+      console.error(`docker pull failed (try ${attempt} of ${PULL_TRIES}): ${said}`)
+      if (attempt < PULL_TRIES) await sleep(PULL_PAUSE_MS)
+    }
+  }
+  return false
+}
+
+/** The container's last log lines, with the throwaway credentials blanked. */
+async function containerLog() {
+  const { stdout, stderr } = await docker('logs', '--tail', '20', name).catch(() => ({
+    stdout: '',
+    stderr: '',
+  }))
+  return `${stdout}${stderr}`.replaceAll(user, '***').replaceAll(password, '***').trim()
+}
+
 async function main() {
   try {
     await docker('info')
@@ -59,12 +97,17 @@ async function main() {
     return 2
   }
 
+  console.log(`image ${image}`)
+  if (!(await pullImage())) {
+    console.error(`The image could not be pulled after ${PULL_TRIES} tries.`)
+    return 1
+  }
+
   process.env.MINIO_ROOT_USER = user
   process.env.MINIO_ROOT_PASSWORD = password
   await docker(
     'run',
     '-d',
-    '--rm',
     '--name',
     name,
     '-p',
@@ -86,9 +129,16 @@ async function main() {
     if (!live) await sleep(500)
   }
   if (!live) {
-    console.error('MinIO did not become ready in 30 seconds.')
+    console.error(`MinIO did not become ready in 30 seconds.\n${await containerLog()}`)
     return 1
   }
+
+  // Best effort: it only names the release in the log.
+  const release = await docker('exec', name, 'minio', '--version').then(
+    ({ stdout }) => stdout.trim().split('\n')[0],
+    () => 'release unknown',
+  )
+  console.log(`${release}\n`)
 
   const client = new S3Client({
     region: 'us-east-1',
@@ -98,13 +148,13 @@ async function main() {
   })
   await client.send(new CreateBucketCommand({ Bucket: bucket }))
 
+  let prefixes = 0
   let failures = 0
-  let count = 0
-  const factory = () => {
-    count += 1
-    return { adapter: s3({ bucket, prefix: `run-${count}/`, client }) }
-  }
-  for (const check of conformanceChecks(factory)) {
+  const checks = conformanceChecks(() => {
+    prefixes += 1
+    return { adapter: s3({ bucket, prefix: `run-${prefixes}/`, client }) }
+  })
+  for (const check of checks) {
     try {
       await check.run()
       console.log(`ok    ${check.name}`)
@@ -122,7 +172,12 @@ async function main() {
     console.log(`FAIL  the stale-write probe: ${probe.problem}: ${probe.reason}`)
   }
 
-  console.log(failures === 0 ? 'MinIO: every check passed' : `MinIO: ${failures} check(s) failed`)
+  const total = checks.length + 1
+  console.log(`${total - failures} of ${total} checks passed`)
+
+  console.log(
+    failures === 0 ? '\nMinIO: every check passed' : `\nMinIO: ${failures} check(s) failed`,
+  )
   return failures === 0 ? 0 : 1
 }
 

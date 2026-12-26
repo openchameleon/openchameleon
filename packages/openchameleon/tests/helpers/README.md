@@ -7,6 +7,7 @@ Status: living; describes the helpers as they are.
 ## Table of contents
 
 - [Reference assignment](#reference-assignment)
+- [Tests that make a symbolic link](#tests-that-make-a-symbolic-link)
 - [Two-writer child and its failure record](#two-writer-child-and-its-failure-record)
 
 ## Reference assignment
@@ -14,6 +15,12 @@ Status: living; describes the helpers as they are.
 `reference-assign.ts` is the assignment rule as [`guide/assignment.md`](../../../../guide/assignment.md)
 states it, sharing no code with the library's `placeId`, so a test that compares the two can fail.
 The conformance test holds it to the published vectors.
+
+## Tests that make a symbolic link
+
+`links.ts` exports `canLink`: whether this process may make a symbolic link, tried once in a temporary folder. On Windows
+that can need a privilege. A test file declares such tests with `it.skipIf(!canLink)`, so they are skipped, and counted as
+skipped, only where no link can be made.
 
 ## Two-writer child and its failure record
 

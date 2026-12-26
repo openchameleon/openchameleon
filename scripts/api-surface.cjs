@@ -624,14 +624,13 @@ function main(argv, defaultRoot) {
 }
 
 module.exports = {
-  entryPoints,
   buildSurface,
   buildSnapshot,
   diffSurfaces,
   breakingChanges,
-  allowlistProblems,
   newRows,
   serialize,
+  main,
 }
 
 if (require.main === module) {
