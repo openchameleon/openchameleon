@@ -220,7 +220,7 @@ The doc checks read tracked files, so they need a git repository: a bare extract
 
 ## gates.py
 
-The list of gates is written out in four files besides its source, and it drifted twice in one day, so a
+The list of gates is written out in three files besides its source, and it drifted twice in one day, so a
 check reads the one source, `scripts.check` in the root `package.json`, and compares every written-out
 copy with it, in order. The source is the `check` script split on `&&`; each part must be exactly
 `pnpm run <gate>`, and anything else in that string is reported, never guessed at.
@@ -232,11 +232,10 @@ Figure — what gates.py compares (each list in order; the anchor is what the ch
         │
         ├──► .github/workflows/ci.yml          anchor: `jobs:`; the `run: pnpm <gate>` steps of one job
         ├──► .husky/README.md                  anchor: the first `pnpm check: `; `a, b, c` items
-        ├──► .github/workflows/README.md       anchor: the figure titled "Figure … one CI run"; its chain of
-        │                                      arrows after the last `pnpm install` step
-        │                                      anchor: the heading starting `## The gates`; the table's
-        │                                      first column (`| `gate` |` rows)
-        └──► README.md                         anchor: "`pnpm check`, which runs "; `a, b, ... y and z`
+        └──► .github/workflows/README.md       anchor: the figure titled "Figure … one CI run"; its chain of
+                                               arrows after the last `pnpm install` step
+                                               anchor: the heading starting `## The gates`; the table's
+                                               first column (`| `gate` |` rows)
 ```
 
 Each list is read as text with the standard library only, found by where it starts and ended at a
@@ -248,16 +247,15 @@ structural boundary, never by the wording after it and never by a gate's name:
 | hooks list      | the first `pnpm check: `                                                                                             | the first item with no comma after it (items may wrap over lines); the words after are not read                                                                                                                  |
 | CI figure chain | after the last `pnpm install` step in the arrow chain of the figure whose title line holds "Figure" and "one CI run" | the last line that continues the arrow chain; a note line without an arrow after it is not part of it                                                                                                            |
 | gate table      | the heading that starts `## The gates`                                                                               | the next `## ` heading; the first column of rows written as `\| `gate` \|`                                                                                                                                       |
-| root sentence   | "`pnpm check`, which runs "                                                                                          | the item after `and` (`a, b and c`, or an Oxford comma `a, b, and c`); the words after are not read                                                                                                              |
 
 A gate name is any run of letters, digits, `_`, `:` and `-` (the shape of an npm script name), not only
-the names in `scripts.check`. Words after the hooks list or the root list are gate-shaped too, so the end of a list is found by
+the names in `scripts.check`. Words after the hooks list are gate-shaped too, so the end of a list is found by
 structure, not by knowing the gates: every item followed by a comma is a list item (an unknown one is
-reported as an extra gate); the root item after `and` or `, and` is a list item; the final segment, the
-text after the last comma when no `and` introduced it, counts only through its first word, and that word
+reported as an extra gate); the final segment, the
+text after the last comma, counts only through its first word, and that word
 is a list item when it contains a colon (prose words never do), or when the end of the text, a blank line or punctuation comes right after it (an em or
 en dash, a spaced hyphen, `.`, `;`, `:`, `(` or `)`). Otherwise the segment is prose and is not read
-(`..., check:examples, which is the list CI runs` and `..., check:examples, with no manual setup` pass;
+(`..., check:examples, which is the list CI runs` and `..., check:examples, with no extra step` pass;
 `..., check:examples, stale - in that order` reports `stale`). Nothing is matched against the names in
 `package.json`, so a renamed or removed gate is still reported as extra or missing. The sentences around a list may be reworded freely; its anchor may not. A list whose anchor
 is gone is a failure too (`list not found (looked for <anchor>)`, naming what to restore), so a renamed figure title or heading cannot make the check
@@ -285,7 +283,7 @@ the order differs (`order differs at position N: expected X, found Y`), then a r
 
 Run it with `pnpm check:docs` or `python3 scripts/checks/gates.py`. Every run first replays built-in probes
 (agreeing lists; a missing gate, an extra gate, two gates swapped and a repeated gate; each list missing or
-its anchor removed; reworded sentences, a plain hyphen, a dropped tail, an Oxford comma and a heading with
+its anchor removed; reworded sentences, a plain hyphen, a dropped tail and a heading with
 extra words, all of which must pass; a new first gate and a renamed first gate; CI steps with a comment, a
 name line, the `pnpm run` form, arguments and two jobs; a note line after the chain; a source part that is
 not `pnpm run <gate>`) and fails with `probe misread` if the rule no longer reads one as expected.
@@ -536,7 +534,7 @@ checkout, not against the published tarball.
 | `mentions onExposure without the agreed sentence`                                                                   | onexposure.py              | an in-scope file names `onExposure` but never says it is called when a user is put in a variation and shown it                                                                                                                                      | add the sentence where the file describes `onExposure`                                                                  |
 | `the onExposure doc comment lacks the agreed sentence` / `has no doc comment`                                       | onexposure.py              | the JSDoc above the option in `types.ts` is missing or words it differently                                                                                                                                                                         | restore the wording ("Called when a user is put in a variation and shown it. Send it to your analytics.")               |
 | `<file>: <list>: missing gate`/`extra gate`/`order differs at position N`/``gate `X` appears twice`` (or `N times`) | gates.py                   | a written-out list of the gates differs from `scripts.check` (the first difference is printed); a missing last gate whose own name was read as prose after the list carries a hint, "the last word `X` was read as prose"                           | edit that list to match `scripts.check`; to add or remove a gate, change `scripts.check` first                          |
-| `<file>: <list>: list not found (looked for <anchor>)` / `file not found`                                           | gates.py                   | the anchor named in the message is gone: `jobs:` with `run: pnpm <gate>` steps (ci.yml); `pnpm check: ` in the hooks figure; a figure titled `Figure ... one CI run` whose arrow chain has a `pnpm install` step; a `## The gates` heading with a ` | gate                                                                                                                    | `table and a later`## ` heading (workflows README); "`pnpm check`, which runs " (root README). Or the file is missing | restore that anchor, or teach the check the new one |
+| `<file>: <list>: list not found (looked for <anchor>)` / `file not found`                                           | gates.py                   | the anchor named in the message is gone: `jobs:` with `run: pnpm <gate>` steps (ci.yml); `pnpm check: ` in the hooks figure; a figure titled `Figure ... one CI run` whose arrow chain has a `pnpm install` step; a `## The gates` heading with a ` | gate                                                                                                                    | `table and a later`## ` heading (workflows README). Or the file is missing | restore that anchor, or teach the check the new one |
 | ``<file>: <list>: step `pnpm <gate> <args>` is not in the `pnpm <gate>` form``                                      | gates.py                   | a CI step runs a gate with arguments, so CI runs something other than `pnpm check` does                                                                                                                                                             | drop the arguments, or move them into the gate's own script                                                             |
 | `<file>: <list>: gate steps found in N jobs; expected one`                                                          | gates.py                   | gate steps sit in more than one CI job                                                                                                                                                                                                              | keep the gates in one job, or teach the check which job to read                                                         |
 | `package.json: scripts.check has a part that is not pnpm run <gate>` / `no scripts.check string`                    | gates.py                   | the source is not a chain of `pnpm run <gate>` parts                                                                                                                                                                                                | write each part as `pnpm run <gate>`                                                                                    |

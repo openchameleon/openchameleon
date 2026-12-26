@@ -16,6 +16,9 @@ you already run.
 npm install openchameleon
 ```
 
+**Try it with no AWS:** the library's [first run](packages/openchameleon/README.md#how-it-works) is one file that
+prints a result. You need Node.js 22 or later, and for real use a bucket.
+
 **Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`) and the
 command line (`@openchameleon/cli`) are on npm and tested, and their public surfaces may still change in a minor
 release before 1.0. These pages are from `main`, which can be ahead of that release: read
@@ -34,7 +37,7 @@ lists every call, and the [roadmap](ROADMAP.md) says what the first release hold
 
 **It is good at** testing what your server does: a different algorithm, prompt, price or layout payload, chosen in your
 own process with no network call on the request path. You change experiments without a deploy, the configuration stays
-in your bucket, and each exposure goes to your own analytics.
+in your bucket, and each exposure (who was shown which variation) goes to your own analytics.
 
 **Use something else if:**
 
@@ -55,7 +58,7 @@ memory and assigned in-process, and your code names the part of the product unde
 the experiment, so experiments change without a deploy. Everything underneath is rebuilt. It is
 **not** a drop-in upgrade: the API, the storage layout and the assignment hashing are all new, so
 the library reads no `aws-chameleon` bucket (the command line's one-time `import` reads one, read only, and
-converts its experiments), and users are re-randomized when an experiment moves across. The
+converts its experiments). The
 [migration guide](guide/migrating-from-aws-chameleon.md) maps every `aws-chameleon` call to its replacement and
 walks through the move.
 
@@ -66,32 +69,20 @@ library for engineers: experiments are defined, assigned and changed from server
 
 ## Where to look
 
-| Doc                                                                              | What it is                                                                                                          |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| [`guide/usage.md`](guide/usage.md)                                               | The usage guide: create the bucket, run `openchameleon init`, a first experiment, and the recipe book               |
-| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The migration guide from `aws-chameleon`: every call, the stored ids, the experiments and the rollout               |
-| [`guide/api-reference.md`](guide/api-reference.md)                               | The API reference: every export, option, command, exit code, error code and log code, linked to the package READMEs |
-| [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors               |
-| [`guide/limits-and-scale.md`](guide/limits-and-scale.md)                         | What grows with traffic and fleet size, the measured speed and memory, and the cost of the bucket requests          |
-| [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, how a request and a change travel through them, and where to look for a task          |
-| [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                                             |
-| [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                                |
-| [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                                |
-| [`CHANGELOG.md`](CHANGELOG.md)                                                   | What changed in each version                                                                                        |
-| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library reference: every call, option, error code and log code                                                  |
-| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                                                              |
-| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                                                    |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md)                                             | How to set up, what the checks run, and how a change is reviewed and merged                                         |
-| [`SECURITY.md`](SECURITY.md)                                                     | How to report a vulnerability privately, and what is in scope                                                       |
-| [`PRIVACY.md`](PRIVACY.md)                                                       | What the packages and the command line send, store and log, and where a user id goes                                |
-| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                       | The community's standards                                                                                           |
+| Doc                                                                              | What it is                                                                  |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [`guide/usage.md`](guide/usage.md)                                               | Set up a bucket, run a first experiment, and the recipe book                |
+| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The move from `aws-chameleon`                                               |
+| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library: every call, option, error code and log code                    |
+| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                      |
+| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                            |
+| [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, and where to look for a task                  |
+| [`guide/README.md`](guide/README.md)                                             | Every other guide: API reference, assignment, results you can trust, limits |
+
+Also: [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md),
+[privacy](PRIVACY.md), [code of conduct](CODE_OF_CONDUCT.md) and [releasing](RELEASING.md).
 
 ## Conventions
 
-**License:** Apache-2.0.
-
-It is built to a strict engineering baseline: TypeScript (strict), linting and formatting with zero
-warnings, tests under each package's `tests/` mirroring its `src/`, and CI running the same gates — **a fresh clone must
-pass `pnpm install` and then `pnpm check`, which runs lint, lint:arch, format:check, check:docs, check:vectors, check:changeset, check:release, typecheck, test, test:release, build, api:surface:check, smoke, check:tarballs, check:leaks and check:examples, with no manual setup.** That baseline
-is in place and green. [`CONTRIBUTING.md`](CONTRIBUTING.md) is the one source for setting up (Node.js, `python3` and the pinned pnpm), for
-what each gate checks and for how a change is merged.
+**License:** Apache-2.0. A fresh clone passes `pnpm install` and then `pnpm check`;
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how to set up, what each gate checks and how a change is merged.

@@ -2,7 +2,7 @@
 """Every written-out list of the repository's gates must equal `scripts.check` in the root `package.json`.
 
 The rule: the source is the `check` script, split on `&&`; each part must be exactly `pnpm run <gate>`, and
-the ordered gate names are the truth (anything else in that string is an error, never guessed at). Four
+the ordered gate names are the truth (anything else in that string is an error, never guessed at). Three
 files hold written-out copies; each list is found by where it starts and ended at a structural boundary,
 never by the wording after it and never by a gate's name, then compared in order:
   1. `.github/workflows/ci.yml`: below `jobs:`, the `run:` steps whose value is `pnpm <gate>` or
@@ -16,15 +16,13 @@ never by the wording after it and never by a gate's name, then compared in order
      `->` chain after the last `pnpm install` step, ended at the last line that continues the chain (a
      following line without an arrow is not part of it); (b) the first column (`| `gate` |`) of the table
      under the heading that starts `## The gates`.
-  4. the root `README.md`: starts at "`pnpm check`, which runs " and reads comma-separated items, the last
-     after `and` (an Oxford comma is fine); the words after the last item are not read.
-A gate name is any run of letters, digits, `_`, `:` and `-` (the shape of an npm script name). Words after the hooks list or the root list are gate-shaped too, so the end of a list is found by
+A gate name is any run of letters, digits, `_`, `:` and `-` (the shape of an npm script name). Words after the hooks list are gate-shaped too, so the end of a list is found by
 structure, not by knowing the gates: every item followed by a comma is a list item (an unknown one is
-reported as an extra gate); the root item after `and` or `, and` is a list item; the final segment, the
-text after the last comma when no `and` introduced it, counts only through its first word, and that word
+reported as an extra gate); the final segment, the
+text after the last comma, counts only through its first word, and that word
 is a list item when it contains a colon (prose words never do), or when the end of the text, a blank line or punctuation comes right after it (an em or
 en dash, a spaced hyphen, `.`, `;`, `:`, `(` or `)`). Otherwise the segment is prose and is not read
-(`..., check:examples, which is the list CI runs` and `..., check:examples, with no manual setup` pass;
+(`..., check:examples, which is the list CI runs` and `..., check:examples, with no extra step` pass;
 `..., check:examples, stale - in that order` reports `stale`). Nothing is matched against the names in
 `package.json`, so a renamed or removed gate is still reported as extra or missing. A list whose anchor cannot be found is a failure
 too (`list not found`, naming the anchor it looked for), so a renamed figure title or heading cannot make the check pass silently.
@@ -53,9 +51,8 @@ DASH = "—"
 CI = ".github/workflows/ci.yml"
 HUSKY = ".husky/README.md"
 WORKFLOWS = ".github/workflows/README.md"
-ROOT_README = "README.md"
 PACKAGE = "package.json"
-FILES = [PACKAGE, CI, HUSKY, WORKFLOWS, ROOT_README]
+FILES = [PACKAGE, CI, HUSKY, WORKFLOWS]
 
 
 def _repo_root() -> Path:
@@ -215,36 +212,6 @@ def workflow_table(text):
     return rows or None
 
 
-def root_sentence(text):
-    """The items after `which runs ` in the `pnpm check` sentence: comma-separated, the last after `and`
-    (an Oxford comma is fine); the words after the list are never read."""
-    flat = flatten(text).replace("`", "")
-    start = flat.find("pnpm check, which runs ")
-    if start < 0:
-        return None
-    pos = start + len("pnpm check, which runs ")
-    items = GateList()
-    while True:
-        item = re.compile(r"\s*(and\s+)?(" + WORD + ")(,)?").match(flat, pos)
-        if not item:
-            break
-        pos = item.end()
-        if item.group(1):
-            items.append(item.group(2))  # the item after `and` is explicitly the last
-            break
-        if item.group(3):
-            items.append(item.group(2))
-            continue
-        if flat.startswith(" and ", pos):
-            items.append(item.group(2))
-            continue
-        last, items.dropped = final_item(flat, item.start(2))
-        if last:
-            items.append(last)
-        break
-    return items or None
-
-
 def difference(expected, actual):
     """The first difference between two ordered lists, or None."""
     for gate in expected:
@@ -277,8 +244,6 @@ def problems(files):
          "a figure titled `Figure ... one CI run` whose arrow chain has a `pnpm install` step"),
         (WORKFLOWS, "the gate table's first column", workflow_table,
          "a `## The gates` heading, a `| `gate` |` table and a later `## ` heading"),
-        (ROOT_README, "the `pnpm check` sentence", root_sentence,
-         "\"`pnpm check`, which runs \""),
     ]
     for path, name, reader, anchor in lists:
         if path not in files:
@@ -308,14 +273,12 @@ def problems(files):
 
 # Probes: a small set of files is rendered from a gate list, then one fault is planted; each probe is
 # (name, files, the problem lines that must contain these fragments, in order). Replayed on every run.
-def render(gates, husky=None, chain=None, table=None, sentence=None, ci=None):
+def render(gates, husky=None, chain=None, table=None, ci=None):
     husky = gates if husky is None else husky
     chain = gates if chain is None else chain
     table = gates if table is None else table
-    sentence = gates if sentence is None else sentence
     ci = gates if ci is None else ci
     steps = "\n".join(f"      - run: pnpm {g}" for g in ci)
-    prose = ", ".join(sentence[:-1]) + " and " + sentence[-1]
     return {
         PACKAGE: json.dumps({"scripts": {"check": " && ".join(f"pnpm run {g}" for g in gates)}}),
         CI: "jobs:\n  build-test:\n    steps:\n      - run: pnpm --version\n      - run: pnpm install --frozen-lockfile\n"
@@ -325,7 +288,6 @@ def render(gates, husky=None, chain=None, table=None, sentence=None, ci=None):
                    + " pnpm install\n   " + ARROW + " " + f" {ARROW} ".join(chain[:2]) + "\n   " + ARROW + " "
                    + f" {ARROW} ".join(chain[2:]) + "\n```\n\n## The gates\n\n| Gate | What |\n| --- | --- |\n"
                    + "".join(f"| `{g}` | does it |\n" for g in table) + "\n## Where it runs\n\n| `verify` | x |\n",
-        ROOT_README: "pass `pnpm install` and then `pnpm check`, which runs " + prose + ",\nwith no manual setup.\n",
     }
 
 
@@ -340,8 +302,6 @@ PROBES = [
      [WORKFLOWS + ": the CI-run figure's chain: order differs at position 2"]),
     ("a gate missing from the table", render(G, table=G[:-1]),
      [WORKFLOWS + ": the gate table's first column: missing gate `build`"]),
-    ("a gate missing from the root sentence", render(G, sentence=G[1:]),
-     [ROOT_README + ": the `pnpm check` sentence: missing gate `lint`"]),
     ("a repeated gate", render(G, husky=G + ["build"]),
      [HUSKY + ": the `pnpm check:` list in the hooks figure: gate `build` appears twice"]),
 ]
@@ -369,19 +329,11 @@ def _probe_cases():
     def edited(path, old, new_text, gates=G):
         return replaced(render(gates), path, old, new_text)
 
-    def root_edit(old1, new1, old2, new2):
-        files = edited(ROOT_README, old1, new1)
-        assert old2 in files[ROOT_README], old2
-        files[ROOT_README] = files[ROOT_README].replace(old2, new2, 1)
-        return files
-
     # the sentence or heading around a correct list may change without the list failing
     cases += [
         ("hooks tail reworded", edited(HUSKY, DASH + " in that order", DASH + " in this order"), []),
         ("hooks tail with a plain hyphen", edited(HUSKY, DASH + " in that order", "- in that order"), []),
         ("hooks tail dropped", edited(HUSKY, " " + DASH + " in that order", " (the list CI runs)"), []),
-        ("root tail reworded", edited(ROOT_README, "\nwith no manual setup", "\nwithout manual setup"), []),
-        ("root list with an Oxford comma", edited(ROOT_README, " and build", ", and build"), []),
         ("gate-table heading with extra words", edited(WORKFLOWS, "## The gates", "## The gates (all)"), []),
         ("a new gate placed first everywhere", render(["pre"] + G), []),
         ("the first gate renamed everywhere", render(["eslint"] + G[1:]), []),
@@ -399,17 +351,12 @@ def _probe_cases():
          [WORKFLOWS + ": the CI-run figure's chain: missing gate `pre`"]),
         ("the figure removed", edited(WORKFLOWS, "Figure " + DASH + " one CI run", "A picture"),
          [WORKFLOWS + ": the CI-run figure's chain: list not found"]),
-        ("the root sentence removed", edited(ROOT_README, "`pnpm check`, which runs", "the checks"),
-         [ROOT_README + ": the `pnpm check` sentence: list not found"]),
         ("prose after a trailing comma in the hooks list", edited(HUSKY, " " + DASH + " in that order", ", which is the list CI runs"), []),
-        ("prose after the last item of a root sentence with no `and`", edited(ROOT_README, " and build", ", build"), []),
         ("an unknown item in the middle of the hooks list",
          render(G, husky=["lint", "format:check", "oldgate", "check:docs", "test", "build"]),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: extra gate `oldgate`"]),
         ("a stale gate with a colon at the end of the hooks list", render(G, husky=G + ["old:gate"]),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: extra gate `old:gate`"]),
-        ("a stale gate after `and` in the root sentence", render(G, sentence=G + ["stale"]),
-         [ROOT_README + ": the `pnpm check` sentence: extra gate `stale`"]),
         ("the CI `jobs:` anchor removed", edited(CI, "jobs:", "stages:"),
          [CI + ": the `- run: pnpm <gate>` steps: list not found (looked for `jobs:`"]),
         ("a blank line inside the chain", edited(WORKFLOWS, "\n   " + ARROW + " check:docs", "\n\n   " + ARROW + " check:docs"), []),
@@ -417,21 +364,15 @@ def _probe_cases():
          [HUSKY + ": the `pnpm check:` list in the hooks figure: list not found (looked for `pnpm check: ` in the hooks figure)"]),
         ("M6: `check` as prose after the last comma, hooks list",
          edited(HUSKY, " " + DASH + " in that order", ", check with no manual setup"), []),
-        ("M6: `check` as prose after the last comma, root sentence", root_edit(" and build", ", build", ",\nwith no manual", ",\ncheck with no manual"), []),
         ("a stale last item before a dash, hooks list",
          edited(HUSKY, " " + DASH + " in that order", ", stale " + DASH + " in that order"),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: extra gate `stale`"]),
-        ("a stale last item before a full stop, root sentence without `and`",
-         root_edit(" and build", ", build", ",\nwith no manual setup.", ", stale.\nWith no manual setup."),
-         [ROOT_README + ": the `pnpm check` sentence: extra gate `stale`"]),
         ("a repeated gate in the middle names it",
          render(G, husky=["lint", "format:check", "format:check", "check:docs", "test", "build"]),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: gate `format:check` appears twice"]),
         ("M8: colon last item, hooks dash dropped", edited(HUSKY, " " + DASH + " in that order", " in that order", G2), []),
         ("M8: colon last item, dash moved to the next line",
          edited(HUSKY, " " + DASH + " in that order", "\n      " + DASH + " in that order", G2), []),
-        ("M8: colon last item, root sentence without `and`",
-         edited(ROOT_README, " and check:examples,\nwith", ", check:examples\nwith", G2), []),
         ("a colon-less correct last item with no terminator gets the hint",
          edited(HUSKY, " " + DASH + " in that order", " in that order"),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: missing gate `build` (the last word `build` was read as prose: end the list with a dash, a full stop or a blank line)"]),
@@ -439,9 +380,6 @@ def _probe_cases():
          replaced(render(G, husky=["lint", "check:docs", "test", "build"]), HUSKY,
                   " " + DASH + " in that order", ", which is the list CI runs"),
          [HUSKY + ": the `pnpm check:` list in the hooks figure: missing gate `format:check`"], ["read as prose"]),
-        ("a gate missing from a root sentence with a prose tail gets no hint",
-         replaced(render(G, sentence=["lint", "check:docs", "test", "build"]), ROOT_README, " and build", ", build"),
-         [ROOT_README + ": the `pnpm check` sentence: missing gate `format:check`"], ["read as prose"]),
         ("a stale colon-less last item followed by words stays unseen (documented limit)",
          edited(HUSKY, " " + DASH + " in that order", ", stale in that order"), []),
     ]

@@ -12,9 +12,22 @@ To set a project up from nothing, follow the
 [usage guide](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md).
 **Status:** released on npm. The public surface may still change in a minor release before 1.0.
 
+## Install
+
+```sh
+npm install openchameleon
+mkdir -p ./experiments
+```
+
+The `mkdir` makes the folder that the examples naming `./experiments` read and write: `file({ dir })` never
+creates `dir`, so it must exist before the library starts.
+
+The package ships ESM and CommonJS builds with types, and three entry points: `openchameleon`,
+`openchameleon/adapter-kit` and `openchameleon/testing`. Importing a package does nothing by itself;
+only `OpenChameleon.create` reads the store.
+
 ## Table of contents
 
-- [Install](#install)
 - [How it works](#how-it-works)
 - [Start the library: `OpenChameleon.create`](#start-the-library-openchameleoncreate)
 - [Name the part under test: `getInstance`](#name-the-part-under-test-getinstance)
@@ -30,20 +43,6 @@ To set a project up from nothing, follow the
 - [Errors](#errors)
 - [Log lines and hooks](#log-lines-and-hooks)
 - [Requirements and licence](#requirements-and-licence)
-
-## Install
-
-```sh
-npm install openchameleon
-mkdir -p ./experiments
-```
-
-The `mkdir` makes the folder that the examples naming `./experiments` read and write: `file({ dir })` never
-creates `dir`, so it must exist before the library starts.
-
-The package ships ESM and CommonJS builds with types, and three entry points: `openchameleon`,
-`openchameleon/adapter-kit` and `openchameleon/testing`. Importing a package does nothing by itself;
-only `OpenChameleon.create` reads the store.
 
 ## How it works
 

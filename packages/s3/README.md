@@ -6,9 +6,18 @@ write so two people changing the same instance cannot silently overwrite each ot
 
 **Status:** released on npm. The behaviour below is what the code in this repository does.
 
+## Install
+
+```sh
+npm install openchameleon @openchameleon/s3
+```
+
+Installing this package installs `@aws-sdk/client-s3` (AWS SDK for JavaScript v3). `openchameleon` is
+a peer dependency: your app and this adapter share one copy. Nobody who uses another store carries
+the AWS SDK.
+
 ## Table of contents
 
-- [Install](#install)
 - [Use](#use)
 - [Options](#options)
 - [How it talks to S3](#how-it-talks-to-s3)
@@ -21,16 +30,6 @@ write so two people changing the same instance cannot silently overwrite each ot
 - [Worked example](#worked-example)
 - [Tests, and running them against MinIO](#tests-and-running-them-against-minio)
 - [Requirements and license](#requirements-and-license)
-
-## Install
-
-```sh
-npm install openchameleon @openchameleon/s3
-```
-
-Installing this package installs `@aws-sdk/client-s3` (AWS SDK for JavaScript v3). `openchameleon` is
-a peer dependency: your app and this adapter share one copy. Nobody who uses another store carries
-the AWS SDK.
 
 ## Use
 

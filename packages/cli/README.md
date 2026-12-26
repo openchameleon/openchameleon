@@ -8,10 +8,19 @@ terminal, a script or a CI job.
 `activate`, `deactivate`, `archive`, `unarchive`, `delete` and `swap` change things; `import` moves
 an `aws-chameleon` bucket over (a dry run unless you ask it to write). Install it from npm.
 
+## Install
+
+```sh
+npm install --save-dev @openchameleon/cli
+npx openchameleon --help
+```
+
+The package ships one executable, `openchameleon`, with two dependencies: `openchameleon` and
+`@openchameleon/s3`. There is no command-line framework.
+
 ## Table of contents
 
 - [Requirements](#requirements)
-- [Install](#install)
 - [Configuration](#configuration)
 - [Commands](#commands)
 - [Changing experiments](#changing-experiments)
@@ -35,16 +44,6 @@ not a file), `init` writes one small probe object, `.openchameleon-init`, under 
 `import --apply` creates or adds to instance documents. The read commands, and `import` without
 `--apply`, write nothing to any store (`--map` writes its two local files, on a dry run too); `import` never changes or deletes an object it reads from the old bucket, and writes only
 through the store you point it at, which can be the same bucket under another prefix.
-
-## Install
-
-```sh
-npm install --save-dev @openchameleon/cli
-npx openchameleon --help
-```
-
-The package ships one executable, `openchameleon`, with two dependencies: `openchameleon` and
-`@openchameleon/s3`. There is no command-line framework.
 
 ## Configuration
 
