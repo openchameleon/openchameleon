@@ -6,7 +6,7 @@ Nine checks keep the documentation, the shipped packages and the release notes h
 resolves, every module
 and folder of scripts has a README beside it and every README opens with a status line and a table of contents, `onExposure` is described the agreed way, every written-out list of the repository's gates matches `scripts.check`, the code map lists every source file, the TypeScript
 examples in the public READMEs compile, each package's tarball holds only its own files, no packed file holds a credential, and a pull request that changes what a package ships
-adds a changeset note. The first five are plain Python 3 (the code map check also reads git's list of files) (`changesets.py` is Python 3 too and reads git); the last two are Node scripts that need the built packages, so
+adds a changeset note. `tarballs.mjs` and `examples.mjs` are Node scripts and the other seven are plain Python 3; `codemap.py` and `changesets.py` also read git. The tarball, credential and example checks need the built packages, so
 they run after `pnpm build`. None has a dependency, they run before every push and in CI (the first five also
 before every commit), and each one fails closed: when it cannot read what it expects, it fails rather than
 passing on nothing. A private tree may carry a scope file and checks of its own.

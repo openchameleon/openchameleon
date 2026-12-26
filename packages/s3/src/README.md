@@ -114,7 +114,8 @@ console.log(await storage.list(''))
 console.log(await storage.write('paywall.json', new TextEncoder().encode('{}'), '"v0"'))
 ```
 
-It prints this (run against the built package): `notes.txt` is not an instance document, so the listing drops it, and
+Save it as `example.mts` in a project that has `@openchameleon/s3` installed and run it with Node 24 or later, which runs
+TypeScript directly (`node example.mts`). It prints this: `notes.txt` is not an instance document, so the listing drops it, and
 the write names a version that is no longer current.
 
 ```text
