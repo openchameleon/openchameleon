@@ -50,7 +50,6 @@ src/runtime/
 - [Time and randomness](#time-and-randomness)
 - [Errors and what a caller sees](#errors-and-what-a-caller-sees)
 - [Worked examples](#worked-examples)
-- [Choices where the specs are silent](#choices-where-the-specs-are-silent)
 - [Alerts](#alerts)
 
 ## Startup
@@ -117,6 +116,8 @@ document. Under `serve-defaults`, `create` serves what it can.
 - The staleness streak starts at this first pass, so `CONFIG_STALE` comes after nine more
   unsuccessful refreshes. `CONFIG_RECOVERED` follows the first fully successful one, if the streak
   had a store failure.
+- Only an invalid option still rejects; a permission fault shows as `REFRESH_FAILED` with
+  `error: 'accessDenied'`.
 
 Worked example, store down at 12:00:00 with a 30 s interval:
 
@@ -332,7 +333,8 @@ on the instance (`instance.default`, deep-frozen).
 Every payload of every experiment that is not archived is checked when `getInstance` first supplies
 the default and whenever that instance's document is loaded. An experiment with a failing base payload
 is not servable on that server (everyone gets the default, `variation: null`) and `INVALID_PAYLOAD`
-names the instance, experiment and variation.
+names the instance, experiment and variation. A second `getInstance` with another `validate` is not a
+mismatch: the first one stays.
 
 Locale overlays are merged over each arm's base payload at load (`core/overlay.ts`: objects merge key
 by key into new frozen objects with no prototype; arrays and plain values replace) and the result is
@@ -419,7 +421,8 @@ what each call may do; this class only moves documents between the store and tho
 - **The static `manage` reads one document.** Opening reads `<name>.json` and nothing else: no listing,
   no other instance, no timer (it uses the clock only for `now`), no log line and no exposure warning,
   so a refused document elsewhere cannot stop it. It rejects with `StartupError` when that document
-  cannot be read, with the codes `create` uses.
+  cannot be read, with the codes `create` uses. It accepts `maxDocumentBytes` as `create` does, and a `logger` that it never
+  uses.
 - **Results.** Each write resolves to an `Experiment` built by `toExperiment`: the stored fields, the
   state and the five times found by replaying the history, the splits as the percentages the caller
   gave, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
@@ -428,6 +431,14 @@ what each call may do; this class only moves documents between the store and tho
   operator is recorded as given.
 - **One write per call.** A swap changes two experiments in one document and one write; archive,
   unarchive and delete are one write each.
+- **Payloads are checked** only for the arms a call writes, so a label change never fails on an old payload. A
+  label can be replaced, even by an empty string, but not removed.
+- **No deadline.** Unlike a refresh pass, a call waits for the adapter: a store that never answers leaves the
+  promise pending, because a timer would break "starts no timer".
+- **`readExperiments` is one read** of the store, so its version belongs to exactly the experiments returned; a
+  missing document reads as `{ version: null, experiments: [] }`.
+- **An adapter that answers `unchanged` to a read that sent no version** breaks the adapter rules: opening
+  rejects with `STORE_UNREACHABLE` and a later call with `STORAGE_FAILED`, never treating it as an empty document.
 
 ```ts
 const admin = await OpenChameleon.manage('paywall', { storage: file({ dir: './experiments' }) })
@@ -483,7 +494,7 @@ What each case returns and logs:
 `data` is the stored, already deep-frozen payload (or `instance.default`), so changing it throws in
 strict mode and cannot change what the next request gets; the result object is frozen too. Its type
 is the default's type made read-only at every depth. `123` and `"123"` give the same arm (the core
-turns a safe integer into its decimal digits first).
+turns a safe integer into its decimal digits first). `DeepReadonly` is not exported by name; it is reachable through `Variation`.
 
 **Locales.** An absent locale, `null`, a non-string or an ill-formed tag means no locale, with no log
 line (there is no log code for it, and a request's locale is not a stored value). Otherwise the tag is
@@ -508,7 +519,8 @@ with a force is not an `INVALID_ID`. A locale in the same call still applies. It
 or payload, when: the experiment is not on this instance (an archived experiment is not held), the
 variation is not in it, the experiment is not servable on this server because a payload failed the
 instance check, or `force` is not an object with two string names (a JavaScript caller's mistake;
-`force: null` included). It never falls back to bucketing.
+`force: null` included). It never falls back to bucketing. A result that was not forced has no
+`forced` key.
 
 **Invalid ids.** Anything `normalizeId` refuses: not a string or safe integer, empty, a lone
 surrogate, over 256 UTF-8 bytes. The line is `INVALID_ID` at level `warn`, fields `instance` and
@@ -592,6 +604,8 @@ The event has eleven fields and nothing else (never the payload, the locale or a
 of one exposure, with no revision, `configVersion` or time, so a payload fix is not a new exposure.
 The event plus the document at its `configVersion` reproduces the assignment. The object is fresh on
 every call and is not frozen, so a sink that adds a field to it (an SDK often does) does not fail.
+The assignment does not hand back the id it used, so `serveAssigned` normalizes `unitId` once more, only
+when `onExposure` is set.
 
 The text before the id is written once per arm; the id is added between quotes when it needs no
 escaping, and through `JSON.stringify` when it holds a quote, a backslash, a control character or a
@@ -603,7 +617,8 @@ rejecting promise, and a timestamp that cannot be made from a broken clock. Each
 `ON_EXPOSURE_FAILED` through the request-path delivery: the rate limit is decided at once (one line per
 instance per minute, shared with `onError`) and the logger and `onError` run in a microtask after
 `getVariation` returns. The line carries the instance, the error's name and its `code` when it has a
-string one, never its message (which can hold the event). Nothing reaches the caller of `getVariation`.
+string one (cut at 64 characters), never its message (which can hold the event). The name is the thrown
+value's type when it has no string `name`. Nothing reaches the caller of `getVariation`.
 
 **Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm,
 so a user gives one call per request; every repeat of one exposure has the same `exposureKey`. A call
@@ -762,97 +777,6 @@ await chameleon.close()
 A store outage of 12 minutes at the default interval: one `REFRESH_FAILED` at the first failed
 refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVERED` (`staleMs` about
 720,000) at the first success, and every request served the whole time from the snapshot taken before.
-
-## Choices where the specs are silent
-
-- **Shape check**: defined above (required keys, extra keys allowed).
-- **Jitter**: plus or minus 10 % of the interval, drawn fresh for each wait.
-- **A streak counts refreshes, not wall time**: `CONFIG_STALE` fires on the 10th failed or refused
-  refresh; the hourly repeat is measured from the last stale line.
-- **A refused document counts as not successful** for staleness, but the refresh still calls
-  `onRefresh` (the store was read cleanly) and applies the other documents.
-- **A failed read applies the rest**: each document is replaced whole, the failing one keeps its last good copy, and the refresh counts as failed.
-- **A pass has a deadline**: three intervals, never under 30 seconds, on the injected clock.
-- **`failed` at startup** maps to `STORE_UNREACHABLE` (the startup codes have no `STORAGE_FAILED`).
-- **`startup: 'serve-defaults'` absorbs every failure to read the store or a document**, refused documents included, one instance at a time; only invalid options still reject. A permission fault shows as `REFRESH_FAILED` with `error: 'accessDenied'`.
-- **A name the listing skips is not an empty store**: if every document turns into a link, each instance drops to its default with `DOCUMENT_REFUSED`, which is loud already.
-- **A listed document that is gone by the time it is read** is skipped.
-- **INVALID_PAYLOAD is logged when a document is loaded or an instance registered**, not again at
-  every refresh that finds it unchanged.
-- **`getAllInstances` and `getActiveInstances` return names**, sorted; active means a live experiment
-  in the stored document, servable or not.
-- **`validate` differing between two `getInstance` calls** is not a mismatch: the first one stays.
-- **After `close`**, `getInstance`, `getVariation` and the listings keep working on the last snapshot.
-- **`getVariation` result**: a frozen object `{ data, variation, experiment }`, shared per arm and language until the next
-  refresh. A forced view makes a new one, with `forced: true` (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
-- **A request-path line is delivered in a microtask**, with the rate limit decided at once, so a muted line is dropped before the microtask is scheduled.
-- **A force ignores the id**; a locale still applies to it.
-- **What cannot be forced**: an experiment not on the instance (archived ones are not held), one that
-  failed the instance check on this server, a missing variation, a malformed `force` (including `null`).
-- **An ill-formed or non-string locale** means no locale and logs nothing.
-- **`INVALID_ID` is checked when nothing is live too**, and carries only `idType` (no reason).
-- **Language fallback** uses the first subtag only; it does not try intermediate subtags (`zh-Hant`
-  for `zh-Hant-TW`).
-- **The result, options and event types**: `Variation`, `GetVariationOptions` and `ExposureEvent` are
-  exported by name from the main entry (`export type`). `DeepReadonly` is not; it is reachable through
-  `Variation`.
-- **The exposure event is not frozen**: it is a fresh object per call, and a sink may add to it.
-- **`unitId` is normalized once more in `serveAssigned`** (only when `onExposure` is set), because the
-  assignment does not hand back the id it used.
-- **A thenable's own returned promise is handled too**, so a hostile `then` cannot raise an unhandled
-  rejection.
-- **`ON_EXPOSURE_FAILED` fields**: `errorName` (the type name when the thrown value is not an object
-  with a string `name`) and `errorCode` (only a string `code`, cut at 64 characters).
-
-- **Management results**: an `Experiment` carries no seed; its `splits` are percentages (the stored
-  bucket counts divided by 100); `swapExperiment` resolves to `{ from, to }`; `deleteExperiment`
-  resolves to the experiment as it was; an update that changes nothing resolves to the current state
-  and writes nothing.
-- **An invalid or other-format stored document on a management read** is `STORAGE_FAILED` with a message that
-  says why, because the error table has no code for it after startup; nothing is written over it.
-- **A document too large to read** is `DOCUMENT_TOO_LARGE` on a management read, as on a write. On
-  a read the message says only to raise `maxDocumentBytes`: every call reads first, so deleting
-  archived experiments cannot help; on a write that would grow the document past the limit it also
-  offers deleting archived experiments. When the store itself refuses a write for its size, though
-  the document is within `maxDocumentBytes` (the library never sends more), the message says the
-  store's own limit (or a proxy's) is lower and offers deleting archived experiments or raising the
-  store's limit; raising `maxDocumentBytes` cannot help there.
-- **An adapter that answers `unchanged` to a read that sent no version** breaks the adapter rules; the
-  static `manage` rejects with `STORE_UNREACHABLE` and a later call with `STORAGE_FAILED`, never
-  treating it as an empty document.
-- **`CONDITIONAL_WRITES_UNSUPPORTED` is raised before any read**, on every write, so nothing is read
-  from or written to an adapter that cannot compare-and-set.
-- **The static `manage` opens with the startup codes**, since it is that handle's startup; the call
-  errors after it are the management ones.
-- **`logger` on the static `manage`** is accepted and unused: management raises typed errors and logs
-  nothing. `maxDocumentBytes` is accepted as in `create`.
-- **No deadline on a management call**: unlike a refresh pass, a call waits for the adapter; a store
-  that never answers leaves the promise pending. A timer would break "starts no timer".
-- **A refresh in flight while a write lands** never replaces the written entry (see "What can still
-  be stale in memory"); a write made by another process stays unseen until the next refresh.
-- **Installing a landed write in memory never rejects the call**: a failure there is caught and the
-  next refresh installs the document. No log code exists for it.
-- **A label cannot be removed**, only replaced (an empty string is allowed): `updateExperiment` with no
-  `label` leaves it as it is.
-- **Payloads are checked only where the instance has a rule**: on a `getInstance` handle, for the arms a
-  call writes (an update checks the arms it names, so a label change never fails on an old payload);
-  never on a `manage` handle.
-- **`expectedVersion` is one more condition on the same write, not a second mechanism.** The version a
-  call names replaces the one it just read as the write's `ifMatch` (`null` is a write with no
-  `ifMatch`: create only if missing), so the store alone decides whether the document is still that
-  version, and a stale version is refused by the same compare-and-set that refuses any lost race.
-  Two cases never reach the write and are decided by comparing the version read with the one named:
-  a change that would write nothing, and a change the newer document refuses (a `ValidationError` or
-  `NotFoundError` about a document the caller never saw). Both report `CONFLICT`, so a stale version
-  always answers the same way. The call does not skip the doomed write when it knows the version is
-  stale; the store's refusal costs one request and keeps one source of truth.
-- **`readExperiments` is one read.** It returns the document's version and every experiment in every
-  state from the same read (so the version belongs to exactly the experiments returned), and like a
-  write it reads the store, never the in-memory copy. A missing document reads as `{ version: null,
-experiments: [] }`.
-- **No retry on `CONFLICT`**: the call rejects and the caller decides, because another writer's
-  change may have altered the document so that the change no longer makes sense; the library never
-  re-applies a change it did not read the document for.
 
 ## Alerts
 

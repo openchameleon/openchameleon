@@ -586,51 +586,21 @@ you what differs.
 
 ### The day, step by step
 
-One release swaps the libraries. The [migration guide](../../guide/migrating-from-aws-chameleon.md#the-one-day-move)
-has the whole day: what to do before it, the check with your own code, the mapping of names, and rolling back. These are
-the same steps with the commands. `production` stands for your environment, and `live-2026-01-15/` for a prefix that
-has never been written.
+One release swaps the libraries. Follow the [migration guide](../../guide/migrating-from-aws-chameleon.md#the-one-day-move):
+what to do before the day, what each step must show, the check with your own code and rolling back. These are its
+commands for the import. `production` stands for your environment, and `live-2026-01-15/` for a prefix that has never
+been written; [`defaults.json`](#the-defaults-file) and [`ids.txt`](#checking-with-your-own-ids) are described below.
 
-1. **Freeze experiment edits**, in the old library and in the new store, until step 7.
-2. **Import into a fresh prefix.** Never the rehearsal's, or one from an attempt you gave up.
+```sh
+openchameleon list --env production --prefix live-2026-01-15/
+openchameleon init --env production --prefix live-2026-01-15/
+openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt
+openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt --map migration --apply
+openchameleon list --env production --prefix live-2026-01-15/
+```
 
-   ```sh
-   openchameleon list --env production --prefix live-2026-01-15/
-   openchameleon init --env production --prefix live-2026-01-15/
-   openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt
-   openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt --map migration --apply
-   openchameleon list --env production --prefix live-2026-01-15/
-   ```
-
-   The first command must show no instance. The first `import` writes nothing and lists every instance that still needs a default in
-   [`defaults.json`](#the-defaults-file). Run it until it exits 0, doing what each `do:` line of its `SUMMARY` says and
-   adding the flags it gives (`--custom-validate`, `--skip`) to every later run. **`--skip` on a live experiment gives
-   its users the default**: check the name against the old library's own list before you paste one.
-   [`ids.txt`](#checking-with-your-own-ids) holds real ids, one per line. The check's last line says what it found:
-
-   - `check: passed, 0 assignments and 0 payloads differ`: every live experiment was compared.
-   - `check: 1 live experiment not compared (left out with --skip); 29 compared, 0 differ`: you left a live one out with
-     `--skip`, so there is nothing to compare for it. The `SUMMARY` names it; its users get the default.
-   - `check: FAILED, ...` (exit 1): something differs. Do not go on.
-
-   Compare the list with the old library's own: exit 0 alone does not show an instance the old store no longer lists. Run the first `import` again
-   just before step 4 and before step 7: it must exit 0 and say `to be written: 0 experiments in 0 instances`. Something to write is an experiment added
-   to the old store since.
-   The old library writes at the root of its bucket; add `--from-prefix` only for a copy that sits under a prefix.
-
-3. **Check real ids** with your own code's `getInstance`, `validate` included: arm, payload and locale
-   ([how](../../guide/migrating-from-aws-chameleon.md#the-day)).
-4. **Deploy the release without `aws-chameleon`**, reading the same prefix.
-5. **Watch.**
-6. **Soak, still frozen.**
-7. **Unfreeze.** After this, going back loses the edits made in the new store
-   ([rolling back](../../guide/migrating-from-aws-chameleon.md#rolling-back)).
-
-A run that is stopped or fails part way is finished by running the command again. A run that got as far as its report
-has written the map even when it failed, and the map never overwrites, so give the second `--apply` a new `--map` name.
-
-If you changed anything in a copy of the old bucket, every later step, reruns included, reads that copy: give
-`--from-dir` with it in place of `--from-bucket` and `--from-prefix`. The old bucket still has the unchanged data.
+If you changed anything in a copy of the old bucket, every later run reads that copy: give `--from-dir` with it in
+place of `--from-bucket` and `--from-prefix`.
 
 ```text
   old bucket (read only)                                          your store (the usual flags)
