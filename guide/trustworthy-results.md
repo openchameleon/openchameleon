@@ -210,7 +210,7 @@ other. The library cannot see this: it does not know what a payload is for. (One
 happens across instances.)
 
 **Mutual exclusion and holdouts are not built in.** Mutual exclusion means that a user is in at most one of several experiments;
-a holdout is a group that sees none of them, to measure what they add up to. Both work with one more experiment whose arms are the
+a holdout is a group that gets none of the new versions, not even those you have shipped, so that you can measure what they add up to. Both work with one more experiment whose arms are the
 groups, and your code asks the others only for the ids in their group. Save this as `groups.json`, then `create` and `activate`
 it on an instance called `traffic-groups`, as in the [usage guide](usage.md#7-create-and-activate-an-experiment):
 
@@ -250,8 +250,12 @@ What it costs:
 - **Time.** Each experiment gets 45 users in 100 instead of 100, so it needs about 2.2 times as long (derived: 1 / 0.45).
 - **The groups are frozen while they are live,** like any split. To add a group or resize one you need a new experiment, which
   draws everyone again: stop the experiments behind it first.
-- **One more event per user.** The groups experiment records its own exposures, 19,020 events for those 10,000 ids instead of
-  9,020. Keep them: they are how you compare the holdout with everyone else.
+- **One more event per call.** The groups experiment records its own exposures: 19,020 events for those 10,000 ids instead of
+  9,020, when your code asks the groups once per id. Keep them: they say who is in the holdout.
+- **The holdout says nothing while the experiments run.** Everyone else is in one experiment only, and half of them get its
+  control, so two new versions worth 2 points each show as about 1 point and not 4 (derived). Compare once the winners are shipped to
+  everyone outside the holdout. Until then keep the old payload for the holdout in your own code: the code above gives it
+  `paywall.default`, so a winner that you make the default would reach the holdout too.
 - **Nothing enforces it.** A new experiment that your code asks about directly ignores the groups.
 - **If the groups experiment is not live,** `variation` is `null`, and with the code above every experiment behind it goes dark.
 - To run one of those experiments for everyone later, remove the condition only between experiments: doing it midway adds a
@@ -329,8 +333,9 @@ export const idForEmail = (email: string): string =>
 after it. If seeing both versions could skew the result, leave out users whose first exposure falls inside that minute, in every
 arm. In a two-week experiment 33 seconds is 0.003 % of the time (derived), so this rarely changes a number.
 
-A server that cannot reach the store keeps its old copy for as long as that lasts, and logs `CONFIG_STALE`. If you have that
-line for the period, leave the period out; [Watch it run](usage.md#9-watch-it-run) shows how to be told.
+A server that cannot reach the store keeps its old copy for as long as that lasts. It logs `REFRESH_FAILED` at the first failed
+refresh and `CONFIG_STALE` after ten in a row (about 5 minutes). If you have either line around a change, leave out the time until
+`CONFIG_RECOVERED`; [Watch it run](usage.md#9-watch-it-run) shows how to be told.
 
 ## When to stop
 
@@ -339,7 +344,7 @@ line for the period, leave the period out; [Watch it run](usage.md#9-watch-it-ru
 **What goes wrong otherwise.** If you look every day and stop when the difference looks real, you will often "find" one that is
 not there. We simulated 10,000 experiments whose two arms were identical (10 % conversion, 1,000 users per arm per day, 14 days,
 a two-proportion test at the usual 5 % level): judged once at the end, 5 in 100 showed a "winner"; judged every day and stopped
-at the first, 23 in 100 did (measured by simulation).
+at the first, 22 in 100 did (measured by simulation).
 
 **How long.** A rule of thumb for a yes-or-no outcome, to find a real difference 8 times in 10:
 

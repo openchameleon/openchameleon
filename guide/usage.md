@@ -726,7 +726,11 @@ revision). Three ways to drop repeats, from the least to the most shared.
 **Mark a repeat after sending, not before.** The library retries nothing. A key marked before the send,
 with a send that then fails, is never sent again. Marked after, the next request of that user tries again;
 two requests that arrive while the first send is under way both send, which counting unique users absorbs.
-The request does not wait for the returned promise. To tell users of a fixed payload from the others, put
+The request does not wait for the returned promise.
+
+`send` must resolve only when the analytics service has the event. If you queue events, as
+[step 6](#6-send-exposures-to-your-analytics) advises, mark the keys of a batch after its `sendBatch` resolves: a key marked
+when its event is queued is lost if the batch fails. Each send in progress is held in memory, so limit how many run at once. To tell users of a fixed payload from the others, put
 `event.revision` in the key too.
 
 **In the process.** A set of keys sent so far; bound it, because it grows with the number of users:
@@ -1142,9 +1146,11 @@ The `aws` commands here are **not run by us**: they are written from the AWS CLI
 
 1. **Stop other changes.** Tell the team and pause scheduled jobs. In a hurry to stop a bad experiment and the
    file is sound? `openchameleon deactivate` is enough; you are done.
-2. **List the versions** of the file, newest first. A deleted file shows a delete marker as its latest entry:
+2. **Note the current ETag, then list the versions,** newest first. For a deleted file the first command fails with a
+   404, and the list shows a delete marker as the latest entry:
 
    ```sh
+   CURRENT=$(aws s3api head-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --query ETag --output text)
    aws s3api list-object-versions --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix prod/paywall.json
    ```
 
@@ -1172,10 +1178,10 @@ The `aws` commands here are **not run by us**: they are written from the AWS CLI
    paywall-2026 live [ 50, 50 ]
    ```
 
-5. **Write it back**, on the condition that nobody has written since you looked. For a file that exists:
+5. **Write it back**, on the condition that nobody has written since step 2. For a file that exists, name the ETag you
+   noted there:
 
    ```sh
-   CURRENT=$(aws s3api head-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --query ETag --output text)
    aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-match "$CURRENT"
    ```
 
@@ -1185,7 +1191,8 @@ The `aws` commands here are **not run by us**: they are written from the AWS CLI
    aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-none-match '*'
    ```
 
-   A `PreconditionFailed` error means somebody else wrote in between: start again at step 2.
+   A `PreconditionFailed`, a `ConditionalRequestConflict` or a 404 means that somebody else wrote or deleted in between:
+   start again at step 2.
 
 6. **Confirm.** `npx openchameleon show paywall --env production` shows the experiments. Servers take the file at
    their next refresh, within about 33 seconds by default. Each then reports, in `chameleon.status()`, a
@@ -1198,6 +1205,10 @@ What a restore brings back and what it does not:
 - Changes made after that version are gone from the file, history included. They remain as versions in the bucket.
 - Exposures already sent stay in your analytics. Note the times of the bad change and the restore, and
   [leave that period out](trustworthy-results.md#the-minutes-around-a-change).
+- `revision` goes back too, so the next payload change reuses a number that the bad change already had. Tell the two apart
+  by `configVersion` or by time.
+- An experiment created after that version is gone. Create it again **under a new name**: it draws a new seed, and one name
+  would then hold two different draws.
 - A version written in an earlier format than your release reads is refused (`UNKNOWN_FORMAT_VERSION`).
 
 **With the file adapter** there are no versions, so the copy is the way back:
@@ -1224,7 +1235,7 @@ exit "$code"
 With cron, at 09:00 on 4 January in the machine's time zone:
 
 ```text
-0 9 4 1 * /srv/experiments/start.sh >>/srv/experiments/schedule.log 2>&1
+0 9 4 1 * sh /srv/experiments/start.sh >>/srv/experiments/schedule.log 2>&1
 ```
 
 For the stop, make `stop.sh` the same with `deactivate` and give it its own line.
@@ -1233,7 +1244,7 @@ For the stop, make `stop.sh` the same with `deactivate` and give it its own line
 - Create the experiment beforehand. The job only activates it.
 - The job needs the [management role](#1-create-the-bucket)'s credentials, and `npx` on its `PATH`, which is short under cron.
 - A cron line with a date runs again next year. Remove it afterwards.
-- A second run exits 1 (`INVALID_STATE`, the experiment is already live) and changes nothing. Any code but 0 should reach a person.
+- A second run exits 1 (`INVALID_STATE`, the experiment is already live) and changes nothing. Any code but 0 should reach a person: the line above only writes to a log, so have something watch it.
 - Servers follow at their next refresh, so the change is complete up to about 33 seconds later.
 
 We ran `start.sh` twice over a temporary folder standing in for the bucket (exit 0, then exit 1); we did not run it under cron.
@@ -1250,9 +1261,12 @@ Save as `arms.sh`; it needs [`jq`](https://jqlang.org):
 while IFS= read -r id || [ -n "$id" ]; do
   [ -n "$id" ] || continue
   out=$(npx --no-install openchameleon explain "$1" --env "$2" --json -- "$id"); code=$?
-  # exit 1 is an id the library refuses; the JSON still says so
-  [ "$code" -le 1 ] || exit "$code"
-  printf '%s\t%s\n' "$id" "$(printf '%s' "$out" | jq -r '.variation // "-"')"
+  # an id the library refuses still has a "variation" in the answer; any other failure has none: say why and stop
+  arm=$(printf '%s' "$out" | jq -er 'if has("variation") then .variation // "-" else error(.error.message) end') || {
+    [ "$code" -ne 0 ] || code=1
+    exit "$code"
+  }
+  printf '%s\t%s\n' "$id" "$arm"
 done
 ```
 
