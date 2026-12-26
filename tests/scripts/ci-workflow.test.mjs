@@ -1,6 +1,7 @@
 /**
  * Guards the SHAPE of the two workflows that run on every pull request: `ci.yml` (the build and test job, the
- * dependency audit and the consumer install) and `pr-text.yml` (the pull request text scan).
+ * dependency audit, the consumer install, the other platforms and the S3 conformance run) and `pr-text.yml`
+ * (the pull request text scan).
  *
  * The assertions are about effective permissions, triggers, how untrusted text reaches a script, caches and
  * pins, because each is a claim the workflows' comments make and a later edit can silently break while every
@@ -22,6 +23,9 @@ const load = (file) => {
 const ci = load('ci.yml')
 const prText = load('pr-text.yml')
 
+/** Every job but `build-test`: they run third-party code and hold nothing worth taking. */
+const OTHER_JOBS = ['dependency-audit', 'consumer-install', 'platforms', 's3-conformance']
+
 const job = ({ wf }, name) => {
   const j = wf.jobs[name]
   if (!j) throw new Error(`no "${name}" job`)
@@ -39,25 +43,22 @@ describe('ci.yml', () => {
     assert.equal(ci.wf.on.pull_request, null, 'no branch or path filter on pull_request')
   })
 
-  test('has the build and test job, the dependency audit and the consumer install', () => {
-    assert.deepEqual(Object.keys(ci.wf.jobs).sort(), [
-      'build-test',
-      'consumer-install',
-      'dependency-audit',
-    ])
+  test('has the build and test job and the four beside it', () => {
+    assert.deepEqual(Object.keys(ci.wf.jobs).sort(), ['build-test', ...OTHER_JOBS].sort())
   })
 
   test('every job reads the repository and nothing more, on a hosted runner, with a timeout', () => {
     assert.deepEqual(ci.wf.permissions, { contents: 'read' })
     for (const name of Object.keys(ci.wf.jobs)) {
       assert.deepEqual(effective(ci, name), { contents: 'read' }, `${name} must only read contents`)
-      assert.equal(job(ci, name)['runs-on'], 'ubuntu-latest', `${name} must run on a hosted runner`)
+      const hosted = name === 'platforms' ? '${{ matrix.os }}' : 'ubuntu-latest'
+      assert.equal(job(ci, name)['runs-on'], hosted, `${name} must run on a hosted runner`)
       assert.ok(Number.isInteger(job(ci, name)['timeout-minutes']), `${name} needs a timeout`)
     }
   })
 
   test('the new jobs have a permissions block of their own, so a workflow-level change cannot widen them', () => {
-    for (const name of ['dependency-audit', 'consumer-install'])
+    for (const name of OTHER_JOBS)
       assert.deepEqual(job(ci, name).permissions, { contents: 'read' }, name)
   })
 
@@ -76,22 +77,67 @@ describe('ci.yml', () => {
     )
   })
 
-  test('the consumer install builds, then runs the install check over the packed tarballs, on a matrix inside the build matrix', () => {
+  test('the consumer install builds, then runs the install check over the packed tarballs, on the build lines and the oldest Node', () => {
     const j = job(ci, 'consumer-install')
     assert.equal(j.name, 'consumer install (node ${{ matrix.node }})')
     const r = runs(j).map((x) => x.trim())
     const build = r.indexOf('pnpm -r run build')
     const check = r.indexOf('node scripts/scan/install-check.mjs .')
     assert.ok(build >= 0 && check > build, 'build first, then the install check')
-    assert.ok(j.strategy.matrix.node.length >= 2, 'at least two Node lines')
+    const lines = j.strategy.matrix.node.filter((n) => typeof n === 'number')
+    assert.ok(lines.length >= 2, 'at least two Node lines')
     const tested = job(ci, 'build-test').strategy.matrix.node
-    for (const n of j.strategy.matrix.node)
+    for (const n of lines)
       assert.ok(tested.includes(n), `Node ${n} must be one build-test already runs`)
+    // The one exact version is the oldest that every published package's `engines` admits.
+    const exact = j.strategy.matrix.node.filter((n) => typeof n === 'string')
+    for (const dir of ['openchameleon', 's3', 'cli']) {
+      const pkg = JSON.parse(readFileSync(join(ROOT, 'packages', dir, 'package.json'), 'utf8'))
+      const floor = /^>=(\d+)$/.exec(pkg.engines.node)?.[1]
+      assert.deepEqual(exact, [`${floor}.0.0`], `${pkg.name}: engines is ${pkg.engines.node}`)
+    }
+    // That version is switched to after the build, and only then are the tarballs installed.
+    const switched = j.steps.findIndex((s) => s.if === `matrix.node == '${exact[0]}'`)
+    assert.ok(switched > j.steps.findIndex((s) => s.run === 'pnpm -r run build'))
+    assert.ok(switched < j.steps.findIndex((s) => (s.run ?? '').includes('install-check.mjs')))
+    assert.equal(j.steps[switched].with['node-version'], '${{ matrix.node }}')
     assert.equal(j.strategy['fail-fast'], false)
   })
 
+  test('macOS and Windows build, smoke, install the tarballs and run the file adapter tests', () => {
+    const j = job(ci, 'platforms')
+    assert.equal(j.name, 'platforms (${{ matrix.os }})')
+    assert.deepEqual(j.strategy.matrix.os, ['macos-latest', 'windows-latest'])
+    assert.equal(j.strategy['fail-fast'], false)
+    assert.equal(j.defaults.run.shell, 'bash')
+    const r = runs(j).map((x) => x.trim())
+    const order = [
+      'pnpm -r run build',
+      'node scripts/smoke.mjs',
+      'node scripts/scan/install-check.mjs .',
+    ].map((step) => r.indexOf(step))
+    assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], String(order))
+    const files = r.at(-1).match(/packages\/\S+\.test\.ts/g)
+    assert.deepEqual(files, [
+      'packages/openchameleon/tests/storage/file-adapter.test.ts',
+      'packages/openchameleon/tests/runtime/file-adapter.test.ts',
+    ])
+    for (const file of files) assert.ok(readFileSync(join(ROOT, file)).length > 0, file)
+  })
+
+  test('the S3 conformance job builds, then runs the script, whose image is pinned by digest', () => {
+    const j = job(ci, 's3-conformance')
+    assert.equal(j.name, 's3 conformance (MinIO)')
+    const r = runs(j).map((x) => x.trim())
+    const build = r.indexOf('pnpm -r run build')
+    assert.ok(build >= 0 && r.indexOf('node packages/s3/scripts/minio-conformance.mjs') > build)
+    const script = readFileSync(join(ROOT, 'packages/s3/scripts/minio-conformance.mjs'), 'utf8')
+    assert.match(script, /'cgr\.dev\/chainguard\/minio@sha256:[0-9a-f]{64}'/)
+    assert.doesNotMatch(JSON.stringify(j), /MINIO_IMAGE/, 'CI runs the pinned image')
+  })
+
   test('the gate steps stay in the one job gates.py reads', () => {
-    for (const name of ['dependency-audit', 'consumer-install'])
+    for (const name of OTHER_JOBS)
       for (const r of runs(job(ci, name)))
         assert.doesNotMatch(
           r.trim(),
@@ -101,7 +147,7 @@ describe('ci.yml', () => {
   })
 
   test('the jobs that run third-party code hold no secret, no cache and no stored credential', () => {
-    for (const name of ['dependency-audit', 'consumer-install']) {
+    for (const name of OTHER_JOBS) {
       const j = job(ci, name)
       assert.doesNotMatch(JSON.stringify(j), /secrets\./, `${name} must not read a secret`)
       for (const s of stepsUsing(j, 'actions/setup-node')) {

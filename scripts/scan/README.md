@@ -131,7 +131,9 @@ It does what a consumer's `npm install` does: it runs `pnpm pack` for each publi
 fresh temporary folder outside the one under test (with `--ignore-scripts`), then imports and requires every entry of every
 `exports` map (wildcard entries and `./package.json` are skipped), checks that each `bin` file is in the installed package and
 runs it with `--help` (it must exit 0 and print something on standard output). A `workspace:` or `catalog:` range left in a packed manifest makes npm refuse the install, which is reported as a failed install. It is the `consumer install` job of `ci.yml`
-(after `pnpm -r run build`, on Node 22 and 24).
+(after `pnpm -r run build`, on Node 22, 24 and 22.0.0, and on macOS and Windows in the `platforms` job). On Windows
+`pnpm` and `npm` are `.cmd` files, which Node starts only through a shell, so there the script passes them one quoted
+command line.
 This catches what the workspace links of `scripts/smoke.mjs` hide: a file missing from the tarball, an `exports` map pointing at
 nothing, a dependency that does not resolve. The packages must already be built (`pnpm build`), and the npm registry must be
 reachable for third-party dependencies.

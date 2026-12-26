@@ -2,7 +2,8 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
+**Status:** `ci.yml` and `pr-text.yml` implemented (the `platforms`, `s3 conformance` and Node 22.0.0 checks have not
+run yet); `codeql.yml` and `release.yml` written and linted with actionlint;
 Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the pull request text check, the
 code-scanning workflow and the release workflow.
 
@@ -16,6 +17,8 @@ code-scanning workflow and the release workflow.
 - [The other jobs of ci.yml](#the-other-jobs-of-ciyml)
   - [dependency audit](#dependency-audit)
   - [consumer install](#consumer-install)
+  - [platforms](#platforms)
+  - [s3 conformance](#s3-conformance)
 - [pr-text.yml](#pr-textyml)
 - [Required checks](#required-checks)
 - [codeql.yml](#codeqlyml)
@@ -29,8 +32,8 @@ code-scanning workflow and the release workflow.
 
 ## What runs
 
-`ci.yml` has three jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
-26); `dependency audit (prod, high)` and `consumer install` are described below, and [`pr-text.yml`](#pr-textyml) is a workflow of its own. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
+`ci.yml` has five jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
+26); `dependency audit (prod, high)`, `consumer install`, `platforms` and `s3 conformance (MinIO)` are described below, and [`pr-text.yml`](#pr-textyml) is a workflow of its own. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
 job's own temporary folder, then installs dependencies from the lockfile and runs the gates.
 
 ```text
@@ -92,7 +95,7 @@ that mapping first.
 
 - **A new gate** goes into `scripts.check` in `package.json` and into `ci.yml` in the same change, so
   `pnpm check` and CI never drift apart.
-- **A new job** runs on `ubuntu-latest`, has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
+- **A new job** runs on `ubuntu-latest` (only `platforms` runs elsewhere), has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
   unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and `pr-text.yml`
   and fails on a job without them or with a write scope, and, in every workflow, on an action that is not pinned.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
@@ -108,9 +111,10 @@ that mapping first.
 
 ## The other jobs of ci.yml
 
-Both run on every pull request and every push, beside `build & test`, each with `contents: read` and nothing else, no
-secret, no cache and no stored checkout credential. Neither is part of `pnpm check`: `dependency audit` needs the network
-and its verdict changes with no commit, and `consumer install` needs the npm registry.
+All run on every pull request and every push, beside `build & test`, each with `contents: read` and nothing else, no
+secret, no cache and no stored checkout credential. None is part of `pnpm check`: `dependency audit` needs the network
+and its verdict changes with no commit, `consumer install` needs the npm registry, `platforms` needs the other operating
+systems and `s3 conformance` needs Docker.
 
 ```text
 Figure — the jobs of one ci.yml run (expected)
@@ -118,7 +122,11 @@ Figure — the jobs of one ci.yml run (expected)
  pull request or push to main
    ├─ build & test (node 22 | 24 | 26)   the gates of `pnpm check`
    ├─ dependency audit (prod, high)      checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► audit-release.mjs --level=high
-   └─ consumer install (node 22 | 24)    checkout ─► Node ─► pnpm ─► install ─► build ─► install-check.mjs .
+   ├─ consumer install (node 22 | 24 | 22.0.0)
+   │                                     checkout ─► Node ─► pnpm ─► install ─► build ─► [22.0.0] ─► install-check.mjs .
+   ├─ platforms (macos | windows)        checkout ─► Node 24 ─► pnpm ─► install ─► build ─► smoke.mjs
+   │                                     ─► install-check.mjs . ─► the file adapter's tests
+   └─ s3 conformance (MinIO)             checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► build ─► minio-conformance.mjs
 ```
 
 ### dependency audit
@@ -134,7 +142,11 @@ call three times before it refuses. A red run means a new advisory that reaches 
 
 ### consumer install
 
-Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22 and 24. The script packs each package
+Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22, 24 and 22.0.0. The last is the
+oldest version the packages' `engines` (`>=22`) admits, where the other legs run the newest of a line. The build tools do
+not run on 22.0.0 (`tsup` stops with `ERR_REQUIRE_ESM`), so that leg installs and builds on a current 22, switches Node,
+and only then packs, installs and loads. It shows the tarballs install, load and print their help there; it does not run
+the test suite on 22.0.0. The script packs each package
 with `pnpm pack` (the way `release.yml` packs them, so each `workspace:` range becomes the exact version), installs the
 tarballs with npm into a clean temporary folder outside the checkout, loads every `exports` entry under `import` and
 `require`, and runs each `bin` with `--help` (it must exit 0 and print something). A range left unrewritten in a packed
@@ -143,6 +155,31 @@ them. The tarball install resolves the AWS SDK fresh from the registry with no l
 the install runs with `--ignore-scripts` (no dependency's install script runs), the job holds no secret, and no cache is
 read or written. A failure names the package and the entry; the messages are in
 [`scripts/scan/README.md`](../../scripts/scan/README.md#errors-and-what-a-user-sees).
+
+### platforms
+
+The built packages on macOS and Windows, on Node 24: `pnpm -r run build`, `scripts/smoke.mjs`,
+`scripts/scan/install-check.mjs` and the two test files of the file adapter, which is the part of the library that touches
+the file system. The other tests run on Linux only. The steps use `bash` on both systems, and `.gitattributes` checks
+every text file out with LF, so a Windows checkout holds the same bytes.
+
+On Windows 12 tests are skipped by a condition stated in the two test files: those that make a symbolic link, which can
+need a privilege there, and those that take away a POSIX permission, which Windows does not have. The test runner prints
+the count. The file adapter is documented for POSIX file systems only
+([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)): a failure of its other tests on
+Windows is a fact about the library there, not a reason to skip the test quietly.
+
+| A failure in                | Meaning                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| build, smoke, install check | a published package does not build, load or install on that system                       |
+| the file adapter's tests    | the adapter behaves differently there; read the failing test before changing the adapter |
+
+### s3 conformance
+
+Runs `node packages/s3/scripts/minio-conformance.mjs` after the build: the adapter conformance suite and the stale-write
+probe against a MinIO in Docker, pinned by digest, then a control with the adapter's write condition removed, which must
+fail. The image is pulled with three tries and kept in no cache. What each line means is in
+[`packages/s3/scripts/README.md`](../../packages/s3/scripts/README.md).
 
 ## pr-text.yml
 
@@ -181,11 +218,13 @@ Figure — one pr-text run (expected)
 
 ## Required checks
 
-The three jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
+The jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
 Until a maintainer adds them to `main`'s branch protection, they report and do not gate. The names to add are exactly:
 
 - `dependency audit (prod, high)`
-- `consumer install (node 22)` and `consumer install (node 24)`
+- `consumer install (node 22)`, `consumer install (node 24)` and `consumer install (node 22.0.0)`
+- `platforms (macos-latest)` and `platforms (windows-latest)`
+- `s3 conformance (MinIO)`
 - `pull request text`
 
 `CONTRIBUTING.md` lists the checks a merge needs today (`build & test (node 22)`, `(node 24)` and `(node 26)`).
