@@ -1,6 +1,6 @@
 import type { Experiment, InstanceOptions, JsonValue } from 'openchameleon'
 import { onServer, readDefault } from '../default-check.js'
-import { shapeMessage } from '../shape-mismatch.js'
+import { shapeMessage, type CheckedArm } from '../shape-mismatch.js'
 import { safe } from '../text.js'
 import type { Command } from './command.js'
 import { openDocument, type OpenDocument } from './document.js'
@@ -70,7 +70,8 @@ async function refusalOf(
   const { variation } = await assign(document, instance, id, { default: defaultValue })
   if (variation !== null) return undefined
   // Only an arm's own payload keeps an experiment from being served: a locale that fails is dropped.
-  const arms = [live.control, ...live.variations].map(({ name, data }) => ({ name, data }))
+  const served: readonly CheckedArm[] = [live.control, ...live.variations]
+  const arms = served.map(({ name, data }) => ({ name, data }))
   return shapeMessage(arms, defaultValue) ?? 'a stored payload fails the check'
 }
 
