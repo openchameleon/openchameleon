@@ -95,6 +95,8 @@ describe('bucketFor', () => {
     ['alice', 17, 3475542790, 8092],
     ['alice', 2903771455, 1131351749, 2634],
     ['user-6565', 17, 2147872130, 5000],
+    // Scaled by 2^32 - 1 this one would land in 7735.
+    ['user-1728012', 17, 3322157203, 7734],
   ])('gives the known answer for %j under seed %d', (id, seed, hash, bucket) => {
     expect(murmur3_32(new TextEncoder().encode(id), seed)).toBe(hash)
     expect(bucketFor(seed, id)).toBe(bucket)

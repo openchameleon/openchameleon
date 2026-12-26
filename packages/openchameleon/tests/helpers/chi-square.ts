@@ -15,9 +15,6 @@ function armOf(id: string | number, exp: Shuffle): string {
   return arm
 }
 
-/** Chi-square critical values at significance 0.001, by degrees of freedom. */
-export const CRITICAL_001: Readonly<Record<number, number>> = { 1: 10.828, 2: 13.816, 4: 18.467 }
-
 /** Pearson goodness of fit of observed counts against the shares of a split (in buckets). */
 export function goodnessOfFit(observed: readonly number[], splitCounts: readonly number[]): number {
   const total = observed.reduce((a, b) => a + b, 0)

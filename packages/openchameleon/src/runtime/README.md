@@ -266,8 +266,8 @@ What depends only on the document is made here, once, so a request does not make
    keyPrefix       '["instance","experiment","variation",'
 ```
 
-A result says nothing about an id, so it is shared per arm and language until the next refresh; a
-forced view makes a new object. Results point at the payloads and copy none, and nothing is kept per
+A result says nothing about an id, so it is shared per arm and language until the
+instance's document changes; a forced view makes a new object. Results point at the payloads and copy none, and nothing is kept per
 id. The number of results is the number of arms times their locales, which the document's limits
 bound. `RuntimeInstance.view()` returns
 the current view; an instance with no document returns a view with no experiments, and the default is

@@ -198,8 +198,8 @@ against SMHasher's verification value for the x86 32-bit function, `0xB0F57EE3`.
 
 The request path (`../runtime/serve.ts`) places the id with `placeId`, then takes the first arm whose
 range, built from the stored counts with `countsToRanges`, holds the bucket. A bad id is refused and
-nothing is bucketed. A bucket that no range holds is in no arm, never the control; stored counts
-cover every bucket, so this takes a split table with a gap. `ALGORITHM_VERSION`, in `bucket.ts`, is
+nothing is bucketed. Stored counts cover every bucket, so every usable id gets an arm; for a table of
+your own that has a gap, `resolveVariation` answers `null`, never the control. `ALGORITHM_VERSION`, in `bucket.ts`, is
 2: a stored document that names another is refused when it is read.
 
 Worked example (derived: computed by this code). Seed 2903771455, counts `[5000, 5000]` (control,

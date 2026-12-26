@@ -210,8 +210,9 @@ view.forced // true on a QA override; absent otherwise
   exposure to your analytics, so hash personal data such as an email address before passing it.
 - **The result.** `data` is the arm's payload, or the default, deep-frozen, so changing it throws in
   strict mode and cannot change what the next request gets. `variation` and `experiment` are the arm
-  and the experiment the user is in, or `null` and `null` when no experiment is live, the user is in no
-  range, or the id is invalid.
+  and the experiment the user is in, or `null` and `null` when no experiment is live or the id is
+  invalid. The object is frozen too, and calls that get one arm in one language return the same one, so
+  do not use it to tell two calls apart.
 - **Assignment** is a pure function of the id, the experiment's seed and the split table, so a user
   keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
   arm. [Why every experiment has its own seed](../../guide/usage.md#why-every-experiment-has-its-own-seed).

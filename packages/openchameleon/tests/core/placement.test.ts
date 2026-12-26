@@ -54,6 +54,12 @@ describe('the one-pass path for an ASCII id equals the plain path', () => {
     }
   })
 
+  it('takes a block made only of the first character past ASCII for what it is', () => {
+    const id = '\u0080'.repeat(4)
+    expect(murmur3_32Ascii(id, 17)).toBe(-1)
+    expect(placeId(17, id)).toEqual(plain(17, id))
+  })
+
   it('gives the digest of the bytes', () => {
     fc.assert(
       fc.property(seeds, ofUnits(ascii), (seed, id) => {

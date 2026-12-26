@@ -33,8 +33,8 @@ export interface Served {
 
 /**
  * One arm ready to serve: the results made from its payloads. A result is frozen, says nothing
- * about any id and is shared per arm and language until the next refresh; a forced view makes a new
- * object from it. Results point at the payloads and copy none.
+ * about any id and is shared per arm and language until the instance's document changes; a forced
+ * view makes a new object from it. Results point at the payloads and copy none.
  */
 export interface ServedArm {
   readonly name: string
