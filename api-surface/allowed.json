@@ -14,5 +14,9 @@
   {
     "entry": "openchameleon RuntimeStatus*",
     "reason": "added: the result of Chameleon.status"
+  },
+  {
+    "entry": "@openchameleon/cli Io.env",
+    "reason": "added, optional: the CLI reads OPENCHAMELEON_OPERATOR as the operator when --operator is not given"
   }
 ]

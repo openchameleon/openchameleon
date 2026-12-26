@@ -4,6 +4,7 @@
     "@openchameleon/cli (referenced) SourceClient": "type SourceClient = NonNullable<S3AdapterOptions['client']>;",
     "@openchameleon/cli Io": "interface Io",
     "@openchameleon/cli Io.cwd": "readonly cwd: string;",
+    "@openchameleon/cli Io.env": "readonly env?: { readonly OPENCHAMELEON_OPERATOR?: string | undefined; };",
     "@openchameleon/cli Io.now": "readonly now?: () => number;",
     "@openchameleon/cli Io.prompt": "readonly prompt?: (question: string) => Promise<string>;",
     "@openchameleon/cli Io.sourceClient": "readonly sourceClient?: (target: Target) => SourceClient;",
