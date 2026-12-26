@@ -369,6 +369,7 @@ relative to it, like every key an adapter is given. It declares `{ conditionalWr
    ├─ 3. remove this key's .<key>.*.tmp and .<key>.lock.stale-* files older than 10 s (left by a writer that died)
    ├─ 4. write <dir>/.<key>.<random>.tmp, flush it to disk
    ├─ 5. rename the temp file over <key>      readers see the old file or the new, never half
+   │       Windows refuses while a process has <key> open: tried 25 times, 20 ms apart, then accessDenied or failed
    ├─ 6. flush the folder (best effort; some platforms refuse)
    └─ 7. always: remove this write's temp file and the lock (also on failure)
          ──► { ok: true, version: SHA-256 of the bytes written }

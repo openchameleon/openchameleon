@@ -25,7 +25,7 @@ import { conformanceChecks, probeStaleWrite } from '@/testing/index.js'
 
 // Lets a test make `lstat` report a stale answer for one path, as if the file changed after it.
 const staleLstat = vi.hoisted(() => ({
-  paths: new Map<string, { isFile: () => boolean; size: number; dev: number; ino: number }>(),
+  paths: new Map<string, { isFile: () => boolean; size: number; dev: bigint; ino: bigint }>(),
   noFollowOff: false,
   // Names `readdir` reports as regular files, as if they were regular files when it listed the folder.
   direntFiles: new Set<string>(),
@@ -37,6 +37,9 @@ const staleLstat = vi.hoisted(() => ({
   afterStat: null as { path: string; run: () => Promise<void> } | null,
   // Runs once, right after the next rename away from `from` completes.
   afterRename: null as { from: string; run: () => Promise<void> } | null,
+  // Makes the next `times` renames onto `to` fail with this code, as Windows does while a process has
+  // `to` open. `tries` counts the renames onto `to`.
+  renameFails: null as { to: string; code: string; times: number; tries: number } | null,
   // Makes every `link` fail with this code, as on a filesystem without hard links.
   linkFails: null as string | null,
   // Makes every exclusive create (`O_EXCL`) of `path` fail with this code, the folder staying writable.
@@ -72,6 +75,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return answer
     }) as typeof real.stat,
     rename: (async (from: string, to: string) => {
+      const refused = staleLstat.renameFails
+      if (refused?.to === to) {
+        refused.tries += 1
+        if (refused.tries <= refused.times) {
+          throw Object.assign(new Error('rename refused'), { code: refused.code })
+        }
+      }
       await real.rename(from, to)
       const hook = staleLstat.afterRename
       if (hook?.from === from) {
@@ -104,7 +114,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         (await (real.lstat as (...args: unknown[]) => Promise<RealFs.Stats>)(path, ...rest))
       const swap = staleLstat.replaced
       return swap?.path === path && swap.opens >= 1 && swap.opens <= swap.wrongFor
-        ? Object.assign(Object.create(answer), { ino: answer.ino + 1 })
+        ? Object.assign(Object.create(answer), { ino: BigInt(answer.ino) + 1n })
         : answer
     }) as typeof real.lstat,
   }
@@ -123,7 +133,7 @@ vi.mock('node:fs', async (importOriginal) => {
 // Makes `lstat` of `path` answer "a regular file of this size" with the device and inode of `like`
 // (by default `path` itself), as if the path still held the file the listing first looked at.
 async function stale(path: string, size: number, like: string = path): Promise<void> {
-  const { dev, ino } = await stat(like)
+  const { dev, ino } = await stat(like, { bigint: true })
   staleLstat.paths.set(path, { isFile: () => true, size, dev, ino })
 }
 
@@ -147,6 +157,7 @@ afterEach(async () => {
   staleLstat.noFollowOff = false
   staleLstat.direntFiles.clear()
   staleLstat.replaced = null
+  staleLstat.renameFails = null
   staleLstat.afterStat = null
   staleLstat.afterRename = null
   staleLstat.linkFails = null
@@ -515,6 +526,64 @@ describe('a file that changes after the listing looked at it', () => {
     staleLstat.replaced = { path, wrongFor: Infinity, opens: 0 }
     expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
     expect(staleLstat.replaced.opens).toBe(6)
+  })
+})
+
+describe('a document another process has open while it is replaced', () => {
+  const platform = process.platform
+  const onPlatform = (value: string): void => {
+    Object.defineProperty(process, 'platform', { value })
+  }
+  afterEach(() => onPlatform(platform))
+
+  async function writeOver(code: string, times: number) {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    const first = await adapter.write('x.json', encoder.encode('one'))
+    if (!first.ok) throw new Error('the first write failed')
+    const held = { to: join(dir, 'x.json'), code, times, tries: 0 }
+    staleLstat.renameFails = held
+    const written = await adapter.write('x.json', encoder.encode('two'), first.version)
+    const names = await readdir(dir)
+    return { written, tries: held.tries, names, text: await readFile(join(dir, 'x.json'), 'utf8') }
+  }
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])(
+    'is replaced once Windows, which refused with %s, lets go of it',
+    async (code) => {
+      onPlatform('win32')
+      expect(await writeOver(code, 3)).toEqual({
+        written: { ok: true, version: sha256('two') },
+        tries: 4,
+        names: ['x.json'],
+        text: 'two',
+      })
+    },
+  )
+
+  it('is left as it was, with no lock or temporary file, when Windows never lets go', async () => {
+    onPlatform('win32')
+    expect(await writeOver('EPERM', Infinity)).toEqual({
+      written: { ok: false, kind: 'accessDenied' },
+      tries: 25,
+      names: ['x.json'],
+      text: 'one',
+    })
+  })
+
+  it('is not asked for again where a refusal is final', async () => {
+    onPlatform('linux')
+    expect(await writeOver('EPERM', 1)).toMatchObject({
+      written: { ok: false, kind: 'accessDenied' },
+      tries: 1,
+      text: 'one',
+    })
+    onPlatform('win32')
+    expect(await writeOver('ENOSPC', 1)).toMatchObject({
+      written: { ok: false, kind: 'failed' },
+      tries: 1,
+      text: 'one',
+    })
   })
 })
 

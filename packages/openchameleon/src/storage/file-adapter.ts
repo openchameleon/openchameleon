@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import { link, lstat, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   instanceNameFromKey,
   probeKey,
@@ -30,6 +31,13 @@ const STALE_TEMP_MS = 10_000
 
 /** Joins a lock's name and the unique suffix of the copy of it that a breaker moved aside. */
 const STALE_MARK = '.stale-'
+
+/** What Windows answers to a rename over a file that another process has open. */
+const HELD_OPEN = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+/** How many times, and how far apart, Windows is asked again to rename over such a file. */
+const HELD_OPEN_TRIES = 25
+const HELD_OPEN_PAUSE_MS = 20
 
 /** The size of one read when a file is read up to a limit. */
 const READ_CHUNK_BYTES = 64 * 1024
@@ -110,9 +118,10 @@ async function readRegularFile(path: string, limit: number): Promise<Uint8Array 
       throw error
     }
     try {
-      const opened = await handle.stat()
+      // As bigints: a file number on Windows is past what a double holds, so two could look equal.
+      const opened = await handle.stat({ bigint: true })
       if (!opened.isFile()) return null
-      const named = await lstat(path)
+      const named = await lstat(path, { bigint: true })
       if (!named.isFile()) return null
       if (named.dev !== opened.dev || named.ino !== opened.ino) continue
       if (limit === Infinity) return await handle.readFile()
@@ -247,6 +256,23 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
   }
   await removeQuietly(stalePath)
   return false
+}
+
+/**
+ * Rename a finished temporary file over the document. Windows refuses while any process has the
+ * document open, and a reader has it open for a moment, so there it is tried again for up to half a
+ * second. Other systems rename over an open file, so a refusal there is final.
+ */
+async function replaceDocument(tempPath: string, path: string): Promise<void> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await rename(tempPath, path)
+    } catch (error) {
+      const held = process.platform === 'win32' && HELD_OPEN.has(errorCode(error) ?? '')
+      if (!held || tries === HELD_OPEN_TRIES) throw error
+    }
+    await sleep(HELD_OPEN_PAUSE_MS)
+  }
 }
 
 async function removeQuietly(path: string): Promise<void> {
@@ -395,7 +421,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         if (!matches) return storageFailure('conflict')
         await sweepStaleTemps(dir, key)
         await writeTemp(tempPath, bytes)
-        await rename(tempPath, path)
+        await replaceDocument(tempPath, path)
         await syncFolder(dir)
         return { ok: true, version: sha256(bytes) }
       } catch (error) {

@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a write through the file adapter while another process reads the document is tried again for up to half a second. It used to fail with `STORAGE_FAILED`, and nothing was written.
+
 ## [0.2.0] — 2026-12-08
 
 ### Added
