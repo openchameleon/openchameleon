@@ -356,8 +356,9 @@ export interface ManageOptions {
 /** What this server holds and how old it is, for a readiness probe or an alert. */
 export interface RuntimeStatus {
   /**
-   * A listing of the store has answered, and at least one of the documents it showed is served, or it
-   * showed none. It says nothing about one particular instance: look for that one in `instances`.
+   * True once a listing of the store has answered and at least one of the documents it showed was
+   * loaded, or it showed none; from then on it stays true, since what is held keeps serving. It says
+   * nothing about one particular instance: look for that one in `instances`.
    */
   readonly ready: boolean
   /**

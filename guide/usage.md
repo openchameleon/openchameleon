@@ -652,22 +652,23 @@ Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
 `onError` is called for every warning and error line with the same code, never with an id or a payload.
-`onRefresh` runs after a refresh that reached the store, so you can alert when it goes quiet.
+`onRefresh` runs after a refresh that read every file it needed, so you can alert when it goes quiet.
 
 **Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
-suits a health endpoint. `ready` means that a listing of the store has answered and at least one of the
-documents it showed is served, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
-It says nothing about one particular instance, so check the ones your app cannot do without:
+suits a health endpoint. `ready` is true once a listing of the store has answered and at least one of the
+documents it showed was loaded, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
+From then on it stays true, so a bad file or an outage later never takes your servers out. It says nothing about
+one particular instance; `instances` does:
 
 ```ts
 import type { Chameleon } from 'openchameleon'
 
 declare const chameleon: Chameleon
 
-/** A readiness probe: false until the store has answered, and while none of the documents it lists is served. */
+/** A readiness probe: false until this server has loaded something, or has seen that there is nothing to load. */
 export const ready = (): boolean => chameleon.status().ready
 
-/** A second probe: the instances this app cannot do without are served. */
+/** For a page that must not open without these. False until each has its first experiment, so not on a new store. */
 export function hasWhatItNeeds(needed: readonly string[] = ['paywall']): boolean {
   const held = new Set(chameleon.status().instances.map(({ name }) => name))
   return needed.every((name) => held.has(name))

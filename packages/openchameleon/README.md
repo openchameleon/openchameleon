@@ -440,17 +440,19 @@ chameleon.status()
 // }
 ```
 
-- **`ready`**: a listing of the store has answered, and at least one of the documents it showed is served, or
-  it showed none. A server that can read none of its documents is not ready; a new store with no experiment yet
-  is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It says nothing about one particular
-  instance: if one must be there, look for it in `instances`.
+- **`ready`**: true once a listing of the store has answered and at least one of the documents it showed was
+  loaded, or it showed none. From then on it stays true, because a server that was ready goes on serving
+  what it served. So one that starts and can read none of its documents is not ready; one that starts with a
+  new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
+  says nothing about one particular instance: if one must be there, look for it in `instances`.
 - **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
   refresh that could not read the store, listed nothing while documents are held, or refused or could not
   read a document does not move it. Alert on its age, at several times your refresh interval, and do not take
   servers out on it: one refused document stops it on every server at once while the other experiments stay
   current.
-- **`instances`**: what is served, by name, with the SHA-256 of each document (the `configVersion` of exposure
-  events). Servers that report the same `configVersion` for an instance hold the same document.
+- **`instances`**: each instance whose document this server holds, by name, with the SHA-256 of that document (the `configVersion` of exposure
+  events). Servers that report the same `configVersion` for an instance hold the same document. An experiment
+  whose payload your code's check refuses (`INVALID_PAYLOAD`) is held and not served.
 
 The [runtime's table](src/runtime/README.md#what-status-answers) says what it answers in every state.
 

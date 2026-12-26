@@ -237,7 +237,7 @@ default again, unless the listing shows no document at all (see
  refresh N   ok        snapshot A  ──────────────────────────────►  serving A
  refresh N+1 store down  keep A, count 1:  REFRESH_FAILED (warn, once per streak)   serving A
  refresh N+2..N+9      keep A, count 2..9: nothing new                              serving A
- refresh N+10          keep A, count 10:   CONFIG_STALE (error), age = time since the last success
+ refresh N+10          keep A, count 10:   CONFIG_STALE (error), age = time since the last success began
  each hour after       keep A:             CONFIG_STALE again
  refresh N+k ok        snapshot B, count 0: CONFIG_RECOVERED (info, once), then onRefresh
 ```
@@ -254,10 +254,12 @@ accepted: the failing document keeps its last good copy, and the refresh counts 
 `chameleon.status()` returns `{ ready, lastGoodRefreshAt, instances }`. It is synchronous, reads memory only,
 never throws and works after `close()`. Nothing on the request path reads it or writes for it.
 
-- `ready`: a listing of the store has answered, and at least one of the documents it showed is served, or it
-  showed none. So a server that may list the store but read nothing, or that refuses every document, is not
-  ready, and a new store with no experiment yet is (`STORE_EMPTY` says so in the log). "The listing" is the last
-  one applied, so `ready` can turn `false` again. It says nothing about one particular instance.
+- `ready`: true once a listing of the store has answered and at least one of the documents it showed was
+  loaded, or it showed none. So a server that starts with a store it may list but not read, or whose every
+  document it refuses, is not ready, and one that starts with a new store and no experiment yet is
+  (`STORE_EMPTY` says so in the log). **It never turns `false` again**: a server that was ready goes on serving what it
+  served, so a later bad document, failed read or outage must not take every server out of a load balancer
+  at once. It says nothing about one particular instance.
 - `lastGoodRefreshAt`: when the last pass that fully succeeded **started**, in UTC ISO 8601, or `null` when
   none has. The start, not the end: what the pass read is at least that new, never newer than it says. It
   is the one time `CONFIG_STALE` measures its `ageMs` from, so a pass counts here exactly when it ends the
@@ -265,22 +267,23 @@ never throws and works after `close()`. Nothing on the request path reads it or 
 - `instances`: each instance whose document this server holds and serves from, with the `configVersion`
   (the SHA-256 of the document's bytes, the one exposure events carry), in alphabetical order.
 
-| State of the server                                                                        | `ready`                                             | `lastGoodRefreshAt`                  | `instances`                                                                   |
-| ------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------- |
-| before the first listing answers (`serve-defaults`), a write through this process included | `false`                                             | `null`                               | empty: everything serves its default                                          |
-| a good start                                                                               | `true`                                              | the start of that pass               | every document                                                                |
-| a new store with no document                                                               | `true`                                              | the start of that pass               | empty                                                                         |
-| a start that refused or could not read some documents (`serve-defaults`)                   | `true`                                              | `null`                               | the documents that loaded; the others serve their defaults and are not listed |
-| a start that refused or could not read every document (`serve-defaults`)                   | `false`                                             | `null`                               | empty                                                                         |
-| a later refresh that fully succeeds                                                        | `true`                                              | the start of that pass               | what that pass found                                                          |
-| a refresh that could not list the store (`REFRESH_FAILED`, later `CONFIG_STALE`)           | unchanged                                           | unchanged                            | unchanged                                                                     |
-| a refresh that read only some documents                                                    | `true` while a listed document is served            | unchanged                            | the read ones as they are now; an unread one at its last good `configVersion` |
-| a refused document that keeps its last good copy (`DOCUMENT_REFUSED`)                      | `true`                                              | unchanged                            | that one at its last good `configVersion`; the others as they are now         |
-| a name the listing skipped, a link or a folder (`DOCUMENT_REFUSED`)                        | `false` when nothing else listed is served          | the start of that pass               | without that one, even if it was served before                                |
-| the store lists no document while some are held (`STORE_EMPTY`)                            | unchanged                                           | unchanged                            | unchanged                                                                     |
-| one held document is gone and others remain (`INSTANCE_REMOVED`)                           | `true` while a listed document is served            | the start of that pass               | without that one                                                              |
-| after a write made by this process                                                         | `true` once a document the listing showed is served | unchanged (a write is not a refresh) | the written instance at its new `configVersion`, at once                      |
-| after `close()`                                                                            | as before                                           | unchanged, so its age only grows     | as before; a write by this process still shows                                |
+| State of the server                                                                        | `ready`                                                 | `lastGoodRefreshAt`                  | `instances`                                                                   |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------- |
+| before the first listing answers (`serve-defaults`), a write through this process included | `false`                                                 | `null`                               | empty: everything serves its default                                          |
+| a good start                                                                               | `true`                                                  | the start of that pass               | every document                                                                |
+| a new store with no document                                                               | `true`                                                  | the start of that pass               | empty                                                                         |
+| a start that refused or could not read some documents (`serve-defaults`)                   | `true`                                                  | `null`                               | the documents that loaded; the others serve their defaults and are not listed |
+| a start that refused or could not read every document (`serve-defaults`)                   | `false`                                                 | `null`                               | empty                                                                         |
+| a later refresh that fully succeeds                                                        | `true`                                                  | the start of that pass               | what that pass found                                                          |
+| a refresh that could not list the store (`REFRESH_FAILED`, later `CONFIG_STALE`)           | unchanged                                               | unchanged                            | unchanged                                                                     |
+| a refresh that read only some documents                                                    | unchanged; `true` from the first listed document loaded | unchanged                            | the read ones as they are now; an unread one at its last good `configVersion` |
+| the first document of a new store cannot be read, or is refused                            | unchanged: `true`                                       | unchanged                            | without that one, which serves its default as before                          |
+| a refused document that keeps its last good copy (`DOCUMENT_REFUSED`)                      | unchanged                                               | unchanged                            | that one at its last good `configVersion`; the others as they are now         |
+| a name the listing skipped, a link or a folder (`DOCUMENT_REFUSED`)                        | unchanged                                               | the start of that pass               | without that one, even if it was served before                                |
+| the store lists no document while some are held (`STORE_EMPTY`)                            | unchanged                                               | unchanged                            | unchanged                                                                     |
+| one held document is gone and others remain (`INSTANCE_REMOVED`)                           | unchanged                                               | the start of that pass               | without that one                                                              |
+| after a write made by this process                                                         | unchanged until the next refresh                        | unchanged (a write is not a refresh) | the written instance at its new `configVersion`, at once                      |
+| after `close()`                                                                            | as before                                               | unchanged, so its age only grows     | as before; a write by this process still shows                                |
 
 A readiness probe reads `status().ready`, and `instances` for the instances the app cannot do without. An alert
 on age reads `lastGoodRefreshAt` (`null` counts as old); it is no reason to take a server out, since one refused

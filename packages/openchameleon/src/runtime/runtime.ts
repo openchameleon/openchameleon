@@ -322,6 +322,8 @@ export class Runtime implements Chameleon {
   #closed = false
   /** False until a listing of the store has answered: until then every instance serves its default. */
   #started = false
+  /** True from the first listing that left this server holding a document, or that showed none. */
+  #ready = false
   /** Every name the last applied listing showed, readable or not. */
   #listed: ReadonlySet<string> = new Set()
 
@@ -620,6 +622,7 @@ export class Runtime implements Chameleon {
     if (changed.length > 0 || removed.length > 0) {
       this.#swap(entries, [...changed, ...removed])
     }
+    this.#ready ||= pass.listed.size === 0 || this.#snapshot.entries.size > 0
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
@@ -857,14 +860,11 @@ export class Runtime implements Chameleon {
 
   status(): RuntimeStatus {
     const at = this.#staleness.lastSuccess
-    const { entries } = this.#snapshot
     return {
-      ready:
-        this.#started &&
-        (this.#listed.size === 0 || [...this.#listed].some((name) => entries.has(name))),
+      ready: this.#ready,
       lastGoodRefreshAt: at === null ? null : new Date(at).toISOString(),
       // Until a listing has answered, a document written by this process is held and not served.
-      instances: this.#started ? versionsOf(entries) : [],
+      instances: this.#started ? versionsOf(this.#snapshot.entries) : [],
     }
   }
 

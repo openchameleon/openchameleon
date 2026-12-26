@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { serializeDocument } from '@/core/document.js'
 import { control, slideshow } from '../helpers/management-kit.js'
 import { arm, bytesOf, doc, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import type { Harness } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
 const SERVE_DEFAULTS = { startup: 'serve-defaults' } as const
@@ -102,7 +103,18 @@ describe('status after a good start and good refreshes', () => {
   })
 })
 
-describe('ready says that the server is of use', () => {
+/** The listing reports this name as one it skipped, as it does for a link or a folder. */
+function skipping({ adapter }: Pick<Harness, 'adapter'>, name: string): void {
+  const list = adapter.list.bind(adapter)
+  adapter.list = async (prefix) => {
+    const listed = await list(prefix)
+    if (!listed.ok) return listed
+    const entries = listed.entries.filter((entry) => entry.key !== `${name}.json`)
+    return { ...listed, entries, skipped: [`${name}.json`] }
+  }
+}
+
+describe('ready says that the server has been of use', () => {
   const PAIR = async (a: Parameters<NonNullable<Parameters<typeof startHarness>[0]>>[0]) => {
     await a.put('paywall', first)
     await a.put('onboarding', other)
@@ -127,11 +139,33 @@ describe('ready says that the server is of use', () => {
     expect(h.chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
   })
 
-  it('turns false when what is listed is replaced by documents none of which is served', async () => {
+  // A new store, then its first document: every server meets it in the same minute.
+  it.each([
+    ['is refused', (h: Harness) => void h],
+    ['cannot be read', (h: Harness) => void (h.adapter.readFault = 'accessDenied')],
+    ['is a link or a folder', (h: Harness) => skipping(h, 'paywall')],
+  ])('stays true when the first document of a new store %s', async (_what, spoil) => {
+    const h = await startHarness()
+    expect(h.chameleon.status().ready).toBe(true)
+    await h.adapter.put('paywall', bytesOf('nonsense'))
+    spoil(h)
+    await h.clock.advance(3 * INTERVAL)
+    expect(h.chameleon.status()).toMatchObject({ ready: true, instances: [] })
+  })
+
+  it('stays true when the only good document goes and what is left is refused', async () => {
     const h = await startHarness(async (a) => a.put('paywall', first))
     h.adapter.remove('paywall')
     await h.adapter.put('onboarding', bytesOf('nonsense'))
     await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status()).toMatchObject({ ready: true, instances: [] })
+  })
+
+  it('is false at a start whose only listed name is a link or a folder', async () => {
+    const h = await startHarness(async (a) => {
+      await a.put('paywall', first)
+      skipping({ adapter: a }, 'paywall')
+    }, SERVE_DEFAULTS)
     expect(h.chameleon.status()).toMatchObject({ ready: false, instances: [] })
   })
 
@@ -144,7 +178,7 @@ describe('ready says that the server is of use', () => {
     expect(h.chameleon.status()).toMatchObject({ ready: true, instances: both })
   })
 
-  it('counts only documents the listing showed, not one this process wrote beside them', async () => {
+  it('comes with a refresh, not with a write made by this process', async () => {
     const h = await startHarness(async (a) => {
       await a.put('paywall', bytesOf('nonsense'))
     }, SERVE_DEFAULTS)
@@ -223,13 +257,7 @@ describe('status never makes the data look fresher than it is', () => {
 
   it('a skipped name is not listed, and that pass counts as good', async () => {
     const h = await two()
-    const list = h.adapter.list.bind(h.adapter)
-    h.adapter.list = async (prefix) => {
-      const listed = await list(prefix)
-      if (!listed.ok) return listed
-      const entries = listed.entries.filter((entry) => entry.key !== 'onboarding.json')
-      return { ...listed, entries, skipped: ['onboarding.json'] }
-    }
+    skipping(h, 'onboarding')
     await h.clock.advance(INTERVAL)
     expect(h.lines('DOCUMENT_REFUSED')).toHaveLength(1)
     expect(h.chameleon.status()).toEqual({

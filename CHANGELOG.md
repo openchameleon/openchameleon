@@ -23,7 +23,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
-- `chameleon.status()`, from memory: `ready` (a listing of the store has answered, and at least one of the documents it showed is served, or it showed none), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance served. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.
+- `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.
 - `openchameleon explain <instance> <id>`: which arm an id gets and why, recording no exposure.
 - `openchameleon list` shows each live experiment's split, since when it is live and who made it so (`arms`, `activatedAt` and `activatedBy` with `--json`).
 - `OPENCHAMELEON_OPERATOR` names the operator when `--operator` is not given. For scripts: a write that records a history and names nobody now writes one line on standard error, with the same exit code and output; `import` and `delete` write none.

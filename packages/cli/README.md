@@ -287,7 +287,9 @@ $ openchameleon explain paywall user-42 --json --env production
 An instance with no document exits 3, as for `show`. The payload is never printed. The id is not printed when
 it is given as the id; an instance name is. A server can
 still serve the default for the arm named here: it does so when the payload does not fit the default in your
-code, which the CLI does not have. An id that starts with `-` goes after `--`
+code, which the CLI does not have. The id is taken as text. Code that passes a number gets the same arm as its
+digits, except for a number that is not a whole number up to 9,007,199,254,740,991 in size: servers refuse that
+one, and `explain` cannot tell. An id that starts with `-` goes after `--`
 (`openchameleon explain paywall --env production -- -user`); without the `--` it reads as an unknown option,
 which `explain` reports without its text. An id typed on a command line stays in your shell's
 history and can show in the list of processes, so use a test account where that matters.

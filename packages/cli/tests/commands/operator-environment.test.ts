@@ -70,6 +70,14 @@ describe('OPENCHAMELEON_OPERATOR names the operator when --operator is not given
 })
 
 describe('a write that names nobody goes ahead and says so once', () => {
+  it('but a write that was refused says nothing about a history', async () => {
+    const first = await h.run('create', 'paywall', 'new.json')
+    expect(first.stderr).toBe(NOTE)
+    const again = await h.run('create', 'paywall', 'new.json')
+    expect(again.code).not.toBe(0)
+    expect(again.stderr).not.toContain('name anybody')
+  })
+
   it('for every command that writes a history, on stderr, with --json too', async () => {
     for (const [args, experiment] of WRITES) {
       const out = await h.run(...args, '--json')
