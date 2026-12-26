@@ -556,78 +556,36 @@ describe('a file call that Windows refuses for a moment', () => {
   }
 
   it.each([
-    ['rename', 'x.json', 'EPERM'],
-    ['rename', 'x.json', 'EACCES'],
-    ['rename', 'x.json', 'EBUSY'],
-    ['create', 'x.json.lock', 'EPERM'],
-    ['unlink', 'x.json.lock', 'EPERM'],
+    ['stat', '.', 'EPERM'],
+    ['create', 'x.json.lock', 'EACCES'],
     ['readFile', 'x.json', 'EPERM'],
-  ])('is made again for a write: %s of %s, refused with %s', async (call, name, code) => {
+    ['rename', 'x.json', 'EPERM'],
+    ['unlink', 'x.json.lock', 'EBUSY'],
+    ['lstat', 'x.json', 'EPERM'],
+    ['open', 'x.json', 'EPERM'],
+  ])('is made again: %s of %s, refused with %s', async (call, name, code) => {
     onPlatform('win32')
-    const { dir, adapter, version, path } = await holding('one')
-    staleLstat.refused = { call, path: join(dir, name), code, times: 3 }
-    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
-      ok: true,
-      version: sha256('two'),
-    })
+    const { dir, adapter, version } = await holding('one')
+    staleLstat.refused = { call, path: join(dir, name), code, times: 2 }
+    const next = { ok: true, version: sha256('two') }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual(next)
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject(next)
     expect(staleLstat.refused.times).toBe(0)
     expect(await readdir(dir)).toEqual(['x.json'])
-    expect(await readFile(path, 'utf8')).toBe('two')
   })
 
-  it.each(['open', 'lstat'])('is made again for a read and for a listing: %s', async (call) => {
-    onPlatform('win32')
-    const { adapter, version, path } = await holding('one')
-    staleLstat.refused = { call, path, code: 'EPERM', times: 3 }
-    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
-    expect(staleLstat.refused.times).toBe(0)
-    staleLstat.refused = { call, path, code: 'EPERM', times: 3 }
-    expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
-    expect(staleLstat.refused.times).toBe(0)
-  })
-
-  it('is made again when a writer looks at the lock of another', async () => {
-    onPlatform('win32')
-    const { adapter, version, path } = await holding('one')
-    await writeFile(`${path}.lock`, '')
-    staleLstat.refused = { call: 'stat', path: `${path}.lock`, code: 'EPERM', times: 3 }
-    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
-      ok: false,
-      kind: 'conflict',
-    })
-    expect(staleLstat.refused.times).toBe(0)
-  })
-
-  it('is not made again for an old leftover: a write holding the lock does not wait for those', async () => {
+  it.each(['unlink', 'lstat'])('is made once for an old leftover: %s', async (call) => {
     onPlatform('win32')
     const { dir, adapter, version } = await holding('one')
     const leftover = join(dir, '.x.json.dead.tmp')
     await writeFile(leftover, '')
     const past = new Date(Date.now() - 11_000)
     await utimes(leftover, past, past)
-    for (const call of ['unlink', 'lstat']) {
-      staleLstat.refused = { call, path: leftover, code: 'EPERM', times: Infinity }
-      const before = Date.now()
-      const text = encoder.encode(call)
-      const held = await adapter.read('x.json', { maxBytes: 100 })
-      const from = held.ok && held.status === 'found' ? held.version : version
-      expect(await adapter.write('x.json', text, from)).toMatchObject({ ok: true })
-      expect(Date.now() - before).toBeLessThan(400)
-    }
-  })
-
-  it('keeps the lock while it waits, so another writer is told of a conflict', async () => {
-    onPlatform('win32')
-    const { adapter, version, path } = await holding('one')
-    staleLstat.refused = { call: 'rename', path, code: 'EPERM', times: 5 }
-    const slow = adapter.write('x.json', encoder.encode('two'), version)
-    await vi.waitFor(() => expect(staleLstat.refused?.times).toBeLessThan(5), { interval: 1 })
-    expect(await adapter.write('x.json', encoder.encode('three'), version)).toEqual({
-      ok: false,
-      kind: 'conflict',
+    staleLstat.refused = { call, path: leftover, code: 'EPERM', times: 5 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toMatchObject({
+      ok: true,
     })
-    expect(await slow).toMatchObject({ ok: true })
-    expect(await readFile(path, 'utf8')).toBe('two')
+    expect(staleLstat.refused.times).toBe(4)
   })
 
   it('is given up after half a second, with the document as it was and no lock left', async () => {

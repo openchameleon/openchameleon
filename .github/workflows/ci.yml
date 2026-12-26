@@ -10,9 +10,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# No `concurrency` group: a run cancelled by a newer push is reported as unsuccessful, and the minutes it would save are
+# free on a public repository.
 
 jobs:
   build-test:
@@ -120,16 +119,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22.0.0 is the oldest version `engines` admits; `22` is the newest of that line.
-        node: [22, 24, '22.0.0']
+        node: [22, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # The build tools do not run on 22.0.0, so that leg builds on a current 22 and switches below.
-          node-version: ${{ matrix.node == '22.0.0' && '22' || matrix.node }}
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Install pnpm
         run: |
@@ -140,97 +137,13 @@ jobs:
       # What `pnpm build` runs. Written this way so `scripts/checks/gates.py`, which reads a `pnpm <gate>` step
       # as one of the build and test job's gates, finds gate steps in that one job only.
       - run: pnpm -r run build
+      # 22.0.0 is the oldest version `engines` admits. The build tools do not run on it, so the switch comes after the build.
       - name: Switch to the oldest Node
-        if: matrix.node == '22.0.0'
+        if: matrix.node == 22
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22.0.0
           package-manager-cache: false
-      - name: Say which Node installs and loads the packages
-        run: node --version
       # `scripts/scan/install-check.mjs` packs each package with `pnpm pack`, the way `release.yml` does, and
       # installs the tarballs.
       - run: node scripts/scan/install-check.mjs .
-
-  platforms:
-    name: platforms (${{ matrix.os }})
-    # The built packages on the two other operating systems: build, load under ESM and CommonJS, install the
-    # tarballs as a user would, and run the file adapter's tests, which are the part of the library that
-    # touches the file system. Tests that need POSIX permission bits or a device file are skipped on
-    # Windows, and the test runner prints how many.
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    # Windows runners default to PowerShell; the steps below are written for bash.
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Install pnpm
-        run: |
-          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
-          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
-          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: pnpm install --frozen-lockfile
-      # `pnpm -r run build` and `node …`, not `pnpm <gate>`, for the reason given in `consumer-install`.
-      - run: pnpm -r run build
-      - run: node scripts/smoke.mjs
-      - run: node scripts/scan/install-check.mjs .
-      # Run even when a step above failed, so one run shows everything that fails on this system.
-      - name: File adapter tests
-        if: ${{ !cancelled() }}
-        run: >-
-          node node_modules/vitest/vitest.mjs run --maxWorkers=2
-          packages/openchameleon/tests/storage/file-adapter.test.ts
-          packages/openchameleon/tests/runtime/file-adapter.test.ts
-      # The same tests on the oldest Node the test runner supports: what a file's numbers look like on Windows
-      # has changed between Node versions.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ !cancelled() }}
-        with:
-          node-version: 22.12.0
-          package-manager-cache: false
-      - name: File adapter tests on Node 22.12.0
-        if: ${{ !cancelled() }}
-        run: >-
-          node --version && node node_modules/vitest/vitest.mjs run --maxWorkers=2
-          packages/openchameleon/tests/storage/file-adapter.test.ts
-          packages/openchameleon/tests/runtime/file-adapter.test.ts
-
-  s3-conformance:
-    name: s3 conformance (MinIO)
-    # The adapter conformance suite and the stale-write probe against a real MinIO in Docker, then the same
-    # adapter with its write condition removed, which must fail. `packages/s3/scripts/` says what each
-    # line of the log means. The image is pinned by digest in the script and pulled with three tries.
-    runs-on: ubuntu-latest # needs Docker on the runner
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install pnpm
-        run: |
-          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
-          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
-          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm -r run build
-      - run: node packages/s3/scripts/minio-conformance.mjs

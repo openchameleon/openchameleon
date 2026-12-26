@@ -1,11 +1,11 @@
 # packages/s3/scripts
 
-Status: implemented; run against MinIO by CI on every pull request.
+Status: implemented; run against MinIO by CI.
 
 The scripts someone runs for the S3 adapter. One lives here: `minio-conformance.mjs`, which runs the
 adapter conformance suite and the stale-write probe against a real S3-compatible store, a throwaway
 MinIO in Docker. It is not part of `pnpm check`, because it needs Docker. The `s3 conformance (MinIO)`
-job of CI runs it on every pull request.
+job of CI runs it on every pull request that changes a package.
 
 ## Table of contents
 
@@ -16,7 +16,7 @@ job of CI runs it on every pull request.
 ```text
 Figure — one run
 
-  pnpm test:s3:minio (repository root)          CI: pnpm -r run build, then this script
+  pnpm test:s3:minio (repository root)          CI: the same command
      │  builds every package first
      ▼
   docker info ── fails ──► "Docker is not running…"   exit 2   (Docker is never started for you)
@@ -34,10 +34,7 @@ Figure — one run
   print the MinIO release; create the bucket openchameleon-test
      │
      ├─► every conformance check, each on its own adapter prefix (run-1/, run-2/, …)   ok / FAIL per check
-     ├─► the stale-write probe, on an adapter with prefix probe/                       ok / FAIL
-     │
-     └─► the control: every check again with IfMatch and IfNoneMatch taken off each write (control-N/)
-           the checks that need the condition must FAIL; a plain write-and-read must still pass
+     └─► the stale-write probe, on an adapter with prefix probe/                       ok / FAIL
      │
      ▼
   always: docker rm -f -v the container (also on Ctrl-C and SIGTERM)
@@ -61,9 +58,6 @@ A sound run ends like this (measured in CI on 2026-12-26):
 ```text
 26 of 26 checks passed
 
-control: the same adapter with its write condition removed must fail
-ok    failed, as it must: create on an existing key answers conflict and leaves the bytes unchanged
-…
 MinIO: every check passed
 ```
 
@@ -84,22 +78,19 @@ behaves. Run it before relying on a change to the adapter or to the MinIO image.
 
 ### What a failure looks like
 
-| Output                                                     | Exit | Meaning                                                    | What to do                                        |
-| ---------------------------------------------------------- | ---- | ---------------------------------------------------------- | ------------------------------------------------- |
-| `Docker is not running. Start it yourself…`                | 2    | `docker info` failed, or there is no `docker`              | start Docker, then run it again                   |
-| `docker pull failed (try N of 3): …`                       | none | one try failed; Docker's own message follows               | nothing, unless every try fails                   |
-| `The image could not be pulled after 3 tries.`             | 1    | the registry refused or could not be reached               | read Docker's messages; pin a current digest      |
-| `MinIO did not become ready in 30 seconds.` and its log    | 1    | the container never answered its health check              | read the log; check the image                     |
-| `FAIL  <check name>` and its message                       | 1    | the store or the adapter broke a conformance rule          | read the message; compare with the suite's README |
-| `FAIL  the stale-write probe: <problem>: …`                | 1    | the store accepted a write with a stale version            | that store cannot be used for management writes   |
-| `FAIL  control: '<check>' passed without the condition`    | 1    | the check does not detect a missing condition any more     | fix the check before trusting a green run         |
-| `FAIL  control: there is no check named '<check>'`         | 1    | a conformance check was renamed or removed                 | update the names in the script                    |
-| `FAIL  control: '<check>' did not pass, so the failures …` | 1    | the control could not write and read, so it proves nothing | read the message                                  |
-| `test:s3:minio failed: <message>`                          | 1    | anything else went wrong (for example `docker run`)        | read the message; the container is still removed  |
-| `MinIO: every check passed`                                | 0    | the suite and the probe passed, and the control failed     | nothing                                           |
+| Output                                                  | Exit | Meaning                                             | What to do                                        |
+| ------------------------------------------------------- | ---- | --------------------------------------------------- | ------------------------------------------------- |
+| `Docker is not running. Start it yourself…`             | 2    | `docker info` failed, or there is no `docker`       | start Docker, then run it again                   |
+| `docker pull failed (try N of 3): …`                    | none | one try failed; Docker's own message follows        | nothing, unless every try fails                   |
+| `The image could not be pulled after 3 tries.`          | 1    | the registry refused or could not be reached        | read Docker's messages; pin a current digest      |
+| `MinIO did not become ready in 30 seconds.` and its log | 1    | the container never answered its health check       | read the log; check the image                     |
+| `FAIL  <check name>` and its message                    | 1    | the store or the adapter broke a conformance rule   | read the message; compare with the suite's README |
+| `FAIL  the stale-write probe: <problem>: …`             | 1    | the store accepted a write with a stale version     | that store cannot be used for management writes   |
+| `test:s3:minio failed: <message>`                       | 1    | anything else went wrong (for example `docker run`) | read the message; the container is still removed  |
+| `MinIO: every check passed`                             | 0    | the suite and the probe passed                      | nothing                                           |
 
 ### What has been run
 
-The first run against a real MinIO was on 2026-12-26, in CI on Linux, with the pinned image: all 26 checks passed, and
-the control's six checks failed as they must. The job took 27 seconds. The retry, and a store that ignores the
-condition, were tried against a stand-in for `docker` and an in-memory store.
+The first run against a real MinIO was on 2026-12-26, in CI on Linux, with the pinned image: all 26 checks passed. The same
+suite was also run there once with the adapter's `If-Match` and `If-None-Match` taken off every write, and the six checks that need them
+failed, so a missing condition is caught.

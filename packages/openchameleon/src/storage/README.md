@@ -344,8 +344,8 @@ a method. A body the store refuses for its size is `tooLarge`, as the rule for `
 instance document is `<dir>/<name>.json`. It is for local development, tests, and a document shipped
 with a deploy. It is **one machine only**, on Linux, macOS or Windows: it relies on the operating system letting exactly one
 process create a file exclusively, and that is not reliable on network file systems such as NFS. For
-anything shared between machines use a bucket. CI runs its tests on all three; those about
-permission bits, device files and the `O_NOFOLLOW` flag run on Linux and macOS only.
+anything shared between machines use a bucket. CI runs its tests on Linux and Windows; those about
+permission bits, device files and the `O_NOFOLLOW` flag are skipped on Windows.
 
 ```ts
 import { file } from 'openchameleon'

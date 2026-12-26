@@ -2,9 +2,9 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
+**Status:** `ci.yml`, `adapters.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
 Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the pull request text check, the
-code-scanning workflow and the release workflow.
+storage adapter checks, the code-scanning workflow and the release workflow.
 
 ## Table of contents
 
@@ -16,8 +16,7 @@ code-scanning workflow and the release workflow.
 - [The other jobs of ci.yml](#the-other-jobs-of-ciyml)
   - [dependency audit](#dependency-audit)
   - [consumer install](#consumer-install)
-  - [platforms](#platforms)
-  - [s3 conformance](#s3-conformance)
+- [adapters.yml](#adaptersyml)
 - [pr-text.yml](#pr-textyml)
 - [Required checks](#required-checks)
 - [codeql.yml](#codeqlyml)
@@ -31,8 +30,9 @@ code-scanning workflow and the release workflow.
 
 ## What runs
 
-`ci.yml` has five jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
-26); `dependency audit (prod, high)`, `consumer install`, `platforms` and `s3 conformance (MinIO)` are described below, and [`pr-text.yml`](#pr-textyml) is a workflow of its own. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
+`ci.yml` has three jobs. `build & test` runs once per Node.js line the library supports (today 22, 24 and
+26); `dependency audit (prod, high)` and `consumer install` are described below. [`adapters.yml`](#adaptersyml) and [`pr-text.yml`](#pr-textyml) are workflows of their own. A new push does not cancel
+the run of the one before: a cancelled run is reported as unsuccessful, and the minutes it would save are free here. Each `build & test` run installs pnpm at the exact version `packageManager` pins in `package.json`, into the
 job's own temporary folder, then installs dependencies from the lockfile and runs the gates.
 
 ```text
@@ -94,12 +94,11 @@ that mapping first.
 
 - **A new gate** goes into `scripts.check` in `package.json` and into `ci.yml` in the same change, so
   `pnpm check` and CI never drift apart.
-- **A new job** runs on `ubuntu-latest` (only `platforms` runs elsewhere), has a `timeout-minutes` and a `permissions` block of its own (`contents: read`
-  unless it must write); never a self-hosted runner. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and `pr-text.yml`
-  and fails on a job without them or with a write scope, and, in every workflow, on an action that is not pinned.
+- **A new job** runs on `ubuntu-latest` (only `windows` runs elsewhere; GitHub has too few macOS machines for a job that every pull request waits for), has a `timeout-minutes` and holds a read-only token; never a self-hosted runner.
+  `tests/scripts/ci-workflow.test.mjs` fails on a job without them, on a secret or an expression where neither belongs, and on an action that is not pinned.
 - **Release jobs** run on GitHub-hosted runners only, each with a comment saying why (see [release.yml](#releaseyml)).
 - **Every `uses:` is pinned** to a full 40-character commit SHA with a `# vX.Y.Z` comment, in every
-  workflow (`tests/scripts/ci-workflow.test.mjs` checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
+  workflow (the same test checks it, and that one action has one commit everywhere). To bump one: resolve the tag read-only (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`,
   following an annotated tag to its commit with `git/tags/<sha>`), pick a release at least two weeks
   old, change SHA and comment together.
 - **Lint a workflow change** with [actionlint](https://github.com/rhysd/actionlint) before pushing:
@@ -110,10 +109,9 @@ that mapping first.
 
 ## The other jobs of ci.yml
 
-All run on every pull request and every push, beside `build & test`, each with `contents: read` and nothing else, no
-secret, no cache and no stored checkout credential. None is part of `pnpm check`: `dependency audit` needs the network
-and its verdict changes with no commit, `consumer install` needs the npm registry, `platforms` needs the other operating
-systems and `s3 conformance` needs Docker.
+Both run on every pull request and every push, beside `build & test`, each with `contents: read` and nothing else, no
+secret, no cache and no stored checkout credential. Neither is part of `pnpm check`: `dependency audit` needs the network
+and its verdict changes with no commit, and `consumer install` needs the npm registry.
 
 ```text
 Figure — the jobs of one ci.yml run (expected)
@@ -121,11 +119,7 @@ Figure — the jobs of one ci.yml run (expected)
  pull request or push to main
    ├─ build & test (node 22 | 24 | 26)   the gates of `pnpm check`
    ├─ dependency audit (prod, high)      checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► audit-release.mjs --level=high
-   ├─ consumer install (node 22 | 24 | 22.0.0)
-   │                                     checkout ─► Node ─► pnpm ─► install ─► build ─► [22.0.0] ─► install-check.mjs .
-   ├─ platforms (macos | windows)        checkout ─► Node 24 ─► pnpm ─► install ─► build ─► smoke.mjs
-   │                                     ─► install-check.mjs . ─► the file adapter's tests
-   └─ s3 conformance (MinIO)             checkout ─► Node (.nvmrc) ─► pnpm ─► install ─► build ─► minio-conformance.mjs
+   └─ consumer install (node 22 | 24)    checkout ─► Node ─► pnpm ─► install ─► build ─► [Node 22.0.0] ─► install-check.mjs .
 ```
 
 ### dependency audit
@@ -141,11 +135,9 @@ call three times before it refuses. A red run means a new advisory that reaches 
 
 ### consumer install
 
-Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .` on Node 22, 24 and 22.0.0. The last is the
-oldest version the packages' `engines` (`>=22`) admits, where the other legs run the newest of a line. The build tools do
-not run on 22.0.0 (`tsup` stops with `ERR_REQUIRE_ESM`), so that leg installs and builds on a current 22, switches Node,
-and only then packs, installs and loads. It shows the tarballs install, load and print their help there; it does not run
-the test suite on 22.0.0. The script packs each package
+Runs `pnpm -r run build`, then `node scripts/scan/install-check.mjs .`, on Node 22 and 24. The first installs and loads the
+packages on 22.0.0, the oldest version their `engines` (`>=22`) admits. The build tools do not run there (`tsup` stops with
+`ERR_REQUIRE_ESM`), so that leg builds on a current 22 and then switches Node. It does not run the test suite on 22.0.0. The script packs each package
 with `pnpm pack` (the way `release.yml` packs them, so each `workspace:` range becomes the exact version), installs the
 tarballs with npm into a clean temporary folder outside the checkout, loads every `exports` entry under `import` and
 `require`, and runs each `bin` with `--help` (it must exit 0 and print something). A range left unrewritten in a packed
@@ -155,31 +147,30 @@ the install runs with `--ignore-scripts` (no dependency's install script runs), 
 read or written. A failure names the package and the entry; the messages are in
 [`scripts/scan/README.md`](../../scripts/scan/README.md#errors-and-what-a-user-sees).
 
-### platforms
+## adapters.yml
 
-The built packages on macOS and Windows, on Node 24: `pnpm -r run build`, `scripts/smoke.mjs`,
-`scripts/scan/install-check.mjs` and the two test files of the file adapter, which is the part of the library that touches
-the file system. The other tests run on Linux only. The steps use `bash` on both systems, and `.gitattributes` checks
-every text file out with LF, so a Windows checkout holds the same bytes.
+The two storage adapters where they really run. It runs only on a pull request that changes a package (Markdown aside),
+the lockfile or the workflow, and by hand (`workflow_dispatch`): both jobs need something from outside, a Windows machine or an image from
+another registry, and a failure there must not hold up a change that cannot affect them. Neither is a required check, because a required
+check that does not run blocks the merge.
 
-The file adapter's tests then run again on Node 22.12.0, the oldest the test runner supports, because what Windows reports
-about a file has changed between Node versions. On Windows the tests that take away a POSIX permission or use `/dev/null` are
-skipped by a condition stated in the test file, and so is the one about a flag Windows does not have (`O_NOFOLLOW`). Tests that
-make a symbolic link are skipped only where the process may not make one. The test runner prints the count. The file adapter is documented to work on Windows
-([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so a failure of its other tests there
-is a fault in the library, not a reason to skip the test quietly.
+```text
+Figure — one adapters.yml run (expected)
 
-| A failure in                | Meaning                                                                                  |
-| --------------------------- | ---------------------------------------------------------------------------------------- |
-| build, smoke, install check | a published package does not build, load or install on that system                       |
-| the file adapter's tests    | the adapter behaves differently there; read the failing test before changing the adapter |
+ pull request that changes a package
+   ├─ windows                    install ─► build ─► smoke ─► install-check.mjs . ─► the file adapter's tests
+   └─ s3 conformance (MinIO)     install ─► build ─► minio-conformance.mjs
+```
 
-### s3 conformance
+**`windows`** shows that the packages build, load and install there, and runs the file adapter's two test files, the part of
+the library that touches the file system. Tests that take away a POSIX permission, use `/dev/null` or need the
+`O_NOFOLLOW` flag are skipped by a condition stated in the test file. The adapter is documented to work on Windows
+([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so another failure there is a fault in
+the library. `.gitattributes` checks every text file out with LF, so a Windows checkout holds the same bytes.
 
-Runs `node packages/s3/scripts/minio-conformance.mjs` after the build: the adapter conformance suite and the stale-write
-probe against a MinIO in Docker, pinned by digest, then a control with the adapter's write condition removed, which must
-fail. The image is pulled with three tries and kept in no cache. What each line means is in
-[`packages/s3/scripts/README.md`](../../packages/s3/scripts/README.md).
+**`s3 conformance (MinIO)`** runs the adapter conformance suite and the stale-write probe against a MinIO in Docker, pinned by
+digest. What each line means is in [`packages/s3/scripts/README.md`](../../packages/s3/scripts/README.md). If the image can no
+longer be pulled, pin the current one there.
 
 ## pr-text.yml
 
@@ -218,15 +209,8 @@ Figure — one pr-text run (expected)
 
 ## Required checks
 
-The jobs above are checks, but whether one blocks a merge is a repository setting, not something a workflow can say.
-[`CONTRIBUTING.md`](../../CONTRIBUTING.md#merging) lists the ones a merge needs today. These report and do not gate until a
-maintainer adds them to `main`'s branch protection, by exactly these names:
-
-- `consumer install (node 22.0.0)`
-- `platforms (windows-latest)`
-- `s3 conformance (MinIO)`
-- `platforms (macos-latest)`: think twice before requiring this one. GitHub has few macOS machines, and a job that gets none
-  in 15 minutes is cancelled, which would hold up a merge for no fault of the change.
+Whether a check blocks a merge is a repository setting, not something a workflow can say.
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#merging) lists the ones a merge needs.
 
 ## codeql.yml
 
@@ -251,8 +235,6 @@ Figure — one CodeQL run (expected)
   default query suite, over everything except the test suites (`tests/` and `packages/*/tests/`, listed under `paths-ignore` in
   the `config` input of the `init` step): they ship nowhere, and their stubs and fixtures are written to look like the inputs the
   queries warn about. The scripts under `scripts/` run in CI and are analysed.
-- **Concurrency:** one run per workflow, event and ref; a newer run cancels an older one on a pull request branch and never on
-  `main`.
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
   SHA with its version in a comment. Both `codeql-action` steps must move together.
 - **Tested:** `tests/scripts/codeql-dependabot.test.mjs` asserts the triggers, that only the `analyze` job holds

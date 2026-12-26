@@ -141,8 +141,8 @@ declined with the reason.
 
 ## Merging
 
-More jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (on Node 22, 24 and 22.0.0, the
-oldest version `engines` admits), `platforms` (macOS and Windows), `s3 conformance (MinIO)` and `pull request text`. To run
+More jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (Node 22.0.0, the oldest version
+`engines` admits, and 24) and `pull request text`. A pull request that changes a package also gets `windows` and `s3 conformance (MinIO)`. To run
 the S3 one yourself, start Docker and run `pnpm test:s3:minio`; it is not part of `pnpm check`. The `pull request text` check reads the pull request's title, description, branch name and each commit's message, author
 and committer, and fails on a credential, a local path, a private reference, an email address (a GitHub noreply address is
 fine) or a private name; editing the title or description re-runs it, and a hit names the rule and the place, never the text.
