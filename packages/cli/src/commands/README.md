@@ -49,6 +49,7 @@ src/
    ├─ --help / --version ───────── print (JSON with --json), exit 0
    ├─ findCommand(word) ────────── unknown (delete-instance too) ──► UsageError (64)
    ├─ checkArguments ───────────── wrong count, --label on a command other than update, --state or --search on a command other than show, or a flag of import on any other command ──► UsageError (64)
+   ├─ checkDefaultFlags ────────── --default on a command that checks nothing, --defaults on one that takes --default ──► UsageError (64)
    ├─ command.run(context) ─────► { json, text, exitCode? }
    │     context.storage() ─ once ─► resolveTarget ─► warnings to stderr ─► io.storage(target) or createStorage(target)
    └─ print text (or json) on stdout, return exitCode ?? 0
@@ -95,6 +96,27 @@ src/
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
   the one thing it cannot know, and the result says so. No config file, no real store.
 
+## Checking against the code's default
+
+`--default <file.json>` (on `validate`, `create`, `update`, `explain`) holds the value the code passes to
+`getInstance` as `default`. No rule is written here: `default-check.ts` opens the library's own runtime
+instance with that default on a `scratchStore`, and the library accepts or refuses, exactly as a server does.
+
+```text
+ --default file ─► readDefault ─► onServer(name, { default }) on a throwaway store
+   validate           createExperiment with the file's arms, on an empty store
+   create, update     the change itself, rehearsed on a copy of the stored document, before any question
+                      or write, with --yes too
+   explain            getVariation: null where the accept-all instance gave an arm means "refused"
+        │
+        └─ INVALID_PAYLOAD ─► shape-mismatch.ts words it: arm, locale, path, two kinds (import words its own the same way)
+```
+
+The library's refusal carries no place, so `shape-mismatch.ts` finds it for the message only. A payload is
+written without a check when no `--default` is given; `create`, and an `update` that changes a payload, then say so once on
+standard error (`noteUnchecked`). `explain` asks for no locale, so it does not report a dropped locale. Code
+with its own `validate` cannot be checked from the command line.
+
 - **The write commands** share one shape, in `change.ts`:
 
 ```text
@@ -105,6 +127,7 @@ src/
            │     OpenChameleon.manage(instance, { storage: pinned view }).readExperiments()   replays that copy: experiments + V
            │     handle = OpenChameleon.manage(instance, { storage: real store })             the handle every write goes through
            ├─ plan(experiments) ── Plan { summary, differences[{field,before,after}], confirm: reason | null }; locate() gives NotFoundError (3)
+           ├─ a `check` (update --default): rehearse on a server instance with the default, --yes or not
            ├─ no yes needed (confirm null) or --yes ──────────────► call(handle, { operator, expectedVersion: V })
            ├─ a yes is needed:
            │     rehearse: call(handle) on a scratch store seeded with the copy ── the library's own refusal is thrown here, exit 1, no question
@@ -199,7 +222,7 @@ wrong shape, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--j
 `DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
 produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
 or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a
-wrong argument count, `--label`, `--state`, `--search` or a flag of `import` on a command other than the one that takes it, `update` with neither a file nor
+wrong argument count, `--label`, `--state`, `--search`, `--default` or a flag of `import` on a command other than the one that takes it, `--default` on an `update` that changes no payload, `update` with neither a file nor
 `--label` or with both, an unreadable file or config). In `--json` an error is
 `{ "error": { code, message, exitCode, change? } }`; `change` is present only for a refused
 confirmation.
@@ -220,7 +243,7 @@ every command that needs a yes and every one that does not), `tests/commands/con
 writers: the second exits 2), `tests/commands/rival.test.ts` (a change that lands after the read or while the
 question is open: asked again in a terminal, exit 2 otherwise, nothing applied unseen),
 `tests/commands/diff.test.ts` (the diff of a large value), `tests/commands/rival-after-check.test.ts` (a change that lands after the answer: the write is refused and the question asked again), `tests/pinned-store.test.ts` (the replay),
-`tests/usage.test.ts` (help columns), `tests/commands/operator-and-prefix.test.ts` (`--operator` in every
+`tests/commands/default-check.test.ts` (`--default`: fits, an arm and a locale that do not, nothing written, the note, the wrong flag), `tests/usage.test.ts` (help columns), `tests/commands/operator-and-prefix.test.ts` (`--operator` in every
 history, every write under the prefix), `tests/commands/operator-environment.test.ts` (the environment variable and
 the line for a write that names nobody), `tests/commands/explain.test.ts`, `tests/prompt.test.ts` (the terminal question), `tests/bin.test.ts` (the executable bundled and run as a child process against a local
 server that speaks S3, one test per exit code, and the write commands conditional-writing to the local server, including `init` on a

@@ -18,6 +18,8 @@ export interface Flags {
   readonly state?: string
   /** `show` only: keep the experiments whose name or label contains this text. */
   readonly search?: string
+  /** `validate`, `create`, `update` and `explain`: the value the code passes as `default`. */
+  readonly default?: string
   /** `import` only. */
   readonly apply: boolean
   readonly fromBucket?: string
@@ -56,6 +58,7 @@ const OPTIONS = {
   label: { type: 'string' },
   state: { type: 'string' },
   search: { type: 'string' },
+  default: { type: 'string' },
   apply: { type: 'boolean' },
   'from-bucket': { type: 'string' },
   'from-prefix': { type: 'string' },
@@ -82,6 +85,7 @@ const NEEDS_VALUE = [
   'from-region',
   'from-endpoint',
   'from-dir',
+  'default',
   'defaults',
   'map',
   'check-ids',
@@ -140,6 +144,7 @@ export function parseArguments(argv: readonly string[]): Parsed {
     ...(values.label === undefined ? {} : { label: values.label }),
     ...(values.state === undefined ? {} : { state: values.state }),
     ...(values.search === undefined ? {} : { search: values.search }),
+    ...(values.default === undefined ? {} : { default: values.default }),
     apply: values.apply === true,
     ...(values['from-bucket'] === undefined ? {} : { fromBucket: values['from-bucket'] }),
     ...(values['from-prefix'] === undefined ? {} : { fromPrefix: values['from-prefix'] }),

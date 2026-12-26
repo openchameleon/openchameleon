@@ -89,34 +89,34 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 
 ## The files
 
-| File                | Does                                                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `source.ts`         | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file) |
-| `s3-source.ts`      | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes    |
-| `old-json.ts`       | one old file as parsed JSON or why not; the root index's `activeInstances`; `isTree`                             |
-| `read-old.ts`       | `readOldStore`: every instance, and every one that should be there and is not                                    |
-| `old-format.ts`     | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked      |
-| `keys.ts`           | `toKey` and `uniqueKey`: the one key rule                                                                        |
-| `locale-tag.ts`     | a tag in the form the library matches on (`_` read as `-`)                                                       |
-| `translations.ts`   | `overlayFor`: the smallest overlay that gives a served payload again                                             |
-| `history-plan.ts`   | `planHistory`: the entries and times of an imported experiment's history, and what was not carried               |
-| `counts.ts`         | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                    |
-| `convert.ts`        | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance           |
-| `build.ts`          | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                 |
-| `shape-mismatch.ts` | the first place a payload leaves the default's shape: a path and two kinds, never a value                        |
-| `skips.ts`          | `skipsOf`: what `--skip` names, whole instances and single records; a value that names nothing is a usage error  |
-| `plan.ts`           | `plan`: one instance worked out (document, blockers, what to prove); reads the target, writes nothing            |
-| `plan-run.ts`       | `planRun`: every instance planned before the first write, and every old live experiment accounted for            |
-| `target.ts`         | `readExisting`: the document the target already has                                                              |
-| `write.ts`          | `writeAll`: the writes, with a compare-and-set and up to three tries; store failures and their exit codes        |
-| `outcome.ts`        | `exitCodeOf`: the one exit rule, for a dry run and `--apply`                                                     |
-| `advice.ts`         | the `do:` text of each reason, with the flag to paste                                                            |
-| `old-live.ts`       | the proof's old side: what each instance served, from the old JSON alone                                         |
-| `old-assign.ts`     | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library    |
-| `verify.ts`         | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy               |
-| `silent.ts`         | a logger that says nothing, for libraries opened on throwaway copies                                             |
-| `report.ts`         | the report types, `summaryOf` and `reportText`                                                                   |
-| `map.ts`            | `reserveMap` and `writeMap`: the map of old names to new, `.json` and `.csv`                                     |
+| File                   | Does                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `source.ts`            | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file) |
+| `s3-source.ts`         | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes    |
+| `old-json.ts`          | one old file as parsed JSON or why not; the root index's `activeInstances`; `isTree`                             |
+| `read-old.ts`          | `readOldStore`: every instance, and every one that should be there and is not                                    |
+| `old-format.ts`        | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked      |
+| `keys.ts`              | `toKey` and `uniqueKey`: the one key rule                                                                        |
+| `locale-tag.ts`        | a tag in the form the library matches on (`_` read as `-`)                                                       |
+| `../shape-mismatch.ts` | the first place a payload leaves the default's shape, in words with no value (shared with `--default`)           |
+| `translations.ts`      | `overlayFor`: the smallest overlay that gives a served payload again                                             |
+| `history-plan.ts`      | `planHistory`: the entries and times of an imported experiment's history, and what was not carried               |
+| `counts.ts`            | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                    |
+| `convert.ts`           | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance           |
+| `build.ts`             | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                 |
+| `skips.ts`             | `skipsOf`: what `--skip` names, whole instances and single records; a value that names nothing is a usage error  |
+| `plan.ts`              | `plan`: one instance worked out (document, blockers, what to prove); reads the target, writes nothing            |
+| `plan-run.ts`          | `planRun`: every instance planned before the first write, and every old live experiment accounted for            |
+| `target.ts`            | `readExisting`: the document the target already has                                                              |
+| `write.ts`             | `writeAll`: the writes, with a compare-and-set and up to three tries; store failures and their exit codes        |
+| `outcome.ts`           | `exitCodeOf`: the one exit rule, for a dry run and `--apply`                                                     |
+| `advice.ts`            | the `do:` text of each reason, with the flag to paste                                                            |
+| `old-live.ts`          | the proof's old side: what each instance served, from the old JSON alone                                         |
+| `old-assign.ts`        | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library    |
+| `verify.ts`            | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy               |
+| `silent.ts`            | a logger that says nothing, for libraries opened on throwaway copies                                             |
+| `report.ts`            | the report types, `summaryOf` and `reportText`                                                                   |
+| `map.ts`               | `reserveMap` and `writeMap`: the map of old names to new, `.json` and `.csv`                                     |
 
 ## The proof
 

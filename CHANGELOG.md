@@ -30,6 +30,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Added
 
+- `--default <file.json>` on `openchameleon validate`, `create`, `update` and `explain`: give the value your code passes to `getInstance` as `default`, and a payload a server would refuse is reported before it is written (exit 1, naming the arm, locale, path and kinds, never a value); `explain` says when the user would get the default. Without the flag, `create`, and an `update` that changes a payload, now write one line on standard error saying the payload was not checked. See [Checking against your code's default](https://github.com/openchameleon/openchameleon/blob/main/packages/cli/README.md#checking-against-your-codes-default).
 - A [code map](https://github.com/openchameleon/openchameleon/blob/main/guide/code-map.md): every folder and source file, and where to look for a task. The library README's first example now runs as pasted, with no bucket, and shows its output.
 - A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
@@ -46,6 +47,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Fixed
 
 - **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
+- `openchameleon update` no longer writes a change and then ends with an unexpected error, when a long payload loses a key named like a built-in method (`toString`).
 - A refused state change reads "cannot activate an experiment that is live"; it used to say "a activate is not allowed". The error codes are the same.
 - A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.

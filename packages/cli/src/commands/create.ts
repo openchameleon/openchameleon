@@ -1,6 +1,16 @@
+import type { ManagementHandle, WriteOptions } from 'openchameleon'
+import { readDefault } from '../default-check.js'
 import { readExperimentFile } from '../experiment-file.js'
 import type { Command } from './command.js'
-import { noteUnnamed, snapshotOf, writeOptions, writeResult, type Plan } from './change.js'
+import {
+  noteUnchecked,
+  noteUnnamed,
+  rehearse,
+  snapshotOf,
+  writeOptions,
+  writeResult,
+  type Plan,
+} from './change.js'
 
 export const create: Command = {
   name: 'create',
@@ -10,22 +20,30 @@ export const create: Command = {
   async run(context) {
     const [instance, path] = context.args as [string, string]
     const file = await readExperimentFile(context.io.cwd, path)
-    const { handle, version } = await snapshotOf(context, instance)
-    const created = await handle.createExperiment(
-      {
-        name: file.name,
-        ...(file.label === undefined ? {} : { label: file.label }),
-        ...(file.unit === undefined ? {} : { unit: file.unit }),
-      },
-      file.control,
-      file.variations,
-      file.splits,
-      {
-        ...writeOptions(context, version),
-        ...(file.continueFrom === undefined ? {} : { continueFrom: file.continueFrom }),
-      },
-    )
+    const defaultValue = await readDefault(context.io.cwd, context.flags.default)
+    const snapshot = await snapshotOf(context, instance)
+    const call = (handle: ManagementHandle, options: WriteOptions) =>
+      handle.createExperiment(
+        {
+          name: file.name,
+          ...(file.label === undefined ? {} : { label: file.label }),
+          ...(file.unit === undefined ? {} : { unit: file.unit }),
+        },
+        file.control,
+        file.variations,
+        file.splits,
+        {
+          ...options,
+          ...(file.continueFrom === undefined ? {} : { continueFrom: file.continueFrom }),
+        },
+      )
+    if (defaultValue !== undefined) {
+      const check = { defaultValue, arms: [file.control, ...file.variations] }
+      await rehearse(context, snapshot, instance, { call, check })
+    }
+    const created = await call(snapshot.handle, writeOptions(context, snapshot.version))
     noteUnnamed(context)
+    if (defaultValue === undefined) noteUnchecked(context)
     // A new experiment is a draft: it affects nobody until it is activated, so it asks for no yes.
     const plan: Plan = {
       summary: `create '${file.name}' in '${instance}'`,

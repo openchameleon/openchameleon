@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
+import { FAKE_BUCKET, harness, type Harness, UNCHECKED } from '../helpers/harness.js'
 import { seedPaywall, stored } from '../helpers/seed.js'
 
 let h: Harness
@@ -77,6 +77,10 @@ describe('a prompt that is refused', () => {
   })
 })
 
+/** \`update\` with a file writes payloads, so without \`--default\` it says they were not checked. */
+const unchecked = (args: readonly string[]): string =>
+  args[0] === 'update' && !args.includes('--label') ? UNCHECKED : ''
+
 describe('--yes', () => {
   it.each(NEEDS_A_YES)('skips the prompt for %s', async (...args) => {
     // Activating needs the live experiment stopped first; the rest run against the seeded instance.
@@ -85,7 +89,7 @@ describe('--yes', () => {
     const out = await h.run(...args, '--yes', '--operator', 'alice')
     expect(out.code).toBe(0)
     expect(questions).toEqual([])
-    expect(out.stderr).toBe('')
+    expect(out.stderr).toBe(unchecked(args))
   })
 })
 
@@ -109,7 +113,7 @@ describe('no terminal and no --yes', () => {
   it.each(NEEDS_NO_YES)('%s needs no yes and goes ahead', async (...args) => {
     const out = await h.run(...args, '--operator', 'alice')
     expect(out.code).toBe(0)
-    expect(out.stderr).toBe('')
+    expect(out.stderr).toBe(unchecked(args))
   })
 })
 

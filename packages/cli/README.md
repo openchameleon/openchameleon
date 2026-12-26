@@ -102,7 +102,8 @@ lives:
 Global options: `--config <path>`, `--env <name>`, `--bucket <name>`, `--endpoint <url>`,
 `--prefix <path>`, `--operator <name>`, `--yes`, `--json`, `-h`/`--help` and `-v`/`--version`; and
 `--label <text>`, which only `update` takes, `--state <state>` and `--search <text>`, which only `show` takes
-([below](#show)), and the flags only `import` takes
+([below](#show)), `--default <file.json>`, which `validate`, `create`, `update` and `explain` take
+([below](#checking-against-your-codes-default)), and the flags only `import` takes
 ([below](#importing-an-aws-chameleon-bucket)). `--operator` is the name recorded in an experiment's
 history by every command that changes one ([below](#who-made-a-change)), and `--yes` skips the confirmation of a change that needs
 one; the read commands accept both and ignore them.
@@ -233,6 +234,38 @@ document once, so everything it prints comes from one version.
 An instance with no document exits with code 3. An instance name must be 1 to 64 characters of
 lowercase letters, digits, `_` and `-`.
 
+### Checking against your code's default
+
+A server refuses a stored payload that does not have the shape of the `default` your code passes to
+`getInstance`, and the user gets the default. The command line does not see your code, so give it that
+value as a JSON file, holding exactly what the code passes, one instance to a file:
+
+```json
+{ "layout": "classic" }
+```
+
+In `wrong.json` the arm `slideshow` has the number `3` for `layout`; in `wrong-es.json` its `es` overlay has a list
+there.
+
+```sh
+$ openchameleon validate wrong.json --default default.json
+error: arm 'slideshow' does not match the shape of the default: at 'layout' the default has text and the payload has a number. Nothing was written (INVALID_PAYLOAD)
+
+$ openchameleon validate wrong-es.json --default default.json
+error: arm 'slideshow' locale es does not match the shape of the default: at 'layout' the default has text and the payload has an array. Nothing was written (INVALID_PAYLOAD)
+```
+
+`validate`, `create` and `update` with a file exit 1 and write nothing. The library's own check decides,
+on a copy in memory; the message names the arm, the locale if any, the path and the two kinds, never a value.
+`update` checks the arms its file holds, not the ones it leaves as they are. Without the flag, `create`, and an `update` that
+changes a payload, write as asked and say on standard error
+`note: the payload was not checked against your code's default: give --default <file.json>`.
+If your code passes its own `validate` function to `getInstance`, the command line cannot run it, so it cannot
+check your payloads.
+
+`import` takes `--defaults` instead, one file for many instances
+([below](#the-defaults-file)); either flag in the other's place is wrong usage (64).
+
 ### explain
 
 Which arm does this id get, and why? `explain` answers with the library's own `getVariation` on a copy of the
@@ -254,6 +287,26 @@ experiment   paywall-2026, live since 2026-11-02 10:00 UTC
 split        control 50 %, slideshow 50 %
 arm          none: the library refuses this id (empty, over 256 bytes or not well-formed text), so the user gets the default
 ```
+
+With [`--default`](#checking-against-your-codes-default), the last line says what a server with that default does:
+
+```sh
+$ openchameleon explain paywall user-42 --default default.json
+experiment   paywall-2026, live since 2026-12-26 05:16 UTC
+split        control 50 %, slideshow 50 %
+arm          control
+refused      a server does not serve this experiment, so the user gets the default: arm 'slideshow' does not match the shape of the default: at 'layout' the default has text and the payload has a number
+
+$ openchameleon explain checkout2 user-42 --default default.json
+experiment   paywall-2026, live since 2026-12-26 05:16 UTC
+split        control 50 %, slideshow 50 %
+arm          slideshow
+checked      a server serves this arm with this default (locales are not looked at)
+```
+
+One arm that does not fit stops the whole experiment, so the arm named may not be the one at fault. A locale
+that does not fit only makes a server drop that language; `explain` takes no locale, so check locales with
+`validate`, `create` or `update`.
 
 ```sh
 $ openchameleon explain paywall user-42 --json --env production
@@ -283,11 +336,12 @@ $ openchameleon explain paywall user-42 --json --env production
 | `ASSIGNED`           | the id is in `variation`                                        | 0    |
 | `NO_LIVE_EXPERIMENT` | nothing is live: the user gets the default                      | 0    |
 | `INVALID_ID`         | the library refuses the id, live experiment or not: the default | 1    |
+| `INVALID_PAYLOAD`    | with `--default`, a server refuses a payload: the default       | 1    |
 
 An instance with no document exits 3, as for `show`. The payload is never printed. The id is not printed when
-it is given as the id; an instance name is. A server can
+it is given as the id; an instance name is. Without `--default` a server can
 still serve the default for the arm named here: it does so when the payload does not fit the default in your
-code, which the CLI does not have. The id is taken as text. Code that passes a number gets the same arm as its
+code. The id is taken as text. Code that passes a number gets the same arm as its
 digits, except for a number that is not a whole number up to 9,007,199,254,740,991 in size: servers refuse that
 one, and `explain` cannot tell. An id that starts with `-` goes after `--`
 (`openchameleon explain paywall --env production -- -user`); without the `--` it reads as an unknown option,
@@ -332,9 +386,9 @@ up to 100, and are required unless the file has `continueFrom`. A file with `con
 out: the split is copied from the earlier experiment, and giving both is refused
 (`CONTINUE_FROM_MISMATCH`). A field it does not know is refused.
 
-Two things it cannot check, and says so on every run: a payload's shape (the default or the
-`validate` function lives in your app's code, which the CLI does not have), and, when the file has
-`continueFrom`, that the arm names and unit match the earlier experiment (that experiment lives in
+Two things it cannot check, and says so: a payload's shape, unless you give
+[`--default`](#checking-against-your-codes-default) (the default or the `validate` function lives in your
+app's code), and, when the file has `continueFrom`, that the arm names and unit match the earlier experiment (that experiment lives in
 an instance `validate` is not given; `create` compares them there). A file you write in YAML can be
 converted first: `yq -o json experiment.yml > experiment.json`.
 
@@ -385,7 +439,7 @@ conditional writes; a store that refuses access or cannot be reached exits 4 wit
 ### create
 
 ```sh
-$ openchameleon create paywall experiment.json --env production --operator alice
+$ openchameleon create paywall experiment.json --env production --operator alice --default default.json
 create 'paywall-2026' in 'paywall': done
   experiment: null -> {"name":"paywall-2026","state":"draft","splits":[50,50],"arms":["control","slideshow"]}
 ```
@@ -398,7 +452,7 @@ the first `create`.
 ### update
 
 ```sh
-$ openchameleon update paywall paywall-2026 fix.json --env production --yes
+$ openchameleon update paywall paywall-2026 fix.json --env production --yes --default default.json
 update 'paywall-2026' in 'paywall': done
   variations.slideshow: {"name":"slideshow","data":{"layout":"slideshow"},"locales":{}} -> {"name":"slideshow","data":{"layout":"carousel"},"locales":{}}
   the experiment is live: users get the change as servers refresh, and it adds a revision
@@ -951,7 +1005,7 @@ value and never carries a raw one.
 | Code | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | success                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 1    | refused: the input broke a rule (an id `explain` cannot bucket; `ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit, or a write would pass 500,000 payload values across locales), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                                                                                       |
+| 1    | refused: the input broke a rule (an id `explain` cannot bucket; a payload that does not fit `--default`; `ValidationError`, including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit, or a write would pass 500,000 payload values across locales), a file that is not valid JSON or has the wrong shape, or a change that needed a yes and did not get one (`CONFIRMATION_REQUIRED`, `DECLINED`)                                              |
 | 2    | a conflict: someone else wrote first (`ConflictError`); only a command that writes can give it. Nothing was applied: run it again                                                                                                                                                                                                                                                                                                                                                                         |
 | 3    | not found (`NotFoundError`): an instance with no document, or an experiment that is not in the instance                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 4    | the store could not be used (`StartupError`, `StorageError`): unreachable (a timeout included), access refused, an answer that is not an S3 listing, a document that is invalid or too large when the command opens the instance (at startup or in `list`, as `INVALID_DOCUMENT`), or an `init` probe the store failed                                                                                                                                                                                    |
