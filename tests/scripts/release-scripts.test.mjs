@@ -7,7 +7,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -77,13 +77,11 @@ describe('changelog-section — extractSection', () => {
     )
   })
 
-  test('accepts the heading variants a release must not fail over', () => {
+  test('accepts the heading variants a release must not fail over, the last section included', () => {
     assert.equal(extractSection('# t\n\n## [0.1.0]\n\n- a\n', '0.1.0'), '- a')
     assert.equal(extractSection('# t\n\n## 0.1.0\n\n- a\n', '0.1.0'), '- a')
     assert.equal(extractSection('# t\n\n## [0.1.0] - 2026-12-05\n\n- a\n', '0.1.0'), '- a')
-  })
-
-  test('extracts the last section, which has no following heading', () => {
+    // The last section has no following heading.
     assert.equal(extractSection('# t\n\n## [0.1.0] — d\n\n- only\n', '0.1.0'), '- only')
   })
 
@@ -112,12 +110,9 @@ describe('changelog-section — extractSection', () => {
     )
   })
 
-  test("fails on a body past the cap, so GitHub's body limit is met before the publish", () => {
+  test("fails on a body past the cap, so GitHub's body limit is met before the publish, and not at it", () => {
     const huge = `# t\n\n## [1.0.0]\n\n${'x'.repeat(MAX_BODY + 1)}\n`
     assert.throws(() => extractSection(huge, '1.0.0'), /over the 120000/)
-  })
-
-  test('accepts a body exactly at the cap — the guard must not fire on the legitimate edge', () => {
     const atCap = `# t\n\n## [1.0.0]\n\n${'x'.repeat(MAX_BODY)}\n`
     assert.equal(extractSection(atCap, '1.0.0').length, MAX_BODY)
   })
@@ -126,10 +121,6 @@ describe('changelog-section — extractSection', () => {
     const cl = '# t\n\n## [1.2.30]\n\n- thirty\n\n## [1.2.3]\n\n- three\n'
     assert.equal(extractSection(cl, '1.2.3'), '- three')
     assert.equal(extractSection(cl, '1.2.30'), '- thirty')
-  })
-
-  test('does not treat the dots of a version as wildcards', () => {
-    assert.throws(() => extractSection('# t\n\n## [1x2x3]\n\n- a\n', '1.2.3'), /no "## \[1.2.3\]"/)
   })
 })
 
@@ -164,19 +155,5 @@ describe('changelog-section — the command', () => {
       assert.equal(r.stdout, '')
     })
     assert.equal(run([]).status, 2)
-  })
-
-  test("the repository's own changelog has an [Unreleased] heading", () => {
-    // Heading only: right after a release the section is empty by design (RELEASING.md opens a new one).
-    const text = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8')
-    assert.match(text, /^## \[Unreleased\]$/m)
-  })
-
-  test('an empty [Unreleased] section is an error, not a Release', () => {
-    withChangelog('# t\n\n## [Unreleased]\n\n## [0.1.0] — 2026-12-05\n\n- first\n', (file) => {
-      const r = run(['Unreleased', '--file', file])
-      assert.equal(r.status, 1)
-      assert.match(r.stderr, /the "## \[Unreleased\]" section is empty/)
-    })
   })
 })

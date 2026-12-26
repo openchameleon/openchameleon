@@ -202,20 +202,18 @@ Figure — who reads the scope file (expected)
                         │
                         ├──► links.py       literal_path_folders       folders whose literal paths must exist
                         ├──► onexposure.py  onexposure_docs, onexposure_doc_patterns, onexposure_excluded
-                        ├──► readmes.py     readme_exempt_prefixes     READMEs under them need no opening
-                        └──► the release test, through `docscope.py --dump` (release_docs)
+                        └──► readmes.py     readme_exempt_prefixes     READMEs under them need no opening
 ```
 
 Every key is a list of strings and every key is optional. An unknown key, a value that is not a list of
 non-empty strings, a bad regular expression, invalid JSON, two tracked files of that name, or a file of that name
 on disk that is not tracked (the search skips `node_modules`, `.git`, `.worktrees`, `dist`, `coverage` and
 `.scratch`) is an error and the check that read it fails (`FAILED`), never a silent default.
-`python3 scripts/checks/docscope.py --dump` prints the validated scope as JSON, which is how the release test
-reads it. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
+`python3 scripts/checks/docscope.py --dump` prints the validated scope as JSON. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
 every README under `notes/` from the opening rule; the same path with no scope file is judged like any README.
 The scope file must be tracked: `git add` it, or an untracked copy is reported as an error.
 
-The doc checks and the release test read tracked files, so they need a git repository: a bare extracted copy fails closed with `not inside a git repository`. A folder copied out of a clone without its `.git` folder needs `git init && git add -A` first.
+The doc checks read tracked files, so they need a git repository: a bare extracted copy fails closed with `not inside a git repository`. A folder copied out of a clone without its `.git` folder needs `git init && git add -A` first.
 
 ## gates.py
 

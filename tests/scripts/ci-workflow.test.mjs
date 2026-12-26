@@ -12,7 +12,7 @@ import { parse } from 'yaml'
 
 const DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows')
 const workflows = readdirSync(DIR)
-  .filter((file) => file.endsWith('.yml'))
+  .filter((file) => /\.ya?ml$/.test(file))
   .map((file) => {
     const raw = readFileSync(join(DIR, file), 'utf8')
     return { file, raw, wf: parse(raw) }
@@ -119,4 +119,10 @@ test('every action is pinned to a full commit id with a version comment, one com
     }
   }
   assert.ok(pinned.size >= 3)
+})
+
+test('Dependabot waits at least 7 days before it proposes a new release, in every ecosystem', () => {
+  const { updates } = parse(readFileSync(join(DIR, '../dependabot.yml'), 'utf8'))
+  assert.ok(updates.length > 0)
+  for (const u of updates) assert.ok(u.cooldown?.['default-days'] >= 7, u['package-ecosystem'])
 })

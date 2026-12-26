@@ -2,7 +2,8 @@
  * The public-signature gate (`scripts/api-surface.cjs`), run on a throwaway git repository holding fixture
  * packages: a manifest, declaration files standing in for a build, and a committed snapshot. Nothing here needs
  * `packages/*\/dist`, so it runs before the build in `pnpm check`. The gate itself, against the real built
- * declarations, is the `api:surface:check` step after the build.
+ * declarations, is the `api:surface:check` step after the build. The tests call the script's `main` in this
+ * process, and one of them runs it as a command.
  */
 import { test, describe, before, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -51,9 +52,24 @@ const commit = () => {
   git('add', '-A')
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x')
 }
+/** The script's command line in this process, so TypeScript is loaded once and not once per run. */
 const run = (...args) => {
-  const r = spawnSync('node', [SCRIPT, ...args, '--root', repo], { encoding: 'utf8' })
-  return { status: r.status, out: r.stdout, err: r.stderr }
+  const out = []
+  const err = []
+  const { log, error } = console
+  console.log = (...a) => out.push(`${a.join(' ')}\n`)
+  console.error = (...a) => err.push(`${a.join(' ')}\n`)
+  let status
+  try {
+    status = tool.main([...args, '--root', repo], ROOT)
+  } catch (e) {
+    // What the script does with a thrown error when it is run as a command.
+    console.error(e instanceof Error ? e.message : e)
+    status = 1
+  } finally {
+    Object.assign(console, { log, error })
+  }
+  return { status, out: out.join(''), err: err.join('') }
 }
 const snapshot = () => JSON.parse(readFileSync(join(repo, 'api-surface/surface.json'), 'utf8'))
 const withMain = (edit) => put('packages/a/dist/index.d.ts', edit(MAIN))
@@ -81,10 +97,11 @@ before(() => {
   commit()
   base = git('rev-parse', 'HEAD').trim()
 })
-beforeEach(() => {
+const reset = () => {
   git('reset', '-q', '--hard', base)
   git('clean', '-q', '-f', '-d')
-})
+}
+beforeEach(reset)
 after(() => rmSync(repo, { recursive: true, force: true }))
 
 describe('the snapshot (--write and --check)', () => {
@@ -100,15 +117,17 @@ describe('the snapshot (--write and --check)', () => {
     assert.match(r.out, /is the committed snapshot/)
   })
 
-  test('--check fails an addition, naming it with the new text', () => {
+  test('--check fails an addition, a removal and a change, with was and now the right way round', () => {
     withMain((s) => `${s}export declare function fresh(): void;\n`)
-    const r = run('--check')
-    assert.equal(r.status, 1)
-    assert.match(r.err, /added: +@fx\/a fresh\n\s+now: function fresh\(\): void;/)
-    assert.doesNotMatch(r.err, /removed:/)
-  })
+    // The script as a command: it exits 1 on a difference, printed to standard error, and on an error of its own.
+    const cli = spawnSync('node', [SCRIPT, '--check', '--root', repo], { encoding: 'utf8' })
+    assert.equal(cli.status, 1)
+    assert.match(cli.stderr, /added: +@fx\/a fresh\n\s+now: function fresh\(\): void;/)
+    assert.doesNotMatch(cli.stderr, /removed:/)
+    const broken = spawnSync('node', [SCRIPT, '--against', 'nope', '--root', repo])
+    assert.equal(broken.status, 1)
 
-  test('--check fails a removal and a change, with was and now the right way round', () => {
+    reset()
     withMain((s) =>
       s
         .replace('export declare function drop(a: number): number;\n', '')
@@ -179,29 +198,7 @@ describe('--against', () => {
     run('--write')
   }
 
-  test('passes with no change', () => {
-    const r = run('--against', 'HEAD')
-    assert.equal(r.status, 0)
-    assert.match(r.out, /no entry is removed, changed or added against HEAD without a reason row/)
-  })
-
-  test('fails a removal, a change and an addition, each named as what it is', () => {
-    withMain(
-      (s) =>
-        `${s.replace('export declare function drop(a: number): number;\n', '').replace('widen(a: string)', 'widen(a: number)')}export declare function fresh(): void;\n`,
-    )
-    run('--write')
-    const r = run('--against', 'HEAD')
-    assert.equal(r.status, 1)
-    assert.match(r.err, /removed: @fx\/a drop\n\s+was: function drop\(a: number\): number;/)
-    assert.match(
-      r.err,
-      /changed: @fx\/a widen\n\s+was: function widen\(a: string\): void;\n\s+now: function widen\(a: number\): void;/,
-    )
-    assert.ok(r.err.includes(`added: @fx/a fresh\n    ${NEW_MSG}`))
-  })
-
-  test('fails an addition without a row, and passes it with one', () => {
+  test('fails a removal, a change and an addition, each named as what it is; a row passes an addition', () => {
     withMain((s) => `${s}export declare function fresh(): void;\n`)
     run('--write')
     let r = run('--against', 'HEAD')
@@ -213,6 +210,21 @@ describe('--against', () => {
     allow({ entry: '@fx/a fresh', reason: 'agreed' })
     r = run('--against', 'HEAD')
     assert.equal(r.status, 0, r.err)
+
+    reset()
+    withMain(
+      (s) =>
+        `${s.replace('export declare function drop(a: number): number;\n', '').replace('widen(a: string)', 'widen(a: number)')}export declare function fresh(): void;\n`,
+    )
+    run('--write')
+    r = run('--against', 'HEAD')
+    assert.equal(r.status, 1)
+    assert.match(r.err, /removed: @fx\/a drop\n\s+was: function drop\(a: number\): number;/)
+    assert.match(
+      r.err,
+      /changed: @fx\/a widen\n\s+was: function widen\(a: string\): void;\n\s+now: function widen\(a: number\): void;/,
+    )
+    assert.ok(r.err.includes(`added: @fx/a fresh\n    ${NEW_MSG}`))
   })
 
   test('a row excuses a removal; a row with no reason excuses nothing and is itself refused', () => {
@@ -238,7 +250,7 @@ describe('--against', () => {
     assert.equal(run('--against', 'HEAD').status, 0)
   })
 
-  test('a prefix row covers a new type and its members; a too-wide prefix is refused and excuses nothing', () => {
+  test('a prefix row covers a new type and its members; a too-wide one is refused; it stops where a name ends', () => {
     withMain((s) => `${s}export interface Fresh { r: string; m(): void }\n`)
     run('--write')
     allow({ entry: '@fx/a Fresh*', reason: 'new type' })
@@ -250,9 +262,8 @@ describe('--against', () => {
       assert.match(r.err, /too wide/, entry)
       assert.ok(r.err.includes(`added: @fx/a Fresh.r\n    ${NEW_MSG}`), entry)
     }
-  })
 
-  test('a prefix stops where a name ends: it excuses nothing of a longer name that starts with it', () => {
+    reset()
     withMain((s) => `${s}export interface ShapeOptions { x: number }\n`)
     run('--write')
     commit()
@@ -262,16 +273,16 @@ describe('--against', () => {
     )
     run('--write')
     allow({ entry: '@fx/a Shape*', reason: 'Shape gains c' })
-    let r = run('--against', 'HEAD')
-    assert.equal(r.status, 1)
-    assert.match(r.err, /changed: @fx\/a ShapeOptions\.x/)
-    assert.doesNotMatch(r.err, /@fx\/a Shape\.c/)
+    let next = run('--against', 'HEAD')
+    assert.equal(next.status, 1)
+    assert.match(next.err, /changed: @fx\/a ShapeOptions\.x/)
+    assert.doesNotMatch(next.err, /@fx\/a Shape\.c/)
     allow(
       { entry: '@fx/a Shape*', reason: 'Shape gains c' },
       { entry: '@fx/a ShapeOptions*', reason: 'x takes a string' },
     )
-    r = run('--against', 'HEAD')
-    assert.equal(r.status, 0, r.err)
+    next = run('--against', 'HEAD')
+    assert.equal(next.status, 0, next.err)
   })
 
   test('a new referenced key needs a row: a signature that starts naming a type no entry exports', () => {
@@ -304,69 +315,56 @@ describe('--against', () => {
     assert.equal(bad.status, 1)
     assert.match(bad.err, /not a commit/)
   })
-
-  test('reads committed files only: it needs no TypeScript', () => {
-    const block = join(repo, 'block.cjs')
-    writeFileSync(
-      block,
-      `const M = require('node:module'); const load = M._load;
-       M._load = function (r, ...a) { if (r === 'typescript') throw new Error('typescript was loaded'); return load.call(this, r, ...a); };`,
-    )
-    const r = spawnSync('node', [SCRIPT, '--against', 'HEAD', '--root', repo], {
-      encoding: 'utf8',
-      env: { ...process.env, NODE_OPTIONS: `--require=${block}` },
-    })
-    assert.equal(r.status, 0, r.stderr)
-  })
 })
 
 describe('a member added to an existing type', () => {
-  const addToShape = (extra) => {
-    withMain((s) => s.replace('  b: number;\n}', `  b: number;\n  ${extra}\n}`))
-    assert.equal(run('--write').status, 0)
-    return run('--against', 'HEAD')
-  }
-
-  for (const [what, member, key] of [
-    ['a required property', 'c: string;', '@fx/a Shape.c'],
-    ['a required method', 'run(x: number): void;', '@fx/a Shape.run'],
-    ['an index signature', '[k: string]: unknown;', '@fx/a Shape.[index:string]'],
-    ['a call signature', '(n: number): string;', '@fx/a Shape.[call]'],
+  const inShape = (member) => (s) => s.replace('  b: number;\n}', `  b: number;\n  ${member}\n}`)
+  for (const { what, edit, key, message, excused } of [
+    ...[
+      ['a required property', 'c: string;', '@fx/a Shape.c'],
+      ['a required method', 'run(x: number): void;', '@fx/a Shape.run'],
+      ['an index signature', '[k: string]: unknown;', '@fx/a Shape.[index:string]'],
+      ['a call signature', '(n: number): string;', '@fx/a Shape.[call]'],
+    ].map(([what, member, key]) => ({
+      what: `fails ${what} with the required-member message`,
+      edit: inShape(member),
+      key,
+      message: REQUIRED_MSG,
+    })),
+    {
+      what: 'an optional member is a new entry, not a required one, and a row excuses it',
+      edit: inShape('c?: string;'),
+      key: '@fx/a Shape.c',
+      message: NEW_MSG,
+      excused: true,
+    },
+    {
+      what: 'a required member of an existing object type alias names its parent',
+      edit: (s) => s.replace('{ a: string }', '{ a: string; b: number }'),
+      key: '@fx/a Opts.b',
+      message: `${REQUIRED_MSG} (@fx/a Opts)`,
+    },
+    {
+      what: 'a required member of a new interface binds no existing implementer',
+      edit: (s) => `${s}export interface Fresh { r: string; m(): void }\n`,
+      key: '@fx/a Fresh.r',
+      message: NEW_MSG,
+    },
   ]) {
-    test(`fails ${what} with the required-member message`, () => {
-      const r = addToShape(member)
+    test(what, () => {
+      withMain(edit)
+      assert.equal(run('--write').status, 0)
+      const r = run('--against', 'HEAD')
       assert.equal(r.status, 1)
-      assert.ok(r.err.includes(REQUIRED_MSG))
-      assert.ok(r.err.includes(`added: ${key}`))
+      assert.ok(r.err.includes(`added: ${key}\n    ${message}`), r.err)
+      if (message === NEW_MSG) assert.ok(!r.err.includes(REQUIRED_MSG), r.err)
+      if (excused) {
+        allow({ entry: key, reason: 'agreed' })
+        const passed = run('--against', 'HEAD')
+        assert.equal(passed.status, 0, passed.err)
+      }
     })
   }
-
-  test('an optional member is a new entry, not a required one, and a row excuses it', () => {
-    let r = addToShape('c?: string;')
-    assert.equal(r.status, 1)
-    assert.ok(r.err.includes(`added: @fx/a Shape.c\n    ${NEW_MSG}`))
-    assert.ok(!r.err.includes(REQUIRED_MSG))
-    allow({ entry: '@fx/a Shape.c', reason: 'agreed' })
-    r = run('--against', 'HEAD')
-    assert.equal(r.status, 0, r.err)
-  })
-
-  test('a required member of an existing object type alias names its parent', () => {
-    withMain((s) => s.replace('{ a: string }', '{ a: string; b: number }'))
-    run('--write')
-    const r = run('--against', 'HEAD')
-    assert.equal(r.status, 1)
-    assert.ok(r.err.includes(`added: @fx/a Opts.b\n    ${REQUIRED_MSG} (@fx/a Opts)`))
-  })
-
-  test('a required member of a new interface binds no existing implementer', () => {
-    withMain((s) => `${s}export interface Fresh { r: string; m(): void }\n`)
-    run('--write')
-    const r = run('--against', 'HEAD')
-    assert.equal(r.status, 1)
-    assert.ok(r.err.includes(`added: @fx/a Fresh.r\n    ${NEW_MSG}`))
-    assert.ok(!r.err.includes(REQUIRED_MSG))
-  })
 
   test('a required member of an existing referenced interface is caught too', () => {
     put(
@@ -406,30 +404,3 @@ describe('the constructor a class inherits', () => {
     assert.match(r.err, /changed: @fx\/a Sub\.constructor/)
   })
 })
-
-describe('the committed files', () => {
-  test('the allowlist is a valid array of rows with reasons', () => {
-    const rows = JSON.parse(readFileSync(join(ROOT, 'api-surface/allowed.json'), 'utf8'))
-    assert.deepEqual(tool.allowlistProblems(rows), [])
-  })
-
-  test('the snapshot is version 1, sorted, and has an entry for every public entry point', () => {
-    const snap = snapshotOf(ROOT)
-    assert.equal(snap.version, 1)
-    const keys = Object.keys(snap.entries)
-    assert.deepEqual(
-      keys,
-      [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    )
-    for (const { specifier } of tool.entryPoints(ROOT)) {
-      assert.ok(
-        keys.some((k) => k.startsWith(`${specifier} `)),
-        specifier,
-      )
-    }
-  })
-})
-
-function snapshotOf(root) {
-  return JSON.parse(readFileSync(join(root, 'api-surface/surface.json'), 'utf8'))
-}

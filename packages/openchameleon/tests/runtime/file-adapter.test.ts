@@ -15,7 +15,11 @@ afterEach(async () => {
   for (const dir of folders.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-describe('end to end on the file adapter', () => {
+// A loaded machine can take seconds to read a change from disk. The test's own limit is above that of `WAIT`, or
+// Vitest would end the test before the wait does.
+const WAIT = { timeout: 10_000 }
+
+describe('end to end on the file adapter', { timeout: 30_000 }, () => {
   it('creates, sees a change made on disk at the next refresh, and closes', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'openchameleon-runtime-'))
     folders.push(dir)
@@ -52,7 +56,7 @@ describe('end to end on the file adapter', () => {
     )
     await writeFile(join(dir, 'onboarding.json'), serializeDocument(doc({ name: 'welcome' })))
     await clock.advance(30_000)
-    await vi.waitFor(() => expect(instance.view().active?.experiment.name).toBe('second'))
+    await vi.waitFor(() => expect(instance.view().active?.experiment.name).toBe('second'), WAIT)
     expect(instance.view().active?.control.data).toEqual({ layout: 'classic', trialDays: 3 })
     expect(runtime.getAllInstances()).toEqual(['onboarding', 'paywall'])
     expect(runtime.getActiveInstances()).toEqual(['paywall'])
@@ -88,7 +92,7 @@ describe('end to end on the file adapter', () => {
     await truncate(join(dir, 'stray.json'), 3 * 1024 ** 3)
     await writeFile(join(dir, 'onboarding.json'), serializeDocument(doc({ name: 'welcome' })))
     await clock.advance(30_000)
-    await vi.waitFor(() => expect(runtime.getAllInstances()).toContain('onboarding'))
+    await vi.waitFor(() => expect(runtime.getAllInstances()).toContain('onboarding'), WAIT)
     expect(instance.view().experiments.map((e) => e.experiment.name)).toEqual(['first'])
     expect(codes).toContain('DOCUMENT_REFUSED')
     expect(codes).not.toContain('REFRESH_FAILED')
@@ -130,13 +134,13 @@ describe('end to end on the file adapter', () => {
 
       // The next refresh is inside the rate limit's minute: it reports, and logs nothing more.
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), WAIT)
       expect(refused).toHaveLength(1)
       expect(runtime.getAllInstances()).toEqual(['onboarding'])
 
       // A minute after the first line, the next refresh logs it again.
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2), WAIT)
       expect(refused).toHaveLength(2)
       expect(others).toEqual([])
       await runtime.close()
@@ -168,13 +172,13 @@ describe('end to end on the file adapter', () => {
       await unlink(join(dir, 'paywall.json'))
       await symlink(join(outside, 'real.json'), join(dir, 'paywall.json'))
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), WAIT)
       expect(runtime.getAllInstances()).toEqual([])
 
       await unlink(join(dir, 'paywall.json'))
       await writeFile(join(dir, 'paywall.json'), serializeDocument(doc({ name: 'again' })))
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2), WAIT)
       expect(runtime.getAllInstances()).toEqual(['paywall'])
       await runtime.close()
     },

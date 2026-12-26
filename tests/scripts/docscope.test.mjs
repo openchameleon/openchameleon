@@ -64,8 +64,16 @@ for (const [name, text, message] of [
   ['invalid JSON', '{nope', /not valid JSON/],
   ['not an object', '[]', /must hold one JSON object/],
   ['an unknown key', '{"literal_folders": []}', /unknown key/],
-  ['a value that is a string', '{"release_docs": "a.md"}', /must be a list of non-empty strings/],
-  ['a list holding a number', '{"release_docs": [1]}', /must be a list of non-empty strings/],
+  [
+    'a value that is a string',
+    '{"readme_exempt_prefixes": "a.md"}',
+    /must be a list of non-empty strings/,
+  ],
+  [
+    'a list holding a number',
+    '{"readme_exempt_prefixes": [1]}',
+    /must be a list of non-empty strings/,
+  ],
   ['a bad regular expression', '{"onexposure_doc_patterns": ["("]}', /bad regular expression/],
 ]) {
   test(`${name} fails closed`, () => {

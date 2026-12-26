@@ -59,7 +59,7 @@ green CI run. The list lives in one place, `scripts.check` in `package.json`.
 | `check:release`     | offline release-setup check (`scripts/check-release.mjs`): the release workflow's package list equals the publishable manifests, no manifest holds a `\uXXXX` escape, the three packages are at one version, no pending changeset names a private or unknown package. The environment and tag checks run in the release workflow |
 | `typecheck`         | TypeScript, strict                                                                                                                                                                                                                                                                                                               |
 | `test`              | Vitest                                                                                                                                                                                                                                                                                                                           |
-| `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, release claims that are false, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                                  |
+| `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, what the pull request workflows must not lose, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                  |
 | `build`             | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
 | `api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); an intended change is regenerated with `pnpm api:surface` and committed                                                                                                                                         |
 | `smoke`             | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
@@ -236,8 +236,12 @@ Figure — one CodeQL run (expected)
   queries warn about. The scripts under `scripts/` run in CI and are analysed.
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
   SHA with its version in a comment. Both `codeql-action` steps must move together.
-- **Tested:** `tests/scripts/codeql-dependabot.test.mjs` asserts the triggers, that only the `analyze` job holds
-  `security-events: write`, the pins, and that `.github/dependabot.yml` never groups a major update with minor and patch ones.
+- **Tested:** `tests/scripts/ci-workflow.test.mjs` fails if `analyze` holds any write permission other than
+  `security-events: write`, if its checkout keeps the token, if an action is not pinned to a full commit SHA with its
+  version in a comment or the two `codeql-action` steps name different commits, and if an entry of
+  `.github/dependabot.yml` waits less than 7 days before it proposes a new release. No test reads this workflow's
+  triggers, or how `dependabot.yml` groups updates: a major update stays in a group of its own because the comment at
+  the top of that file says so and review holds it.
 - **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
   reports only on the changed lines.
 
@@ -319,8 +323,7 @@ on `ubuntu-latest` (a comment says why where the reason is not obvious). No job 
 | `github-release` | after `publish`, on a tag push (a dry run is a manual run) | `contents: write`                   | the Release. It cannot publish: it has no `id-token`. It runs only when `publish` succeeded, so a partly failed publish creates no Release                                                                                                                                                       |
 
 No job reads a repository variable: there is no switch to forget. `tests/scripts/release-workflow.test.mjs` asserts the
-triggers, the job graph, each job's permissions, that only `publish` holds the environment, and that no `if:` or step reads
-a variable.
+triggers, the job graph, each job's permissions and that only `publish` holds the environment.
 
 One `concurrency` group per ref, never cancelling: a release is never killed in flight, and a second tag or a dry run
 dispatched while a release waits for approval cannot evict it (GitHub keeps one pending run per group).

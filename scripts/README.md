@@ -187,16 +187,16 @@ release branch has cut it into `## [<version>] — <date>` first, and a version 
 
 `tests/scripts/` at the repository root holds the tests, as a release template usually does, because the scripts
 here had none: `node --test` files run by `pnpm test:release` (a gate in `pnpm check` and CI), not Vitest.
-They cover every script's decision logic with real `pnpm audit` output as fixtures in
-`tests/scripts/fixtures/`, the changelog-section extractor, the tag, lockstep and environment checks, the tarball scan on made-up tarballs, the shape and step order of
-`release.yml`, a detector for release claims that are false about this pipeline across the release docs, and
-a scan of tracked files for private pointers. That scan reads every tracked file line by line, a symbolic link by its
+They cover the release scripts' decision logic (with real `pnpm audit` output as fixtures in
+`tests/scripts/fixtures/`), the changelog-section extractor, the tag, lockstep and environment checks, the tarball scan
+on made-up tarballs, the shape and step order of `release.yml`, what the pull request workflows must not lose, and a
+scan of tracked files for private pointers. That scan reads every tracked file line by line, a symbolic link by its
 link text and never by the file it points to, and skips the lockfile and any file holding a NUL byte. Credentials, home
-paths, pointers into a private tree and private names are all hits in every file. `tests/scripts/pointer-scan.test.mjs`
-proves the reading on a made-up repository. `tests/scripts/fixtures/known-pointers.json` may list a line to be fixed, matched
-exactly; it is empty, and an entry that no longer matches a line fails the test.
-The text the rules flag is
-built at run time in `tests/scripts/planted.mjs`, so no test file holds it whole.
+paths, pointers into a private tree and private names are all hits in every file. One test in
+`tests/scripts/public-pointers.test.mjs` runs it on a made-up repository, so it is seen to fail.
+`tests/scripts/fixtures/known-pointers.json` may list a line to be fixed, matched exactly; it is empty, and an entry
+that no longer matches a line fails the test. The text the rules flag is built at run time in
+`tests/scripts/planted.mjs`, so no test file holds it whole.
 
 The audit fixtures were captured with pnpm 12.4.2 in the release template's own workspaces (another project's,
 not this repository's) and copied here; this repository pins pnpm 12.23.0 and they have not been re-captured
