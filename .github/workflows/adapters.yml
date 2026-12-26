@@ -11,6 +11,7 @@ on:
       - '*.json' # these two at the root only
       - '*.ts'
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - .nvmrc
       - .gitattributes
       - .github/workflows/adapters.yml

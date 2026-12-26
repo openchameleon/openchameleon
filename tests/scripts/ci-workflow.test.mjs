@@ -47,7 +47,7 @@ describe('the workflows that run on a pull request', () => {
 
   test('run on GitHub-hosted runners with a timeout, and no failure is let through', () => {
     for (const { at, job } of jobs) {
-      assert.match(job['runs-on'], /^(ubuntu|windows)-[\w.]+$/, at)
+      assert.match(job['runs-on'], /^(ubuntu|windows)-[\w.-]+$/, at)
       assert.ok(Number.isInteger(job['timeout-minutes']), at)
       assert.doesNotMatch(JSON.stringify(job), /continue-on-error/, at)
     }
