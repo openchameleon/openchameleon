@@ -19,9 +19,14 @@ export interface Summary {
   readonly written: number
   readonly instances: number
   readonly alreadyImported: number
+  /** What stops the run: nothing is written while there is one. */
   readonly blocked: readonly SummaryEntry[]
   /** What the run leaves out without being asked to: each makes it exit 1. */
   readonly leftOut: readonly SummaryEntry[]
+  /** Live experiments left out with `--skip`; `experiment` is `null` when it cannot be read. */
+  readonly liveLeftOut: readonly { readonly instance: string; readonly experiment: string | null }[]
+  /** Present when `--map` was asked for and could not be written. */
+  readonly mapFailed?: true
   /** Every instance with a payload that does not fit its default, live or not. */
   readonly customValidate: readonly string[]
   readonly exitCode: number
@@ -148,6 +153,8 @@ export function summaryOf(
   more: {
     readonly exitCode: number
     readonly needsValidate: readonly string[]
+    readonly liveLeftOut: Summary['liveLeftOut']
+    readonly mapFailed: boolean
     readonly doFor: (code: string, instance: string, oldKey: string | null) => string
   },
 ): Summary {
@@ -178,8 +185,15 @@ export function summaryOf(
     }
     for (const one of instance.experiments) {
       const undone = one.status === 'skipped' || one.status === 'exists'
-      if (undone && !blocked.has(`${instance.oldName}\0${one.oldKey}`)) {
-        add(instance.oldName, one.oldKey, one.reason?.code ?? 'UNEXPECTED')
+      // Live in the new store: something serves it, and a blocker already says what to do.
+      const served =
+        one.reason?.code === 'ANOTHER_EXPERIMENT_LIVE' && blockedWhole.has(instance.oldName)
+      if (undone && !served && !blocked.has(`${instance.oldName}\0${one.oldKey}`)) {
+        // Of a name-id filed twice, --skip takes the archived copy: the other goes with its instance.
+        const copied =
+          one.reason?.code !== 'DUPLICATE_RECORD' &&
+          instance.experiments.filter((other) => other.oldKey === one.oldKey).length > 1
+        add(instance.oldName, copied ? null : one.oldKey, one.reason?.code ?? 'UNEXPECTED')
       }
     }
   }
@@ -194,6 +208,8 @@ export function summaryOf(
       do: one.action,
     })),
     leftOut,
+    liveLeftOut: more.liveLeftOut,
+    ...(more.mapFailed ? { mapFailed: true as const } : {}),
     customValidate: more.needsValidate,
     exitCode: more.exitCode,
   }
@@ -305,7 +321,7 @@ function blockerLines(blockers: readonly Blocker[]): string[] {
   if (blockers.length === 0) return []
   return [
     '',
-    'NOTHING CAN BE WRITTEN: these live experiments cannot be carried exactly',
+    'NOTHING CAN BE WRITTEN until each of these is dealt with:',
     ...blockers.flatMap((one) => [
       `  ${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}: ${safe(one.message)} (${safe(one.code)})`,
       `    do: ${safe(one.action)}`,
@@ -351,12 +367,25 @@ function summaryLines(report: Report): string[] {
       ? `${label}: nothing`
       : `${label}: ${some(summary.written, 'experiment')} in ${some(summary.instances, 'instance')}`
   const { live, proven, leftOut } = report.proof
+  const elsewhere = report.blockers.filter((one) => one.code === 'ANOTHER_EXPERIMENT_LIVE').length
   const flags = summary.customValidate.map((one) => `--custom-validate ${quoteFlag(one)}`)
   return [
     '',
     'SUMMARY',
     `${written}; already there: ${summary.alreadyImported}`,
-    `live experiments: ${live} in the old store, ${proven} proven, ${summary.blocked.length} blockers, ${leftOut} left out with --skip`,
+    `live experiments: ${live} in the old store, ${proven} proven, ${live - proven - leftOut} blocked, ${leftOut} left out with --skip`,
+    ...(elsewhere === 0 ? [] : [`live only in the new store: ${elsewhere}, each stopping the run`]),
+    ...(summary.liveLeftOut.length === 0
+      ? []
+      : [
+          '',
+          'live experiments left out with --skip: their users will get the default',
+          ...summary.liveLeftOut.map((one) =>
+            one.experiment === null
+              ? `  ${quoted(one.instance)} (which one cannot be read)`
+              : `  ${quoted(one.instance)} ${quoted(one.experiment)}`,
+          ),
+        ]),
     ...blockerLines(report.blockers),
     ...(summary.leftOut.length === 0
       ? []
@@ -379,6 +408,7 @@ function summaryLines(report: Report): string[] {
     '',
     `instances: ${describe(report.totals.instances)}`,
     `experiments: ${describe(report.totals.experiments)}`,
+    ...(summary.mapFailed ? ['the map could not be written'] : []),
     `exit: ${summary.exitCode}`,
   ]
 }

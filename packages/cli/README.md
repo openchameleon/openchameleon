@@ -756,7 +756,7 @@ proof: 1 live in the old store, 1 proven, 0 left out with --skip, 0 not proven
 
 SUMMARY
 to be written: 3 experiments in 2 instances; already there: 0
-live experiments: 1 in the old store, 1 proven, 0 blockers, 0 left out with --skip
+live experiments: 1 in the old store, 1 proven, 0 blocked, 0 left out with --skip
 
 instances: 2 ready
 experiments: 3 ready

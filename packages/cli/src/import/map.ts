@@ -1,12 +1,15 @@
 /**
- * The map of old names to new: `<path>.json` and `<path>.csv`, written only when the report is
- * whole, under temporary names first, and never over a file that is there.
+ * The map of old names to new: `<path>.json` and `<path>.csv`, written only when every instance has
+ * its outcome, under temporary names first, and never over a file that is there.
  */
 import { link, lstat, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { UsageError } from '../errors.js'
 import { jsonText, safe } from '../text.js'
 import type { Report, Status } from './report.js'
+
+/** What of a report the map holds. */
+type Mapped = Pick<Report, 'instances'>
 
 /** One row of the map: an instance, an experiment or an arm, old names beside new ones. */
 interface MapRow {
@@ -47,7 +50,7 @@ const COLUMNS = [
   'shares',
 ] as const
 
-function rowsOf(report: Report): MapRow[] {
+function rowsOf(report: Mapped): MapRow[] {
   const rows: MapRow[] = []
   for (const instance of report.instances) {
     const base = {
@@ -103,7 +106,7 @@ function rowsOf(report: Report): MapRow[] {
 }
 
 /** The map as JSON: every instance, experiment and arm, old names beside new, with the old `name-id` strings. */
-export function mapJson(report: Report): string {
+export function mapJson(report: Mapped): string {
   return `${jsonText({
     instances: report.instances.map((instance) => ({
       oldName: instance.oldName,
@@ -141,7 +144,7 @@ function cell(value: string): string {
 }
 
 /** The map as CSV: one row per instance, experiment and arm, under a header row. */
-export function mapCsv(report: Report): string {
+export function mapCsv(report: Mapped): string {
   const lines = [COLUMNS.join(',')]
   for (const row of rowsOf(report)) {
     lines.push(
@@ -226,7 +229,7 @@ async function moveInto(temporary: string, path: string): Promise<void> {
 }
 
 /** Write each map file under a temporary name beside it, then give both their names. */
-export async function writeMap(paths: ReservedMap, report: Report): Promise<void> {
+export async function writeMap(paths: ReservedMap, report: Mapped): Promise<void> {
   const files = [
     { path: paths.json, text: mapJson(report) },
     { path: paths.csv, text: mapCsv(report) },

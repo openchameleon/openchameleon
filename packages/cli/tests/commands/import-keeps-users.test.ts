@@ -341,11 +341,10 @@ describe('import: nothing by halves', () => {
   it('leaves an instance out on purpose with --skip, imports the rest and says what it left', async () => {
     seedOld(h, 'old/', 'bad', broken)
     seedOld(h, 'old/', 'worse', broken)
-    const outcome = await imp('--apply', '--skip', 'bad', '--skip', 'worse', '--skip', 'typo')
+    const outcome = await imp('--apply', '--skip', 'bad', '--skip', 'worse')
     expect(outcome.code, outcome.stdout).toBe(0)
     expect(outcome.stdout).toContain("left out on purpose (--skip): 'bad'")
     expect(outcome.stdout).toContain("instance 'bad' -> 'bad': leftOut")
-    expect(outcome.stdout).toContain("does not have: 'typo'")
     expect(h.fake.stored('new/zero.json')).toBeDefined()
     expect(h.fake.stored('new/bad.json')).toBeUndefined()
   })

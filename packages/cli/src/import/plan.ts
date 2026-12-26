@@ -21,13 +21,23 @@ import {
   type Status,
 } from './report.js'
 import { firstMismatch } from './shape-mismatch.js'
+import { recordOf } from './skips.js'
 import { readExisting } from './target.js'
 import { mergedOver } from './translations.js'
 import { prove, type Checkable } from './verify.js'
 
+/** The library's message names an option the import does not have, for a document over its limit. */
+const sayable = (code: string, message: string): Reason => ({
+  code,
+  message:
+    code === 'DOCUMENT_TOO_LARGE'
+      ? 'the experiments of this instance do not fit one document (at most 1 MiB)'
+      : message,
+})
+
 export const reasonOf = (error: unknown): Reason =>
   error instanceof ChameleonError
-    ? { code: error.code, message: error.message }
+    ? sayable(error.code, error.message)
     : { code: 'UNEXPECTED', message: 'an unexpected error stopped this instance' }
 
 function experimentOf(
@@ -83,16 +93,22 @@ function applyOutcome(
   if (outcome.status === 'exists') {
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: `the target already has a different experiment '${converted.newName}'. If the old one changed after your first import, import into a new empty prefix. To replace it in place: deactivate, archive and delete it, then run again (a live one stops serving meanwhile)`,
+      message:
+        outcome.since === undefined
+          ? `the target already has a different experiment '${converted.newName}'. If the old one changed after your first import, import into a new empty prefix. To replace it in place: deactivate, archive and delete it, then run again (a live one stops serving meanwhile)`
+          : `the target's '${converted.newName}' differs only because it was ${outcome.since} in the new store after the import. To import it again: use a new empty prefix, or deactivate (if it is live), archive and delete it there, then run again`,
     })
   }
-  return experimentOf(converted, 'skipped', {
-    code: outcome.code,
-    message:
+  return experimentOf(
+    converted,
+    'skipped',
+    sayable(
+      outcome.code,
       outcome.code === 'INVALID_PAYLOAD'
         ? (shapeMessage(converted, defaultValue) ?? outcome.message)
         : outcome.message,
-  })
+    ),
+  )
 }
 
 /** One instance, worked out but not written. */
@@ -122,7 +138,7 @@ export interface Planning {
   /** What each old instance served, read apart from the converter. */
   readonly served: ReadonlyMap<string, OldLive | undefined>
   readonly ownValidate: ReadonlySet<string>
-  /** Per old instance, the `name-id`s left out with `--skip`. */
+  /** Per old instance, the records left out with `--skip`, as `recordOf` names them. */
   readonly leftOut: ReadonlyMap<string, ReadonlySet<string>>
 }
 
@@ -153,8 +169,27 @@ export const ON_PURPOSE: Reason = { code: 'LEFT_OUT', message: 'left out on purp
 
 const NONE: ReadonlySet<string> = new Set()
 
-function unreadableOf(converted: ConvertedInstance, left: ReadonlySet<string>): ReportExperiment[] {
-  return converted.skipped.map((entry) => ({
+/** Whether `--skip` leaves this record out. */
+const isLeft = (left: ReadonlySet<string>, key: string, inArchive: boolean): boolean =>
+  left.has(recordOf(key, inArchive))
+
+/** Whether `--skip` leaves out the experiment the index names as live. */
+const servedLeft = (read: ReadInstance, left: ReadonlySet<string>): boolean =>
+  read.old.activeKey !== null && isLeft(left, read.old.activeKey, false)
+
+/** Why a record is left out: of a name-id filed twice, only the archived copy can be lost alone. */
+function onPurpose(converted: ConvertedInstance, key: string, inArchive: boolean): Reason {
+  const filed = [...converted.experiments, ...converted.skipped].filter((one) => one.oldKey === key)
+  return inArchive && filed.length > 1
+    ? { code: ON_PURPOSE.code, message: `${ON_PURPOSE.message}: the archived copy is what is lost` }
+    : ON_PURPOSE
+}
+
+function unreadableOf(
+  converted: ConvertedInstance,
+  left: (key: string, inArchive: boolean) => boolean,
+): ReportExperiment[] {
+  return converted.skipped.map((entry): ReportExperiment => ({
     oldKey: entry.oldKey,
     oldId: null,
     oldName: null,
@@ -162,8 +197,10 @@ function unreadableOf(converted: ConvertedInstance, left: ReadonlySet<string>): 
     renamed: false,
     oldState: null,
     newState: null,
-    status: left.has(entry.oldKey) ? 'leftOut' : 'skipped',
-    reason: left.has(entry.oldKey) ? ON_PURPOSE : { code: entry.code, message: entry.reason },
+    status: left(entry.oldKey, entry.inArchive) ? 'leftOut' : 'skipped',
+    reason: left(entry.oldKey, entry.inArchive)
+      ? onPurpose(converted, entry.oldKey, entry.inArchive)
+      : { code: entry.code, message: entry.reason },
     warnings: [],
     notCarried: [],
     timesCarried: 0,
@@ -189,18 +226,26 @@ export function notBuilt(entry: Entry, status: Status, reason: Reason, left = NO
       reason,
       experiments: [
         ...converted.experiments.map((experiment) =>
-          left.has(experiment.oldKey)
-            ? experimentOf(experiment, 'leftOut', ON_PURPOSE)
+          isLeft(left, experiment.oldKey, experiment.source.inArchive)
+            ? experimentOf(
+                experiment,
+                'leftOut',
+                onPurpose(converted, experiment.oldKey, experiment.source.inArchive),
+              )
             : experimentOf(experiment, status, {
                 code: reason.code,
                 message: 'its instance was skipped: see the reason above',
               }),
         ),
-        ...unreadableOf(converted, left),
+        // A whole instance left out takes its unreadable and duplicate records with it.
+        ...unreadableOf(
+          converted,
+          (key, inArchive) => status === 'leftOut' || isLeft(left, key, inArchive),
+        ),
       ],
     },
     blockers:
-      live === undefined || status !== 'skipped' || left.has(live.oldKey)
+      live === undefined || status !== 'skipped' || servedLeft(read, left)
         ? []
         : [blockerOf(read.old.folder, live.oldKey, live.refused ?? reason)],
     write: undefined,
@@ -228,14 +273,14 @@ async function liveInTarget(instance: string, bytes: Uint8Array): Promise<string
 async function targetStillLive(
   entry: Entry,
   bytes: Uint8Array | undefined,
-): Promise<Blocker | undefined> {
+): Promise<{ readonly blocker: Blocker; readonly theirs: string } | undefined> {
   const { read, made, converted } = entry
   if (bytes === undefined) return undefined
   const theirs = await liveInTarget(made.key, bytes)
   const live = liveOf(converted)
   if (theirs === undefined || theirs === live?.newName) return undefined
   const ours = live === undefined ? 'no experiment' : `'${live.newName}'`
-  return blockerOf(
+  const blocker = blockerOf(
     read.old.folder,
     live?.oldKey ?? null,
     {
@@ -244,6 +289,7 @@ async function targetStillLive(
     },
     `deactivate it in the new store (openchameleon deactivate ${made.key} ${theirs}) if the old store is right, or import into a new empty prefix, or leave the instance as the new store has it with --skip ${quoteFlag(read.old.folder)}`,
   )
+  return { blocker, theirs }
 }
 
 /** The blockers the proof finds, one per kind of difference. */
@@ -277,9 +323,9 @@ const noDefault = (instance: ReadInstance['old']): Reason => {
 /** The live experiment the index names cannot be read at all. */
 function unreadableLive(entry: Entry, left: ReadonlySet<string>): Blocker[] {
   const { read, converted } = entry
-  const found = converted.skipped.find((one) => one.oldKey === read.old.activeKey)
-  // A readable record filed elsewhere under the same name-id is not the one that was served.
-  return found === undefined || left.has(found.oldKey) || liveOf(converted)?.oldKey === found.oldKey
+  // An archived record under the same name-id is not the one that was served.
+  const found = converted.skipped.find((one) => !one.inArchive && one.oldKey === read.old.activeKey)
+  return found === undefined || servedLeft(read, left)
     ? []
     : [
         blockerOf(read.old.folder, found.oldKey, {
@@ -306,13 +352,15 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
       blockers: [
         ...planned.blockers,
         ...unreadableLive(entry, left),
-        ...(elsewhere === undefined ? [] : [elsewhere]),
+        ...(elsewhere === undefined ? [] : [elsewhere.blocker]),
       ],
     }
   }
   if (!Object.hasOwn(planning.defaults, folder)) return stopped(noDefault(read.old))
   const defaultValue = planning.defaults[folder] as JsonValue
-  const wanted = converted.experiments.filter((experiment) => !left.has(experiment.oldKey))
+  const wanted = converted.experiments.filter(
+    (experiment) => !isLeft(left, experiment.oldKey, experiment.source.inArchive),
+  )
   const needsValidate =
     !planning.ownValidate.has(folder) &&
     wanted.some((experiment) => shapeMessage(experiment, defaultValue) !== undefined)
@@ -329,11 +377,24 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     if (!(error instanceof ChameleonError)) throw error
     return { ...stopped(reasonOf(error)), needsValidate }
   }
-  let experiments = converted.experiments.map((experiment) =>
-    left.has(experiment.oldKey)
-      ? experimentOf(experiment, 'leftOut', ON_PURPOSE)
-      : applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue),
-  )
+  let experiments = converted.experiments.map((experiment) => {
+    const { inArchive } = experiment.source
+    if (isLeft(left, experiment.oldKey, inArchive)) {
+      return experimentOf(experiment, 'leftOut', onPurpose(converted, experiment.oldKey, inArchive))
+    }
+    const one = applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue)
+    const served = one.status === 'exists' || one.status === 'skipped'
+    // The new store serves it: the blocker says what to do about it.
+    return served && one.newName === elsewhere?.theirs
+      ? {
+          ...one,
+          reason: {
+            code: 'ANOTHER_EXPERIMENT_LIVE',
+            message: 'it is live in the new store: see what stops the run, below',
+          },
+        }
+      : one
+  })
   const live = liveOf(converted)
   const at = live === undefined ? -1 : converted.experiments.indexOf(live)
   const reason = experiments[at]?.reason
@@ -341,13 +402,13 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   if (
     live !== undefined &&
     reason !== undefined &&
-    !left.has(live.oldKey) &&
+    !servedLeft(read, left) &&
     !(elsewhere !== undefined && reason.code === 'ANOTHER_EXPERIMENT_LIVE')
   ) {
     blockers.push(blockerOf(folder, live.oldKey, reason))
   }
-  if (elsewhere !== undefined) blockers.push(elsewhere)
-  const old = live !== undefined && left.has(live.oldKey) ? undefined : planning.served.get(folder)
+  if (elsewhere !== undefined) blockers.push(elsewhere.blocker)
+  const old = servedLeft(read, left) ? undefined : planning.served.get(folder)
   let checkable: Checkable | undefined
   let proven = false
   if (old !== undefined && blockers.length === 0) {
@@ -388,7 +449,10 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
           : existing === undefined
             ? 'new-document'
             : 'add-to-document',
-      experiments: [...experiments, ...unreadableOf(converted, left)],
+      experiments: [
+        ...experiments,
+        ...unreadableOf(converted, (key, inArchive) => isLeft(left, key, inArchive)),
+      ],
     },
     blockers,
     write:

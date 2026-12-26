@@ -53,6 +53,8 @@ export interface ConvertedExperiment {
 export interface SkippedExperiment {
   readonly oldKey: string
   readonly code: 'EXPERIMENT_UNREADABLE' | 'DUPLICATE_RECORD'
+  /** Whether the record is the one in `archive.json`. */
+  readonly inArchive: boolean
   readonly reason: string
 }
 
@@ -270,6 +272,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
   const warnings: string[] = []
   const skipped: SkippedExperiment[] = old.unreadable.map((entry) => ({
     oldKey: entry.key,
+    inArchive: entry.inArchive,
     code: 'EXPERIMENT_UNREADABLE',
     reason: entry.reason,
   }))
@@ -283,6 +286,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
     if (seen.has(experiment.key)) {
       skipped.push({
         oldKey: experiment.key,
+        inArchive: experiment.inArchive,
         code: 'DUPLICATE_RECORD',
         reason:
           'the same name-id is filed in both index.json and archive.json: only the index.json one is imported',

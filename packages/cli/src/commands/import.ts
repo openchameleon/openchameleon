@@ -14,7 +14,7 @@ import type { Planning } from '../import/plan.js'
 import { readOldStore } from '../import/read-old.js'
 import { reportText, summaryOf, totalsOf, type Report } from '../import/report.js'
 import { sourceOfBucket } from '../import/s3-source.js'
-import { skipsOf } from '../import/skips.js'
+import { recordOf, skipsOf } from '../import/skips.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
 import { checkIds, type Check } from '../import/verify.js'
 import { checkWritten, writeAll } from '../import/write.js'
@@ -116,24 +116,30 @@ async function doImport(
     ...old.instances.map((entry) => entry.old.folder),
     ...old.unreadable.map((entry) => entry.folder),
   ])
+  const unknown = [...ownValidate].find((name) => !folders.has(name))
+  if (unknown !== undefined) {
+    throw new UsageError(`--custom-validate names nothing in the old store: '${unknown}'`)
+  }
   const skipping = skipsOf(flags.skip ?? [], folders, old.instances)
   const skip = skipping.instances
-  const isLeftOut = ({ folder, key }: Expected): boolean =>
-    skip.has(folder) || (key !== undefined && skipping.experiments.get(folder)?.has(key) === true)
+  // The index names the live experiment even when its record cannot be read.
+  const liveKeys = new Map(old.instances.map(({ old: one }) => [one.folder, one.activeKey]))
+  const isLeftOut = ({ folder }: Expected): boolean => {
+    const key = liveKeys.get(folder)
+    if (skip.has(folder)) return true
+    return (
+      typeof key === 'string' && skipping.records.get(folder)?.has(recordOf(key, false)) === true
+    )
+  }
   const planning: Planning = {
     target: await context.storage(),
     defaults,
     served: new Map(expected.map((one) => [one.folder, one.live])),
     ownValidate,
-    leftOut: skipping.experiments,
+    leftOut: skipping.records,
   }
 
   const notes: string[] = []
-  for (const name of ownValidate) {
-    if (!folders.has(name)) {
-      notes.push(`--custom-validate names an instance the old store does not have: '${name}'`)
-    }
-  }
   for (const name of Object.keys(defaults)) {
     if (!folders.has(name)) {
       notes.push(`the defaults file names an instance the old store does not have: '${name}'`)
@@ -161,6 +167,17 @@ async function doImport(
     leftOut: run.proof.leftOut,
   }
   const instances = [...run.unreadable, ...reports]
+  // The map is written before the summary is made, so the report's exit code is the process's.
+  let mapFailed = false
+  if (reserved !== undefined) {
+    try {
+      await writeMap(reserved, { instances })
+    } catch {
+      // What was written is already written: the report must still reach the operator.
+      mapFailed = true
+      io.stderr.write('warning: the map files could not be written\n')
+    }
+  }
   const facts = {
     mode: flags.apply ? 'apply' : 'dry-run',
     source: described,
@@ -176,7 +193,8 @@ async function doImport(
     notes,
     totals: totalsOf(instances),
   } as const
-  const exitCode = exitCodeOf(facts, failure)
+  const judged = exitCodeOf(facts, failure)
+  const exitCode = mapFailed && judged === EXIT.ok ? EXIT.refused : judged
   const report: Report = {
     ...facts,
     summary: summaryOf(facts, {
@@ -184,23 +202,17 @@ async function doImport(
       needsValidate: run.instances.flatMap(({ entry, plan: one }) =>
         one.needsValidate ? [entry.read.old.folder] : [],
       ),
+      liveLeftOut: expected.filter(isLeftOut).map(({ folder }) => ({
+        instance: folder,
+        experiment: liveKeys.get(folder) ?? null,
+      })),
+      mapFailed,
       doFor: leftOutAction,
     }),
   }
-  let mapFailed = false
-  if (reserved !== undefined) {
-    try {
-      await writeMap(reserved, report)
-    } catch {
-      // What was written is already written: the report must still reach the operator.
-      mapFailed = true
-      io.stderr.write('warning: the map files could not be written\n')
-    }
-  }
-  const ended = mapFailed && exitCode === EXIT.ok ? EXIT.refused : exitCode
   return {
     json: report,
     text: reportText(report),
-    ...(ended === EXIT.ok ? {} : { exitCode: ended }),
+    ...(exitCode === EXIT.ok ? {} : { exitCode }),
   }
 }

@@ -14,6 +14,8 @@ const REMEDIES: Readonly<Record<string, string>> = {
   ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments`,
   EXPERIMENT_UNREADABLE: `repair the record ${COPY}`,
   DUPLICATE_RECORD: `keep the record you want ${COPY}`,
+  DOCUMENT_TOO_LARGE:
+    'make room by leaving out experiments nobody is in, each with --skip <old instance>/<old name-id>',
   SEED_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   SPLITS_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   NO_DEFAULT: 'add the instance to the --defaults file',

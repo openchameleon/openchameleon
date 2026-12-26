@@ -6,13 +6,15 @@ import { scratchStore } from '../scratch-store.js'
 import { SILENT } from './silent.js'
 import type { ConvertedExperiment } from './convert.js'
 
+type Stopped = 'stopped' | 'stopped and started again'
+
 /** What building one experiment into a document came to. */
 export type BuildOutcome =
   | { readonly status: 'ready' }
   /** The target already holds exactly this experiment. */
   | { readonly status: 'imported' }
-  /** The target holds a different experiment under that name. */
-  | { readonly status: 'exists' }
+  /** The target holds a different experiment under that name; `since` when only a stop made it so. */
+  | { readonly status: 'exists'; readonly since: Stopped | undefined }
   | { readonly status: 'skipped'; readonly code: string; readonly message: string }
 
 /** What `buildDocument` hands back. */
@@ -137,6 +139,24 @@ function sameAsPlanned(
   return isDeepStrictEqual(held, { ...planned, history })
 }
 
+/** Whether the target's experiment is the planned one, stopped (and perhaps started) since. */
+function stoppedSince(
+  held: StoredExperimentShape,
+  planned: StoredExperimentShape,
+  experiment: ConvertedExperiment,
+): Stopped | undefined {
+  const later = held.history.slice(planned.history.length).map((entry) => entry.change)
+  const before = { ...held, history: held.history.slice(0, planned.history.length) }
+  if (
+    !later.includes('deactivate') ||
+    later.some((change) => change !== 'activate' && change !== 'deactivate') ||
+    !sameAsPlanned(before, planned, experiment)
+  ) {
+    return undefined
+  }
+  return later.at(-1) === 'activate' ? 'stopped and started again' : 'stopped'
+}
+
 interface Held {
   readonly names: ReadonlySet<string>
   readonly live: string | undefined
@@ -252,7 +272,7 @@ async function attempt(
     if (stored !== undefined) {
       outcome = sameAsPlanned(stored, planned, experiment)
         ? { status: 'imported' }
-        : { status: 'exists' }
+        : { status: 'exists', since: stoppedSince(stored, planned, experiment) }
     } else if (isLive(experiment) && held?.live !== undefined) {
       outcome = {
         status: 'skipped',

@@ -1,10 +1,22 @@
 /** Running the import again, and what an operator is told: a run never changes what the target holds. */
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as Files from 'node:fs/promises'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
 import { arm } from '../helpers/seed.js'
+
+/** A disk without hard links, when `noLinks` is set. */
+const disk = vi.hoisted(() => ({ noLinks: false }))
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof Files>()
+  return {
+    ...real,
+    link: (from: string, to: string) =>
+      disk.noLinks ? Promise.reject(new Error('EPERM')) : real.link(from, to),
+  }
+})
 
 const running = { activations: { [String(T.activated)]: null }, activatedAt: T.activated }
 
@@ -29,7 +41,10 @@ beforeEach(async () => {
   h = await harness()
   await h.write('defaults.json', JSON.stringify(DEFAULTS))
 })
-afterEach(() => h.cleanup())
+afterEach(async () => {
+  disk.noLinks = false
+  await h.cleanup()
+})
 
 const imp = (...extra: string[]) =>
   h.run(
@@ -171,9 +186,6 @@ describe('import: one exit rule, and a dry run that predicts the run', () => {
     expect(outcome.code, outcome.stdout).toBe(0)
     expect(outcome.stdout).toContain("experiment 'Short-1' -> 'short' (renamed) (draft): leftOut")
     expect(new TextDecoder().decode(h.fake.stored('new/paywall.json'))).not.toContain('short')
-    const unknown = await imp('--skip', 'paywall/Nope-9', '--skip', 'nowhere/x')
-    expect(unknown.stdout).toContain("an experiment the old store does not have: 'paywall/Nope-9'")
-    expect(unknown.stdout).toContain("an instance the old store does not have: 'nowhere/x'")
   })
 
   it('leaves a live experiment out on purpose, counted as left out', async () => {
@@ -284,5 +296,220 @@ describe('import: the map is never left half made', () => {
     expect(await files()).toEqual(['m.csv', 'm.json'])
     expect((await readdir(h.dir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
     expect(await readFile(join(h.dir, 'm.json'), 'utf8')).toContain('"paywall"')
+  })
+})
+
+/** Change the live record of an instance as the old bucket stores it. */
+function damage(instance: string, key: string, field: string): void {
+  const path = `old/${instance}/index.json`
+  const index = JSON.parse(new TextDecoder().decode(h.fake.stored(path))) as {
+    experiments: Record<string, Record<string, unknown>>
+  }
+  delete index.experiments[key]?.[field]
+  h.fake.seed(path, new TextEncoder().encode(JSON.stringify(index)))
+}
+
+const stored = (instance: string): string =>
+  new TextDecoder().decode(h.fake.stored(`new/${instance}.json`))
+
+const twice: OldInstanceSpec = { ...live('Test'), archived: [experiment('Test')] }
+
+describe('import: a name-id filed in both files', () => {
+  it('leaves out only the archived copy with --skip, and imports the live one', async () => {
+    reseed({ paywall: twice })
+    const before = (await imp('--json')).json() as Summed
+    expect(before.summary.leftOut.map((one) => [one.code, one.do])).toEqual([
+      ['DUPLICATE_RECORD', expect.stringContaining("--skip 'paywall/Test-1'")],
+    ])
+    const outcome = await imp('--apply', '--skip', 'paywall/Test-1')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(outcome.stdout).toContain('the archived copy is what is lost')
+    expect(outcome.stdout).toContain('1 in the old store, 1 proven, 0 blocked, 0 left out')
+    expect(stored('paywall')).toContain('"activate"')
+  })
+
+  it('leaves out the live one only with its instance', async () => {
+    reseed({ paywall: twice })
+    const outcome = await imp('--apply', '--skip', 'paywall')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(outcome.stdout).toContain("'paywall' 'Test-1'")
+    expect(puts()).toEqual([])
+  })
+
+  it('keeps blocking a live record that cannot be read, though its copy is left out', async () => {
+    reseed({ paywall: twice })
+    damage('paywall', 'Test-1', 'control')
+    const outcome = await imp('--skip', 'paywall/Test-1', '--json')
+    expect(outcome.code).toBe(1)
+    expect((outcome.json() as Summed).blockers.map((one) => one.code)).toEqual([
+      'EXPERIMENT_UNREADABLE',
+    ])
+  })
+
+  it('does not block for an unreadable copy of a readable live record', async () => {
+    reseed({ paywall: twice })
+    const path = 'old/paywall/archive.json'
+    h.fake.seed(path, new TextEncoder().encode('{"experiments":{"Test-1":{}}}'))
+    const outcome = await imp('--json')
+    expect((outcome.json() as Summed).blockers).toEqual([])
+  })
+
+  it('says to skip the instance when it is the index.json record that cannot be carried', async () => {
+    const short = experiment('Short', { splits: [50, 40] })
+    reseed({ paywall: { experiments: [short], archived: [short] } })
+    const { summary } = (await imp('--json')).json() as Summed
+    expect(summary.leftOut.map((one) => [one.code, one.do])).toEqual([
+      ['SPLITS_NOT_CARRIED', expect.stringContaining("--skip 'paywall'")],
+      ['DUPLICATE_RECORD', expect.stringContaining("--skip 'paywall/Short-1'")],
+    ])
+  })
+})
+
+describe('import: --skip and --custom-validate', () => {
+  it.each(['control', 'id'])(
+    'takes an unreadable live record (no %s) by name, and says who gets the default',
+    async (field) => {
+      reseed({ paywall: live('Test'), search: live('Test') })
+      damage('paywall', 'Test-1', field)
+      const outcome = await imp('--apply', '--skip', 'paywall/Test-1')
+      expect(outcome.code, outcome.stdout).toBe(0)
+      expect(outcome.stdout).toContain('2 in the old store, 1 proven, 0 blocked, 1 left out')
+      expect(outcome.stdout).toContain('their users will get the default')
+      expect(outcome.stdout).toContain("\n  'paywall' 'Test-1'\n")
+    },
+  )
+
+  it('takes the longest instance name the old store has, when a name holds a slash', async () => {
+    await h.write('defaults.json', JSON.stringify({ team: { title: '' } }))
+    reseed({ team: live('Test'), 'team/paywall': live('Test') })
+    const outcome = await imp('--apply', '--skip', 'team/paywall/Test-1')
+    expect(outcome.stdout).toContain("\n  'team/paywall' 'Test-1'\n")
+    expect(outcome.stdout).toContain('2 in the old store, 1 proven')
+  })
+
+  it('leaves out every record of a skipped instance, unreadable and duplicate ones too', async () => {
+    reseed({
+      paywall: {
+        experiments: [experiment('Test'), experiment('Odd')],
+        archived: [experiment('Test')],
+      },
+    })
+    damage('paywall', 'Odd-1', 'control')
+    const outcome = await imp('--apply', '--skip', 'paywall', '--json')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect((outcome.json() as Summed).summary.leftOut).toEqual([])
+  })
+
+  it.each([
+    ['--skip', 'nowhere'],
+    ['--skip', 'nowhere/x'],
+    ['--skip', 'paywall/Nope-9'],
+    ['--custom-validate', 'Paywal'],
+  ])('refuses %s %s, which names nothing, before anything is written', async (flag, value) => {
+    reseed({ paywall: live('Test') })
+    const outcome = await imp('--apply', '--map', 'm', flag, value)
+    expect(outcome.code, outcome.stdout).toBe(64)
+    expect(outcome.stderr).toContain(`'${value}'`)
+    expect(puts()).toEqual([])
+    expect((await readdir(h.dir)).filter((name) => name.startsWith('m.'))).toEqual([])
+  })
+})
+
+describe('import: what a rerun says', () => {
+  const header = 'these live experiments cannot be carried'
+
+  it.each<[string, OldInstanceSpec, string]>([
+    [
+      'was stopped',
+      { experiments: [experiment('Test', running)] },
+      '0 in the old store, 0 proven, 0 blocked',
+    ],
+    ['was replaced', live('Next'), '1 in the old store, 0 proven, 1 blocked'],
+  ])(
+    'counts live experiments when one %s, and names the new store apart',
+    async (_, changed, counts) => {
+      seedOld(h, 'old/', 'paywall', live('Test'))
+      await imp('--apply')
+      reseed({ paywall: changed })
+      const outcome = await imp()
+      expect(outcome.stdout).toContain(`live experiments: ${counts}, 0 left out with --skip`)
+      expect(outcome.stdout).toContain('live only in the new store: 1')
+      expect(outcome.stdout).not.toContain(header)
+      // The experiment that is live in the new store is served, and the blocker says what to do.
+      expect(outcome.stdout).not.toContain('nothing serves them')
+      expect(outcome.stdout).not.toContain('delete that experiment')
+      expect(outcome.stdout).not.toContain('archive and delete')
+    },
+  )
+
+  it.each([
+    ['stopped', ['deactivateExperiment'] as const],
+    ['stopped and started again', ['deactivateExperiment', 'activateExperiment'] as const],
+  ])('says an experiment differs because it was %s in the new store', async (said, calls) => {
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    await imp('--apply')
+    const handle = await h.manage('paywall', 'new/')
+    for (const call of calls) await handle[call]({ name: 'test' })
+    const { blockers } = (await imp('--json')).json() as Summed
+    expect(blockers.map((one) => one.message)).toEqual([
+      expect.stringContaining(`it was ${said} in the new store`),
+    ])
+  })
+
+  it('advises leaving out what nobody is in when the document is too large', async () => {
+    const big = { title: 'x'.repeat(200_000) }
+    const heavy = (name: string) =>
+      experiment(name, {
+        control: { name: 'Control', id: 1, data: big },
+        variations: [{ name: 'B', id: 2, data: big }],
+      })
+    reseed({ paywall: { experiments: [heavy('One'), heavy('Two'), heavy('Three')] } })
+    const outcome = await imp()
+    expect(outcome.stdout).toContain('DOCUMENT_TOO_LARGE')
+    expect(outcome.stdout).toContain('nobody is in')
+    expect(outcome.stdout).not.toContain('maxDocumentBytes')
+  })
+})
+
+describe('import: the map', () => {
+  const files = async () => (await readdir(h.dir)).filter((name) => name.startsWith('m.'))
+
+  /** Make `name` appear while the run is going, after the map was reserved. */
+  function appears(name: string): void {
+    const send = h.fake.client.send.bind(h.fake.client)
+    h.fake.client.send = (async (...args: Parameters<typeof send>) => {
+      await h.write(name, 'mine')
+      return send(...args)
+    }) as typeof send
+  }
+
+  it.each([false, true])('leaves no half pair (no hard links: %s)', async (noLinks) => {
+    disk.noLinks = noLinks
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    appears('m.csv')
+    const outcome = await imp('--apply', '--map', 'm')
+    expect(outcome.code).toBe(1)
+    expect(await files()).toEqual(['m.csv'])
+    expect(await readFile(join(h.dir, 'm.csv'), 'utf8')).toBe('mine')
+    expect(outcome.stdout).toContain('the map could not be written')
+    expect(outcome.stdout).toContain('\nexit: 1')
+  })
+
+  it('gives the report the exit code the process ends with', async () => {
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    appears('m.json')
+    const outcome = await imp('--apply', '--map', 'm', '--json')
+    expect([
+      outcome.code,
+      (outcome.json() as { summary: { exitCode: number } }).summary.exitCode,
+    ]).toEqual([1, 1])
+  })
+
+  it('writes both files where the disk has no hard links', async () => {
+    disk.noLinks = true
+    seedOld(h, 'old/', 'paywall', live('Test'))
+    expect((await imp('--apply', '--map', 'm')).code).toBe(0)
+    expect(await files()).toEqual(['m.csv', 'm.json'])
+    expect((await readdir(h.dir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
   })
 })
