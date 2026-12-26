@@ -1241,4 +1241,7 @@ come out equal. Also run, on a made-up old store in a folder, with the file adap
 `init` and `import` commands of [the one-day move](#the-one-day-move) (with `--from-dir`), the name mapping and
 the step 3 comparison, and the old library's own bucketing function, to make the old answers. **The one-day move was rehearsed once**, by an engineer following this page, on a made-up application with four instances and 5,000 users,
 with `aws-chameleon` 2.0.4 itself as the old side and folders in place of both buckets: every user with a text id kept their arm through a rolling deploy and a rollback.
-**Not run:** any call against a real S3 bucket, and the refresh timing ([section 13](#13-operations)).
+The commands of the day were also run once **over S3**, against a MinIO server: `init`, the dry run,
+the import, `list` and the first `import` again. Of 4,000 saved answers of the old library none was in another arm, the old bucket was unchanged, and
+a change made with the command line reached a running library within its one-second refresh interval.
+**Not run:** AWS S3 itself, and its permissions.
