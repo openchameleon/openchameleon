@@ -79,7 +79,7 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 | `refreshIntervalMs` | `number`                            | `30000`           | how often the store is re-read, in milliseconds; a positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError` |
 | `maxDocumentBytes`  | `number`                            | `1048576` (1 MiB) | the largest document read or written, in bytes; a positive integer, or `create` rejects with a `RangeError`                                        |
 | `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store or a document cannot be read at startup: reject, or resolve and serve what it could read                         |
-| `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once after the first complete load                                                                                                    |
+| `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once, at the first listing that answers                                                                                               |
 | `onRefresh`         | `(info: RefreshInfo) => unknown`    | none              | hook: called after a refresh that read the store, with the instances that changed or went                                                          |
 | `onError`           | `(info: ErrorInfo) => unknown`      | none              | hook: called for a `warn` or `error` line the library logs, except as [Log codes](#log-codes) says                                                 |
 
