@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ArmInput, JsonValue } from 'openchameleon'
 import { oldCounts, type EqualReason } from './counts.js'
 import { planHistory, type HistoryPlan, type NewState } from './history-plan.js'
 import { uniqueKey } from './keys.js'
 import type { OldArm, OldExperiment, OldInstance } from './old-format.js'
-import { pathsToOverlay } from './translations.js'
+import { localeOf } from './locale-tag.js'
+import { overlayFor, unchanged } from './translations.js'
 
 /** Where an experiment was in the old library. */
 export type OldState = 'live' | 'stopped' | 'draft' | 'archived'
@@ -87,6 +89,19 @@ function assignmentOf(old: OldExperiment, seed: number | null, warnings: string[
   return { seed, counts: result.counts, refused: undefined }
 }
 
+/** Two tags of one arm that are now one locale, with different payloads, cannot both be served. */
+function collisionOf(collisions: readonly string[]): Partial<Assignment> {
+  if (collisions.length === 0) return {}
+  return {
+    seed: null,
+    counts: null,
+    refused: {
+      code: 'LOCALES_COLLIDE',
+      message: `locale tags that are now one locale were served different payloads: ${collisions.join(', ')}`,
+    },
+  }
+}
+
 /** A label without control characters, or `undefined` when nothing is left. */
 function labelOf(title: string): string | undefined {
   // eslint-disable-next-line no-control-regex
@@ -94,52 +109,68 @@ function labelOf(title: string): string | undefined {
   return label === '' ? undefined : label
 }
 
-function canonical(tag: string): string | undefined {
-  try {
-    return Intl.getCanonicalLocales(tag)[0]
-  } catch {
-    return undefined
-  }
-}
-
 interface ArmLocales {
   readonly locales: Map<string, JsonValue>
   /** Tags whose serving changes: not in canonical form, or with no region (they now also serve regions). */
   readonly changed: string[]
+  /** Two tags that are one locale and were served different payloads. */
+  readonly collisions: string[]
 }
 
+/**
+ * The overlays of one arm, taken from what users were served: the old library stored each finished
+ * translated payload and served exactly that.
+ */
 function localesOf(old: OldExperiment, arm: OldArm, name: string, warnings: string[]): ArmLocales {
   const locales = new Map<string, JsonValue>()
   const changed: string[] = []
-  const byLocale = old.translations[arm.key] ?? {}
-  for (const tag of Object.keys(byLocale).sort()) {
-    if (tag === 'default') continue
-    const wanted = canonical(tag)
+  const collisions: string[] = []
+  const taken = new Map<string, { readonly tag: string; readonly served: JsonValue }>()
+  const served = old.served[arm.key] ?? {}
+  // The old library asked for no translation when the locale was empty.
+  const tags = Object.keys(served)
+    .filter((tag) => tag !== '')
+    .sort()
+  for (const tag of tags) {
+    const payload = served[tag] as JsonValue
+    const wanted = localeOf(tag)
     if (wanted === undefined) {
       warnings.push(
         `arm '${name}': a locale tag is not well-formed and its translations were not carried`,
       )
       continue
     }
-    if (locales.has(wanted)) {
+    if (payload === null) {
       warnings.push(
-        `arm '${name}': two locale tags are the same tag (${wanted}); the first was kept`,
+        `arm '${name}', locale ${wanted}: the old library served nothing for it, which cannot be carried`,
       )
       continue
     }
-    const { overlay, unresolved } = pathsToOverlay(
-      arm.data,
-      byLocale[tag] as Record<string, unknown>,
-    )
-    if (unresolved > 0) {
-      warnings.push(
-        `arm '${name}', locale ${wanted}: ${unresolved} translation path${unresolved === 1 ? '' : 's'} did not lead to a place in the payload and ${unresolved === 1 ? 'was' : 'were'} not carried`,
-      )
+    const first = taken.get(wanted)
+    if (first !== undefined) {
+      if (!isDeepStrictEqual(first.served, payload)) {
+        collisions.push(`'${first.tag}' and '${tag}' (arm '${name}')`)
+      }
+    } else {
+      taken.set(wanted, { tag, served: payload })
+      const overlay = overlayFor(arm.data, payload)
+      if (overlay === undefined) {
+        warnings.push(
+          `arm '${name}', locale ${wanted}: the translated payload lacks a key the base payload has, so no overlay can express it: it was not carried`,
+        )
+        continue
+      }
+      locales.set(wanted, overlay)
     }
-    locales.set(wanted, overlay)
     if (wanted !== tag || new Intl.Locale(wanted).region === undefined) changed.push(tag)
   }
-  return { locales, changed }
+  const unserved = (old.texts[arm.key] ?? []).filter((tag) => !Object.hasOwn(served, tag))
+  if (unserved.length > 0) {
+    warnings.push(
+      `arm '${name}': ${unserved.sort().join(', ')} had texts but no finished translation, so the old library never served them: not imported`,
+    )
+  }
+  return { locales, changed, collisions }
 }
 
 /** The state an old experiment was in, from where it was filed and what the instance index named. */
@@ -187,7 +218,7 @@ function convertExperiment(
       )
     }
     const locales = Object.fromEntries(
-      tags.map((tag) => [tag, entry.locales.get(tag) ?? ({} as JsonValue)]),
+      tags.map((tag) => [tag, entry.locales.get(tag) ?? unchanged(entry.arm.data)]),
     )
     return {
       name: entry.name,
@@ -218,6 +249,7 @@ function convertExperiment(
     control,
     variations,
     ...assignmentOf(old, seed, warnings),
+    ...collisionOf(converted.flatMap((entry) => entry.collisions)),
     source: old,
     arms,
     plan,
@@ -260,7 +292,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
   const changed = [...new Set(experiments.flatMap((experiment) => experiment.localeChanges))].sort()
   if (changed.length > 0) {
     warnings.push(
-      `locales ${changed.join(', ')}: the old library matched the requested locale to a stored tag exactly; OpenChameleon matches canonical tags and falls back from a region to its language (es-MX now gets an es overlay, en-US matches a stored en-us), so check what is served for these tags`,
+      `locales ${changed.join(', ')}: the old library matched the requested locale to a stored tag exactly; OpenChameleon matches canonical tags (an underscore read as a hyphen) and falls back from a region to its language (es-MX now gets an es overlay, en-US matches a stored en-us), so check what is served for these tags`,
     )
   }
   if (old.activeKey !== null && !old.experiments.some((entry) => entry.key === old.activeKey)) {

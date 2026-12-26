@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Harness } from './harness.js'
 
@@ -142,9 +142,20 @@ export function oldFiles(instance: string, spec: OldInstanceSpec): Record<string
   return files
 }
 
+/** The index at the root of the bucket, which lists the instances with a live experiment. */
+function rootIndex(held: string | undefined, instance: string, spec: OldInstanceSpec): string {
+  const before =
+    held === undefined ? [] : (JSON.parse(held) as { activeInstances: string[] }).activeInstances
+  const activeInstances = [...before, ...(spec.active === undefined ? [] : [instance])]
+  return JSON.stringify({ activeInstances, instancesMap: {} })
+}
+
 /** Put an instance in the mocked bucket under `prefix` (which ends in `/` or is empty). */
 export function seedOld(h: Harness, prefix: string, instance: string, spec: OldInstanceSpec): void {
-  for (const [key, text] of Object.entries(oldFiles(instance, spec))) {
+  const stored = h.fake.stored(`${prefix}index.json`)
+  const held = stored === undefined ? undefined : new TextDecoder().decode(stored)
+  const files = { 'index.json': rootIndex(held, instance, spec), ...oldFiles(instance, spec) }
+  for (const [key, text] of Object.entries(files)) {
     h.fake.seed(`${prefix}${key}`, new TextEncoder().encode(text))
   }
 }
@@ -155,7 +166,9 @@ export async function writeOldDir(
   instance: string,
   spec: OldInstanceSpec,
 ): Promise<void> {
-  for (const [key, text] of Object.entries(oldFiles(instance, spec))) {
+  const held = await readFile(join(root, 'index.json'), 'utf8').catch(() => undefined)
+  const files = { 'index.json': rootIndex(held, instance, spec), ...oldFiles(instance, spec) }
+  for (const [key, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, key)), { recursive: true })
     await writeFile(join(root, key), text)
   }

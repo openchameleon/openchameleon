@@ -1,18 +1,19 @@
-import { OldFileTooLarge, type OldSource } from './source.js'
+import { RefusedError } from '../errors.js'
+import { ARCHIVE, INDEX, activeInstancesOf, isTree, readOldJson } from './old-json.js'
 import { readOldInstance, type OldInstance } from './old-format.js'
+import type { OldSource } from './source.js'
 
-const INDEX = 'index.json'
-const ARCHIVE = 'archive.json'
-
-/** One old instance read from the source, with notes about files that could not be read. */
+/** One old instance read from the source. */
 export interface ReadInstance {
   readonly old: OldInstance
-  readonly warnings: readonly string[]
+  /** Why its `archive.json` could not be read, so its archived experiments are unknown. */
+  readonly archiveProblem?: string
 }
 
-/** A folder that looked like an old instance but could not be read, and why (a fixed sentence). */
+/** An instance that is, or should be, in the old store and cannot be read (a fixed sentence). */
 export interface UnreadableInstance {
   readonly folder: string
+  readonly code: 'INDEX_UNREADABLE' | 'INSTANCE_MISSING'
   readonly reason: string
 }
 
@@ -21,31 +22,77 @@ export interface OldStore {
   /** In the order of their folder names. */
   readonly instances: readonly ReadInstance[]
   readonly unreadable: readonly UnreadableInstance[]
-  /** Notes about the store as a whole. */
-  readonly notes: readonly string[]
 }
 
-type Parsed = { readonly ok: true; readonly value: unknown } | { readonly reason: string }
+const WRONG_OR_INCOMPLETE =
+  'the folder, bucket or prefix is wrong, or the copy is incomplete: nothing was imported'
 
-async function readJson(source: OldSource, key: string): Promise<Parsed | undefined> {
-  let bytes
-  try {
-    bytes = await source.read(key)
-  } catch (error) {
-    if (error instanceof OldFileTooLarge) return { reason: `${key} is over the size limit` }
-    throw error
+const MISSING = `the copy is incomplete (a disk that ignores case also keeps only one of two names such as 'Paywall' and 'paywall')`
+
+/** The index at the root, which every old store has: the instances with a live experiment. */
+async function readRoot(source: OldSource): Promise<readonly string[]> {
+  const root = await readOldJson(source, INDEX)
+  const active = root !== undefined && 'value' in root ? activeInstancesOf(root.value) : undefined
+  if (active === undefined) {
+    throw new RefusedError(
+      `the old store has no readable ${INDEX} at its root listing activeInstances: ${WRONG_OR_INCOMPLETE}`,
+    )
   }
-  if (bytes === undefined) return undefined
-  let text: string
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return { reason: `${key} is not valid UTF-8` }
+  return active
+}
+
+/** Folders that hold files an instance leaves (an archive, or variation files) but no index. */
+function withoutIndex(keys: readonly string[], folders: readonly string[]): string[] {
+  const found = keys.flatMap((key) => {
+    const parts = key.split('/')
+    const belongs =
+      (parts.length === 2 && parts[1] === ARCHIVE) ||
+      (parts.length === 3 && key.endsWith('.json') && parts[2] !== INDEX)
+    return belongs ? [parts[0] as string] : []
+  })
+  return [...new Set(found)].filter(
+    (folder) => !folders.some((one) => one === folder || one.startsWith(`${folder}/`)),
+  )
+}
+
+/** Why the archive of an instance cannot be used, or the value it holds. */
+async function readArchive(
+  source: OldSource,
+  folder: string,
+): Promise<{ readonly value?: unknown; readonly problem?: string }> {
+  const archive = await readOldJson(source, `${folder}/${ARCHIVE}`)
+  if (archive === undefined) return {}
+  if (!('value' in archive)) return { problem: archive.reason }
+  if (!isTree(archive.value) || !isTree(archive.value.experiments)) {
+    return { problem: `${folder}/${ARCHIVE} does not hold experiments` }
   }
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown }
-  } catch {
-    return { reason: `${key} is not valid JSON` }
+  return { value: archive.value }
+}
+
+/** The instance in `folder`, or why it cannot be read. */
+async function readInstance(
+  source: OldSource,
+  folder: string,
+): Promise<ReadInstance | UnreadableInstance> {
+  const refuse = (reason: string): UnreadableInstance => ({
+    folder,
+    code: 'INDEX_UNREADABLE',
+    reason,
+  })
+  const index = await readOldJson(source, `${folder}/${INDEX}`)
+  if (index === undefined) return refuse(`${INDEX} could not be read`)
+  if (!('value' in index)) return refuse(index.reason)
+  if (!isTree(index.value) || !isTree(index.value.experiments)) {
+    return refuse(`${INDEX} does not hold an instance`)
+  }
+  const { instanceName } = index.value
+  if (typeof instanceName === 'string' && instanceName !== folder) {
+    return refuse(`${INDEX} belongs to another instance: ${MISSING}`)
+  }
+  const archive = await readArchive(source, folder)
+  return {
+    old: readOldInstance(folder, index.value, archive.value),
+    ...(archive.problem === undefined ? {} : { archiveProblem: archive.problem }),
   }
 }
 
@@ -53,49 +100,34 @@ async function readJson(source: OldSource, key: string): Promise<Parsed | undefi
  * Read every old instance from the source. An instance is a folder holding `index.json`, and it
  * may hold `archive.json` for the archived experiments; the variation files under each experiment's
  * folder repeat what the index holds, and the old library served from the index, so they are not
- * read. The index at the root of the bucket lists the live instances, which each instance's own
- * index already says, so it is not read either. Only `list` and `read` are used.
+ * read. Nothing may go missing quietly: a source with no root index or no instance is refused, and
+ * an instance the root index lists, or that left other files behind, without an `index.json` is
+ * listed as unreadable. Only `list` and `read` are used.
  */
 export async function readOldStore(source: OldSource): Promise<OldStore> {
-  const keys = new Set(await source.list())
-  const folders = [...keys]
+  const keys = await source.list()
+  const active = await readRoot(source)
+  const folders = keys
     .filter((key) => key.endsWith(`/${INDEX}`))
     .map((key) => key.slice(0, key.length - INDEX.length - 1))
     .filter((folder) => folder !== '')
     .sort()
+  if (folders.length === 0) {
+    throw new RefusedError(`no folder with an ${INDEX} was found: ${WRONG_OR_INCOMPLETE}`)
+  }
   const instances: ReadInstance[] = []
   const unreadable: UnreadableInstance[] = []
   for (const folder of folders) {
-    const index = await readJson(source, `${folder}/${INDEX}`)
-    if (index === undefined || !('ok' in index)) {
-      unreadable.push({ folder, reason: index?.reason ?? `${INDEX} could not be read` })
-      continue
-    }
-    const warnings: string[] = []
-    const archive = await readJson(source, `${folder}/${ARCHIVE}`)
-    let archived: unknown
-    if (archive !== undefined && 'ok' in archive) archived = archive.value
-    else if (archive !== undefined) {
-      warnings.push(`${archive.reason}: the archived experiments of this instance are not imported`)
-    }
-    try {
-      instances.push({ old: readOldInstance(folder, index.value, archived), warnings })
-    } catch {
-      unreadable.push({ folder, reason: `${INDEX} does not hold an object` })
-    }
+    const read = await readInstance(source, folder)
+    if ('old' in read) instances.push(read)
+    else unreadable.push(read)
   }
-  const notes: string[] = []
-  const withIndex = new Set(folders)
-  const orphans = [...keys].filter(
-    (key) =>
-      key.endsWith(`/${ARCHIVE}`) && !withIndex.has(key.slice(0, key.length - ARCHIVE.length - 1)),
-  )
-  if (orphans.length > 0) {
-    notes.push(
-      `${orphans.length} folder${orphans.length === 1 ? ' has' : 's have'} an ${ARCHIVE} but no ${INDEX} and ${orphans.length === 1 ? 'was' : 'were'} not read`,
-    )
+  const listed = new Set(active.filter((name) => !folders.includes(name)))
+  for (const folder of [...new Set([...listed, ...withoutIndex(keys, folders)])].sort()) {
+    const why = listed.has(folder)
+      ? `the index at the root lists it as live and there is no ${folder}/${INDEX}`
+      : `it has files and no ${INDEX}`
+    unreadable.push({ folder, code: 'INSTANCE_MISSING', reason: `${why}: ${MISSING}` })
   }
-  if (folders.length === 0)
-    notes.push(`no folder with an ${INDEX} was found: is this the old bucket?`)
-  return { instances, unreadable, notes }
+  return { instances, unreadable }
 }

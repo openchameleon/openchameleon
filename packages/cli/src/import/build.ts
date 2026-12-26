@@ -29,6 +29,8 @@ export interface BuildInput {
   readonly instance: string
   /** What the app served when `getVariation` returned `null`: the library checks every payload against it. */
   readonly defaultValue: JsonValue
+  /** The application passes its own `validate`, so payloads are not held to the default's shape. */
+  readonly ownValidate: boolean
   /** Only experiments that can be carried (no `refused`). */
   readonly experiments: readonly ConvertedExperiment[]
   /** The instance's document as the target holds it now, when it has one. */
@@ -178,6 +180,7 @@ async function createOnScratch(
   try {
     const instance = chameleon.getInstance<JsonValue>(input.instance, {
       default: input.defaultValue,
+      ...(input.ownValidate ? { validate: (_: unknown): _ is JsonValue => true } : {}),
     })
     const made: ConvertedExperiment[] = []
     // The live one is created first, so it has room when the document reaches its size limit.

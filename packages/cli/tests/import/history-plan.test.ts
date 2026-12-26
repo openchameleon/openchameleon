@@ -14,7 +14,7 @@ function old(over: Partial<OldExperiment> = {}): OldExperiment {
     control: arm,
     variations: [{ ...arm, name: 'b', key: 'b-1' }],
     splits: [],
-    translations: {},
+    texts: {},
     served: {},
     createdAt: T.created,
     activatedAt: undefined,

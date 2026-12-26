@@ -1,109 +1,53 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { JsonValue } from 'openchameleon'
 
-type Step = string | number
-type Tree = Record<string, unknown>
+type Tree = { readonly [key: string]: JsonValue }
 
-/** Keys that must never be walked or set, whatever an old file says. */
-const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
+const isTree = (value: JsonValue): value is Tree =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** `cta[0].label` as `['cta', 0, 'label']`; `null` for a path this reader cannot take apart. */
-export function parsePath(path: string): Step[] | null {
-  const steps: Step[] = []
-  for (const part of path.split('.')) {
-    const match = /^([^[\]]*)((?:\[\d+\])*)$/.exec(part)
-    if (match === null) return null
-    const key = match[1] as string
-    if (key !== '') {
-      if (FORBIDDEN.has(key)) return null
-      steps.push(key)
-    }
-    for (const index of (match[2] as string).matchAll(/\[(\d+)\]/g)) steps.push(Number(index[1]))
+/** The overlay that serves `base` as it is: nothing to merge into an object, else the value again. */
+export function unchanged(base: JsonValue): JsonValue {
+  return isTree(base) ? {} : base
+}
+
+/** `overlay` merged over `base` by the library's rule, for what has to be looked at here. */
+export function mergedOver(base: JsonValue, overlay: JsonValue): JsonValue {
+  if (!isTree(base) || !isTree(overlay)) return overlay
+  const entries = new Map<string, JsonValue>(Object.entries(base))
+  for (const [key, value] of Object.entries(overlay)) {
+    const under = entries.get(key)
+    entries.set(key, under === undefined ? value : mergedOver(under, value))
   }
-  return steps.length === 0 ? null : steps
-}
-
-function isTree(value: unknown): value is Tree {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** The child of `node` at `step`, only when it is one of the node's own entries. */
-function child(node: unknown, step: Step): unknown {
-  if (typeof step === 'number') {
-    return Array.isArray(node) && step < node.length ? (node as unknown[])[step] : undefined
-  }
-  return isTree(node) && Object.hasOwn(node, step) ? node[step] : undefined
-}
-
-/** A translated value is a string or an array of strings, as the old library stored them. */
-function isTranslation(value: unknown): value is string | string[] {
-  return (
-    typeof value === 'string' ||
-    (Array.isArray(value) && value.every((item) => typeof item === 'string'))
-  )
-}
-
-/** What one locale's old path map became. */
-export interface Overlay {
-  readonly overlay: JsonValue
-  /** How many paths could not be applied to the payload and were left out. */
-  readonly unresolved: number
+  return Object.fromEntries(entries)
 }
 
 /**
- * One locale's old `{ path: translated text }` map as an overlay on `base`, in the payload's own
- * shape. Objects down to the first array are kept as objects; an array in an overlay replaces the
- * base's array whole, so a path through an array becomes the whole translated array. A path that
- * cannot be read or does not lead to a place in `base` is counted in `unresolved` and left out.
+ * The smallest overlay that, merged over `base` the way the library merges one (objects key by key,
+ * arrays and plain values replaced whole), gives a payload deep-equal to `served`. `undefined` when
+ * no overlay can: a merge never removes a key, so `served` lacks one that `base` has.
  */
-export function pathsToOverlay(base: JsonValue, paths: Readonly<Record<string, unknown>>): Overlay {
-  const translated = structuredClone(base) as unknown
-  const overlay: Tree = {}
-  let wholeRoot = false
-  let unresolved = 0
-  for (const [path, text] of Object.entries(paths)) {
-    const steps = parsePath(path)
-    if (steps === null || !isTranslation(text)) {
-      unresolved += 1
+export function overlayFor(base: JsonValue, served: JsonValue): JsonValue | undefined {
+  const overlay = differenceOf(base, served)
+  if (overlay === undefined) return undefined
+  return isDeepStrictEqual(mergedOver(base, overlay), served) ? overlay : undefined
+}
+
+function differenceOf(base: JsonValue, served: JsonValue): JsonValue | undefined {
+  if (!isTree(base) || !isTree(served)) return isTree(base) ? served : structuredClone(served)
+  if (Object.keys(base).some((key) => !Object.hasOwn(served, key))) return undefined
+  const overlay: [string, JsonValue][] = []
+  for (const [key, value] of Object.entries(served)) {
+    if (!Object.hasOwn(base, key)) {
+      overlay.push([key, value])
       continue
     }
-    let node: unknown = translated
-    for (const step of steps.slice(0, -1)) node = child(node, step)
-    const last = steps[steps.length - 1] as Step
-    if (typeof last === 'number') {
-      if (!Array.isArray(node) || last >= node.length) {
-        unresolved += 1
-        continue
-      }
-      node[last] = text
-    } else if (isTree(node)) {
-      node[last] = text
-    } else {
-      unresolved += 1
-      continue
-    }
-    const firstIndex = steps.findIndex((step) => typeof step === 'number')
-    const keys = (firstIndex === -1 ? steps : steps.slice(0, firstIndex)) as string[]
-    if (keys.length === 0) {
-      wholeRoot = true
-      continue
-    }
-    let into = overlay
-    let fits = true
-    for (const key of keys.slice(0, -1)) {
-      const next: unknown = Object.hasOwn(into, key) ? into[key] : (into[key] = {})
-      if (!isTree(next)) {
-        fits = false
-        break
-      }
-      into = next
-    }
-    if (!fits) {
-      unresolved += 1
-      continue
-    }
-    let value: unknown = translated
-    for (const key of keys) value = child(value, key)
-    into[keys[keys.length - 1] as string] = value
+    const under = base[key] as JsonValue
+    if (isDeepStrictEqual(under, value)) continue
+    const inner = differenceOf(under, value)
+    if (inner === undefined) return undefined
+    overlay.push([key, inner])
   }
-  return { overlay: (wholeRoot ? translated : overlay) as JsonValue, unresolved }
+  // fromEntries defines each key as the object's own, so no key can reach a prototype.
+  return Object.fromEntries(overlay)
 }

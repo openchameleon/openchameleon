@@ -21,6 +21,7 @@ const IMPORT_ONLY = [
   ['map', 'map'],
   ['skip', 'skip'],
   ['checkIds', 'check-ids'],
+  ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]
 
 function findCommand(word: string): Command {

@@ -27,10 +27,11 @@ export interface OldExperiment {
   readonly variations: readonly OldArm[]
   /** The stored percentages, whatever they were (empty, or not matching the arms, meant equal). */
   readonly splits: readonly unknown[]
-  /** Arm key to locale to the old `{ path: translated text }` map (`default` is skipped later). */
-  readonly translations: Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
-  >
+  /**
+   * Arm key to the locales it has texts for. A text with no finished translation in `served` was
+   * never shown to anyone; `default` is the base text.
+   */
+  readonly texts: Readonly<Record<string, readonly string[]>>
   /** Arm key to locale to what the old library served for that locale (`null`: nothing). */
   readonly served: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>
   readonly createdAt: number | undefined
@@ -107,18 +108,15 @@ function periodsOf(map: unknown): OldPeriod[] {
   return periods.sort((a, b) => a.start - b.start)
 }
 
-function translationsOf(map: unknown): OldExperiment['translations'] {
-  const out: Record<string, Record<string, Record<string, unknown>>> = {}
-  if (!isTree(map)) return out
-  for (const [armKey, byLocale] of Object.entries(map)) {
-    if (!isTree(byLocale)) continue
-    const locales: Record<string, Record<string, unknown>> = {}
-    for (const [locale, paths] of Object.entries(byLocale)) {
-      if (isTree(paths)) locales[locale] = paths
-    }
-    out[armKey] = locales
-  }
-  return out
+function textsOf(map: unknown): OldExperiment['texts'] {
+  if (!isTree(map)) return {}
+  return Object.fromEntries(
+    Object.entries(map).flatMap(([armKey, byLocale]) =>
+      isTree(byLocale)
+        ? [[armKey, Object.keys(byLocale).filter((locale) => locale !== 'default')]]
+        : [],
+    ),
+  )
 }
 
 /** The old library served `translatedVariationsMap[arm][locale].data`, and nothing for a falsy one. */
@@ -173,7 +171,7 @@ function experimentOf(
     control,
     variations: variations as OldArm[],
     splits: Array.isArray(value.splits) ? (value.splits as unknown[]) : [],
-    translations: translationsOf(value.translationsMap),
+    texts: textsOf(value.translationsMap),
     served: servedOf(value.translatedVariationsMap),
     createdAt: msOf(value.createdAt),
     activatedAt: msOf(value.activatedAt),

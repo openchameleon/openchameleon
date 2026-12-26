@@ -3,6 +3,8 @@
  * old library's arithmetic and the new library's `getVariation` are compared.
  */
 import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OpenChameleon, type JsonValue, type Logger } from 'openchameleon'
 import { createStorage } from '@/storage.js'
@@ -274,12 +276,12 @@ describe('import: nothing by halves', () => {
       {},
     ],
     [
-      'a translation the new library would not serve',
+      'a translation under a tag that is not a locale',
       {
         active: 'Tag-1',
         experiments: [
           experiment('Tag', 1, 2, {
-            translations: { 'Control-1': { en_US: { title: 'howdy' } } },
+            translations: { 'Control-1': { 'x-': { title: 'howdy' } } },
             ...running,
           }),
         ],
@@ -469,5 +471,113 @@ describe('import: --check-ids', () => {
       expect(outcome.code).toBe(64)
       expect(outcome.stderr).toContain('only for import')
     }
+  })
+})
+
+describe('import: what users were served', () => {
+  const two = (data: unknown, other: unknown): OldInstanceSpec => ({
+    active: 'T-1',
+    experiments: [
+      {
+        name: 'T',
+        id: 1,
+        control: { name: 'a', id: 1, data },
+        variations: [{ name: 'b', id: 2, data: other }],
+        splits: [50, 50],
+        ...running,
+      },
+    ],
+  })
+
+  async function only(spec: OldInstanceSpec, value: unknown): Promise<void> {
+    h = await harness()
+    seedOld(h, 'old/', 'one', spec)
+    await h.write('defaults.json', JSON.stringify({ one: value }))
+  }
+
+  const served = async (locale: string): Promise<unknown> => {
+    const chameleon = await OpenChameleon.create({
+      storage: createStorage({ bucket: FAKE_BUCKET, prefix: 'new/' }, { client: h.fake.client }),
+      logger: SILENT,
+    })
+    try {
+      const instance = chameleon.getInstance<unknown>('one', {
+        default: null,
+        validate: (_: unknown): _ is unknown => true,
+      })
+      const result = instance.getVariation('x', {
+        force: { experiment: 't', variation: 'a' },
+        locale,
+      })
+      return JSON.parse(JSON.stringify(result.data))
+    } finally {
+      await chameleon.close()
+    }
+  }
+
+  it.each<[string, unknown, Record<string, unknown>, unknown]>([
+    [
+      'a dotted translate key, which the old library nested',
+      { 'button.label': 'Go' },
+      { 'button.label': 'Ir' },
+      { 'button.label': 'Go', button: { label: 'Ir' } },
+    ],
+    ['an array at the root', [{ t: 'Go' }], { '0.t': 'Ir' }, [{ t: 'Ir' }]],
+    ['nested arrays', { r: [[{ t: 'Go' }]] }, { 'r[0][0].t': 'Ir' }, { r: [[{ t: 'Ir' }]] }],
+  ])('carries %s', async (_, data, paths, wanted) => {
+    const spec = two(data, data)
+    const experiment = spec.experiments[0] as OldExperimentSpec
+    await only(
+      { ...spec, experiments: [{ ...experiment, translations: { 'a-1': { es: paths } } }] },
+      data,
+    )
+    const outcome = await imp('--apply')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(await served('es')).toEqual(wanted)
+  })
+
+  it('refuses a payload shape the default does not have, naming the place and both ways out', async () => {
+    const blocks = {
+      blocks: [
+        { type: 'text', text: 'a' },
+        { type: 'image', src: 'SECRET' },
+      ],
+    }
+    await only(two(blocks, blocks), blocks)
+    const outcome = await imp('--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain(
+      "at 'blocks[1].text' the default has text and the payload has nothing",
+    )
+    expect(outcome.stdout).toContain('whenever no experiment is live')
+    expect(outcome.stdout).toContain('your own validate')
+    expect(outcome.stdout).toContain('--custom-validate')
+    expect(outcome.stdout).not.toContain('SECRET')
+    expect(puts()).toEqual([])
+  })
+
+  it('takes such payloads for an instance whose code passes validate, and says the code must', async () => {
+    await only(two({ cta: null }, { cta: 'Buy' }), { cta: null })
+    expect((await imp('--apply')).code).toBe(1)
+    const outcome = await imp('--apply', '--custom-validate', 'one')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    expect(outcome.stdout).toContain('THE CODE MUST PASS validate')
+    expect(outcome.stdout).toContain("'one' -> getInstance('one', ...)")
+    expect(outcome.stdout).toContain('1 proven')
+  })
+})
+
+describe('import: the ids file', () => {
+  it.each([
+    ['UTF-16 with a mark', Buffer.from('\uFEFFuser-1\r\n', 'utf16le')],
+    ['big-endian UTF-16', Buffer.from('\uFEFFuser-1\r\n', 'utf16le').swap16()],
+    ['UTF-16 with no mark', Buffer.from('user-1\r\n', 'utf16le')],
+  ])('is refused as %s, with nothing written', async (_, bytes) => {
+    await h.write('ids.txt', 'x')
+    await writeFile(join(h.dir, 'ids.txt'), bytes)
+    const outcome = await imp('--check-ids', 'ids.txt', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stderr).toContain('save it as UTF-8 text')
+    expect(puts()).toEqual([])
   })
 })

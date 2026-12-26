@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OpenChameleon, type Experiment, type JsonValue, type Logger } from 'openchameleon'
@@ -333,7 +333,10 @@ describe('import: a dry run', () => {
     })
     const outcome = await imp('--defaults', 'defaults.json')
     expect(outcome.code).toBe(1)
-    expect(outcome.stdout).toContain('does not match the shape of the default (INVALID_PAYLOAD)')
+    expect(outcome.stdout).toContain(
+      "arm 'control' does not match the shape of the default: at 'extra' the default has text and the payload has nothing",
+    )
+    expect(outcome.stdout).toContain('(INVALID_PAYLOAD)')
     expect(outcome.stdout).toContain('instances: 1 ready, 1 nothing')
     expect(outcome.stdout).toContain('experiments: 1 ready, 4 skipped')
   })
@@ -346,7 +349,7 @@ describe('import: a dry run', () => {
           id: 1,
           control: oldArm('A', 1, { title: 'a' }),
           variations: [oldArm('B', 2, { title: 'b' })],
-          // The overlay turns a string into a number, which the default's shape refuses.
+          // The served translation holds a number where the default has text.
           translations: { 'A-1': { es: { title: 5 } } },
         },
       ],
@@ -356,8 +359,13 @@ describe('import: a dry run', () => {
     const overlay = (
       outcome.json() as { instances: { oldName: string; experiments: { status: string }[] }[] }
     ).instances.find((instance) => instance.oldName === 'Overlay')
-    // A path whose value is not text is not carried, so the overlay is empty and the payload fits.
-    expect(overlay?.experiments[0]?.status).toBe('ready')
+    expect(overlay?.experiments[0]).toMatchObject({
+      status: 'skipped',
+      reason: {
+        code: 'INVALID_PAYLOAD',
+        message: expect.stringContaining("arm 'a' locale es does not match") as string,
+      },
+    })
   })
 
   it('reports an experiment already in the target as exists, instead of overwriting it', async () => {
@@ -610,32 +618,33 @@ describe('import: converting the old format', () => {
       expect(warnings?.join('\n')).toContain("arm 'other' had no translation for es, fr-CA")
     })
 
-    it('leave out a translation path that leads nowhere and a tag that is not a locale, and say how many', async () => {
-      const outcome = await applied(
-        {
-          experiments: [
-            {
-              ...(TRANSLATED.experiments[0] as OldExperimentSpec),
-              translations: {
-                'Control-1': {
-                  es: { 'headline.title': 'Hola', 'nowhere.at.all': 'x', 'cta[7].label': 'x' },
-                  not_a_locale: { 'headline.title': 'x' },
-                },
-              },
+    it('are not imported for a tag that is not a locale, or with texts no user was served', async () => {
+      seedOld(h, 'old/', 'Pages', {
+        experiments: [
+          {
+            ...(TRANSLATED.experiments[0] as OldExperimentSpec),
+            translations: {
+              'Control-1': { es: { 'headline.title': 'Hola' }, 'x-': { 'headline.title': 'x' } },
             },
-          ],
-        },
-        'Pages',
-        BASE,
-      )
+          },
+        ],
+      })
+      const key = 'old/Pages/index.json'
+      const index = JSON.parse(new TextDecoder().decode(h.fake.stored(key))) as {
+        experiments: Record<string, { translationsMap: Record<string, Record<string, unknown>> }>
+      }
+      // Texts uploaded for a locale that never got a finished translation.
+      const texts = index.experiments['Translated-1']?.translationsMap['Control-1']
+      ;(texts as Record<string, unknown>).de = { 'headline.title': 'Hallo' }
+      h.fake.seed(key, new TextEncoder().encode(JSON.stringify(index)))
+      await defaults({ Pages: BASE })
+      const outcome = await imp('--defaults', 'defaults.json', '--apply', '--json')
       const state = (await newState('pages')).get('translated')
       expect(Object.keys(state?.control.locales ?? {})).toEqual(['es'])
       const warnings = (
         outcome.json() as { instances: { experiments: { warnings: string[] }[] }[] }
       ).instances[0]?.experiments[0]?.warnings.join('\n')
-      expect(warnings).toContain(
-        'locale es: 2 translation paths did not lead to a place in the payload',
-      )
+      expect(warnings).toContain("arm 'control': de had texts but no finished translation")
       expect(warnings).toContain('not well-formed')
     })
 
@@ -672,17 +681,34 @@ describe('import: converting the old format', () => {
       expect(Object.keys(control?.locales ?? {})).toEqual(['en-US'])
     })
 
-    it('keep the first of two tags that are the same locale, and say so', async () => {
+    it.each(['en-us', 'en_US'])(
+      'are one locale when %s and en-US were served the same payload',
+      async (other) => {
+        const outcome = await applied(
+          spec({ [other]: { title: 'same' }, 'en-US': { title: 'same' } }),
+          'Paywall',
+          { title: '' },
+        )
+        expect(outcome.code, outcome.stdout).toBe(0)
+        const control = (await newState()).get('tagged')?.control
+        expect(control?.locales).toEqual({ 'en-US': { title: 'same' } })
+      },
+    )
+
+    it('block the run, naming both, when two tags of one locale were served different payloads', async () => {
       const outcome = await applied(
-        spec({ 'en-us': { title: 'lower' }, 'en-US': { title: 'upper' } }),
+        {
+          ...spec({ 'en-us': { title: 'lower' }, 'en-US': { title: 'upper' } }),
+          active: 'Tagged-1',
+        },
         'Paywall',
         { title: '' },
       )
-      const control = (await newState()).get('tagged')?.control
-      expect(control?.locales).toEqual({ 'en-US': { title: 'upper' } })
-      expect(report(outcome).instances[0]?.experiments[0]?.warnings.join('\n')).toContain(
-        'two locale tags are the same tag (en-US); the first was kept',
-      )
+      expect(outcome.code).toBe(1)
+      const { blockers } = outcome.json() as { blockers: { code: string; message: string }[] }
+      expect(blockers.map((one) => one.code)).toEqual(['LOCALES_COLLIDE'])
+      expect(blockers[0]?.message).toContain("'en-US' and 'en-us' (arm 'control')")
+      expect(puts()).toEqual([])
     })
 
     it('are reported per instance when the new library serves them differently from the old one', async () => {
@@ -851,6 +877,7 @@ describe('import: converting the old format', () => {
     }
     index.experiments['Broken-5'] = { name: 'Broken', id: 5 }
     index.experiments['Number-6'] = 7
+    h.fake.seed('old/index.json', new TextEncoder().encode('{"activeInstances":[]}'))
     h.fake.seed('old/Paywall/index.json', new TextEncoder().encode(JSON.stringify(index)))
     await defaults({ Paywall: { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
@@ -871,15 +898,22 @@ describe('import: converting the old format', () => {
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): ready")
   })
 
-  it('imports the experiments of an instance whose archive.json cannot be read, and warns', async () => {
+  it.each([
+    ['is not JSON', 'nope', 'archive.json is not valid JSON'],
+    ['is not an archive', '{"experiments":[]}', 'archive.json does not hold experiments'],
+    ['is over the size limit', ' '.repeat(32 * 1024 * 1024 + 1), 'is over the size limit'],
+  ])('writes nothing while an archive.json %s', async (_, text, reason) => {
     seedOld(h, 'old/', 'Search', SEARCH)
-    h.fake.seed('old/Search/archive.json', new TextEncoder().encode('nope'))
+    h.fake.seed('old/Search/archive.json', new TextEncoder().encode(text))
     await defaults({ Search: { sort: 'date' } })
-    const outcome = await imp('--defaults', 'defaults.json')
-    expect(outcome.stdout).toContain(
-      'archive.json is not valid JSON: the archived experiments of this instance are not imported',
-    )
-    expect(outcome.stdout).toContain('experiments: 1 ready')
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain(reason)
+    expect(outcome.stdout).toContain('(ARCHIVE_UNREADABLE)')
+    expect(outcome.stdout).toContain('or remove it from the copy')
+    expect(puts()).toEqual([])
+    const skipped = await imp('--defaults', 'defaults.json', '--apply', '--skip', 'Search')
+    expect(skipped.code, skipped.stdout).toBe(0)
   })
 
   it('imports an experiment filed in both files once, from index.json', async () => {
@@ -891,24 +925,91 @@ describe('import: converting the old format', () => {
     expect(outcome.stdout).toContain('experiments: 1 ready, 1 skipped')
   })
 
-  it('ignores the files that are not an instance: the bucket index, variation files and a lone archive.json', async () => {
+  it('does not read the variation files, which repeat what the index holds', async () => {
     seedOld(h, 'old/', 'Search', SEARCH)
-    h.fake.seed('old/index.json', new TextEncoder().encode('{"activeInstances":["Search"]}'))
-    h.fake.seed(
-      'old/Search/Result Order-1/Control-1.json',
-      new TextEncoder().encode('{"sort":"date"}'),
-    )
-    h.fake.seed('old/Stray/archive.json', new TextEncoder().encode('{}'))
+    h.fake.seed('old/Search/Result Order-1/Control-1.json', new TextEncoder().encode('{'))
     await defaults({ Search: { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json')
+    expect(outcome.code, outcome.stdout).toBe(0)
     expect(outcome.stdout).toContain('instances: 1 ready')
-    expect(outcome.stdout).toContain('1 folder has an archive.json but no index.json')
+  })
+})
+
+describe('import: nothing goes missing quietly', () => {
+  const live = { ...SEARCH, active: 'Result Order-1' }
+  const DATE = { sort: 'date' }
+
+  beforeEach(async () => {
+    seedOld(h, 'old/', 'Paywall', live)
+    seedOld(h, 'old/', 'Search', live)
+    await defaults({ Paywall: DATE, Search: DATE, paywall: DATE })
   })
 
-  it('says so when the old store holds no instance at all', async () => {
-    const outcome = await imp()
-    expect(outcome.code).toBe(0)
-    expect(outcome.stdout).toContain('no folder with an index.json was found')
+  it('blocks an instance the root index lists and the copy lacks, unless it is skipped', async () => {
+    h.fake.seed(
+      'old/index.json',
+      new TextEncoder().encode('{"activeInstances":["Paywall","paywall","Search"]}'),
+    )
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("'paywall': the index at the root lists it as live")
+    expect(outcome.stdout).toContain('the copy is incomplete')
+    expect(outcome.stdout).toContain('(INSTANCE_MISSING)')
+    expect(puts()).toEqual([])
+    const skipped = await imp('--defaults', 'defaults.json', '--apply', '--skip', 'paywall')
+    expect(skipped.code, skipped.stdout).toBe(0)
+    expect(skipped.stdout).toContain('proof: 3 live in the old store, 2 proven, 1 left out')
+  })
+
+  it.each([
+    ['an archive', 'old/Stray/archive.json'],
+    ['variation files', 'old/Stray/Result Order-1/Control-1.json'],
+  ])('blocks a folder with %s and no index.json', async (_, key) => {
+    h.fake.seed(key, new TextEncoder().encode('{}'))
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("'Stray': it has files and no index.json")
+    expect(puts()).toEqual([])
+  })
+
+  it('blocks a folder whose index.json names another instance, as a folded case leaves it', async () => {
+    const files = oldFiles('paywall', live)
+    h.fake.seed('old/Paywall/index.json', new TextEncoder().encode(files['paywall/index.json']))
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('index.json belongs to another instance')
+    expect(puts()).toEqual([])
+  })
+
+  it.each([
+    ['there is none', undefined],
+    ['it is not JSON', '{'],
+    ['it lists no instances, as the index of one instance does', '{"instanceName":"Paywall"}'],
+  ])('refuses a source with no root index: %s', async (_, text) => {
+    const source = join(h.dir, 'copy')
+    await writeOldDir(source, 'Paywall', live)
+    if (text === undefined) await rm(join(source, 'index.json'))
+    else await writeFile(join(source, 'index.json'), text)
+    const outcome = await h.run('import', '--from-dir', 'copy', ...TO, '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stderr).toContain('at its root listing activeInstances')
+    expect(outcome.stderr).toContain('wrong, or the copy is incomplete')
+    expect(puts()).toEqual([])
+  })
+
+  it('refuses a source that holds no instance at all', async () => {
+    h.fake.seed('empty/index.json', new TextEncoder().encode('{"activeInstances":[]}'))
+    const outcome = await h.run(
+      'import',
+      '--from-bucket',
+      FAKE_BUCKET,
+      '--from-prefix',
+      'empty/',
+      ...TO,
+    )
+    expect(outcome.code).toBe(1)
+    expect(outcome.stderr).toContain('no folder with an index.json was found')
+    expect(outcome.stderr).toContain('wrong, or the copy is incomplete')
   })
 })
 

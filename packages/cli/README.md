@@ -654,7 +654,7 @@ old template**; only names (the text report shows at most 120 characters of an o
 $ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
 import: dry run, nothing was written (add --apply to create what is ready)
 source: bucket 'old-experiments', prefix 'prod/'
-note: arms are carried for ids your code passes as text. The old library gave every id passed as a number one and the same arm, which cannot be carried: check what your code passes to getVariation
+note: arms are carried for ids your code passes as text of 1 to 256 bytes (UTF-8); a longer id now gets the default. The old library gave every id passed as a number one and the same arm, which cannot be carried: check what your code passes to getVariation
 
 instance 'checkout' -> 'checkout': ready, new document
   experiment 'One Page-1' -> 'one-page' (renamed) (draft): ready
@@ -662,13 +662,16 @@ instance 'checkout' -> 'checkout': ready, new document
     warning: no splits were stored: the old library ran an equal split, which is carried
 
 instance 'paywall' -> 'paywall': ready, new document
-  warning: locales es: the old library matched the requested locale to a stored tag exactly; OpenChameleon matches canonical tags and falls back from a region to its language (es-MX now gets an es overlay, en-US matches a stored en-us), so check what is served for these tags
+  warning: locales es: the old library matched the requested locale to a stored tag exactly; OpenChameleon matches canonical tags (an underscore read as a hyphen) and falls back from a region to its language (es-MX now gets an es overlay, en-US matches a stored en-us), so check what is served for these tags
   experiment 'Header Colour-1600' -> 'header-colour' (renamed) (draft): ready
     carried: seed 17, counts 5001/4999 (50.01/49.99 %)
     warning: no splits were stored: the old library ran an equal split, which is carried
   experiment 'Paywall Test (2020)-1587' -> 'paywall-test-2020' (renamed) (live): ready
     carried: seed 17, counts 5001/4999 (50.01/49.99 %)
     warning: arm 'big-button' had no translation for es: it serves its base payload there, as before
+
+proof: 1 live in the old store, 1 proven, 0 left out with --skip, 0 not proven
+  proven means: the same arm for every text id of 1 to 256 bytes, and the same payload from every arm, base and every old locale
 
 instances: 2 ready
 experiments: 3 ready

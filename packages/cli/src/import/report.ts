@@ -79,6 +79,15 @@ export interface Report {
     | { readonly kind: 'folder'; readonly path: string }
   readonly instances: readonly ReportInstance[]
   readonly blockers: readonly Blocker[]
+  /** What the proof made on every run covered, counted from the old store. */
+  readonly proof: {
+    /** Old instances that served an experiment, or may have (unreadable ones count). */
+    readonly live: number
+    readonly proven: number
+    readonly leftOut: number
+  }
+  /** Old instances whose shape is not checked (`--custom-validate`): the code must pass `validate`. */
+  readonly customValidate: readonly { readonly oldName: string; readonly newName: string }[]
   /** Present with `--check-ids`. */
   readonly check?: Check
   readonly notes: readonly string[]
@@ -193,6 +202,35 @@ function blockerLines(blockers: readonly Blocker[]): string[] {
       `  ${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}: ${safe(one.message)} (${safe(one.code)})`,
       `    do: ${safe(one.action)}`,
     ]),
+    `  ${WAY_FORWARD}`,
+  ]
+}
+
+/** The one way forward that always works. */
+export const WAY_FORWARD =
+  'to change anything old: copy the old bucket to a folder (on a disk that keeps upper and lower case), edit the copy, and import it with --from-dir; the old store stays as it is'
+
+function proofLines(report: Report): string[] {
+  const { live, proven, leftOut } = report.proof
+  return [
+    '',
+    `proof: ${live} live in the old store, ${proven} proven, ${leftOut} left out with --skip, ${live - proven - leftOut} not proven`,
+    ...(proven === 0
+      ? []
+      : [
+          '  proven means: the same arm for every text id of 1 to 256 bytes, and the same payload from every arm, base and every old locale',
+        ]),
+  ]
+}
+
+function customLines(report: Report): string[] {
+  if (report.customValidate.length === 0) return []
+  return [
+    '',
+    'THE CODE MUST PASS validate TO getInstance FOR THESE, or every user gets the default:',
+    ...report.customValidate.map(
+      (one) => `  ${quoted(one.oldName)} -> getInstance(${quoted(one.newName)}, ...)`,
+    ),
   ]
 }
 
@@ -229,7 +267,9 @@ export function reportText(report: Report): string {
     for (const experiment of instance.experiments) lines.push(...experimentLines(experiment))
   }
   lines.push(
+    ...proofLines(report),
     ...(report.check === undefined ? [] : checkLines(report.check)),
+    ...customLines(report),
     ...blockerLines(report.blockers),
     '',
     `instances: ${describe(report.totals.instances)}`,

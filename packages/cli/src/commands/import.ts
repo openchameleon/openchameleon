@@ -15,6 +15,9 @@ import {
 } from '../import/convert.js'
 import { shares } from '../import/counts.js'
 import { uniqueKey, type MadeKey } from '../import/keys.js'
+import { readOldLive, type Expected, type OldLive } from '../import/old-live.js'
+import { firstMismatch } from '../import/shape-mismatch.js'
+import { mergedOver } from '../import/translations.js'
 import { readOldStore, type ReadInstance } from '../import/read-old.js'
 import {
   mapCsv,
@@ -30,7 +33,7 @@ import {
 } from '../import/report.js'
 import { sourceOfBucket } from '../import/s3-source.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
-import { checkIds, checkPayloads, type Check, type Checkable } from '../import/verify.js'
+import { checkIds, prove, type Check, type Checkable } from '../import/verify.js'
 import { safe } from '../text.js'
 import type { Command, Context, Result } from './command.js'
 
@@ -146,9 +149,27 @@ function experimentOf(
   }
 }
 
+/** The first place a payload, or an overlay merged over it, leaves the default's shape. */
+function shapeMessage(converted: ConvertedExperiment, defaultValue: JsonValue): string | undefined {
+  const arms = [converted.control, ...converted.variations]
+  for (const arm of arms) {
+    const payloads: [string, unknown][] = [['', arm.data]]
+    for (const [tag, overlay] of Object.entries(arm.locales ?? {})) {
+      payloads.push([` locale ${tag}`, mergedOver(arm.data, overlay as JsonValue)])
+    }
+    for (const [locale, payload] of payloads) {
+      const found = firstMismatch(defaultValue, payload)
+      if (found === undefined) continue
+      return `arm '${arm.name}'${locale} does not match the shape of the default: at '${found.path}' the default has ${found.expected} and the payload has ${found.found}. A changed default is also what users see whenever no experiment is live`
+    }
+  }
+  return undefined
+}
+
 function applyOutcome(
   converted: ConvertedExperiment,
   outcome: BuildOutcome | undefined,
+  defaultValue: JsonValue,
 ): ReportExperiment {
   if (converted.refused !== undefined) return experimentOf(converted, 'skipped', converted.refused)
   if (outcome === undefined || outcome.status === 'ready') return experimentOf(converted, 'ready')
@@ -163,7 +184,7 @@ function applyOutcome(
     code: outcome.code,
     message:
       outcome.code === 'INVALID_PAYLOAD'
-        ? 'a payload, or a locale overlay merged over it, does not match the shape of the default'
+        ? (shapeMessage(converted, defaultValue) ?? outcome.message)
         : outcome.message,
   })
 }
@@ -266,21 +287,27 @@ function writeFailureOf(kind: string): WriteFailure {
 
 /** The one thing no import can carry, said whenever there is a live experiment. */
 const NUMBER_IDS =
-  'arms are carried for ids your code passes as text. The old library gave every id passed as a number one and the same arm, which cannot be carried: check what your code passes to getVariation'
+  'arms are carried for ids your code passes as text of 1 to 256 bytes (UTF-8); a longer id now gets the default. The old library gave every id passed as a number one and the same arm, which cannot be carried: check what your code passes to getVariation'
 
 const SKIP = 'or leave the instance out on purpose with --skip'
+const COPY = 'in a copy of the old bucket imported with --from-dir'
 
 /** What to do about a live experiment that cannot be carried. */
 const ACTIONS: Readonly<Record<string, string>> = {
-  INDEX_UNREADABLE: `restore its index.json, ${SKIP}`,
-  EXPERIMENT_UNREADABLE: `repair the record in the old index.json, ${SKIP}`,
+  INDEX_UNREADABLE: `repair or restore its index.json ${COPY}, ${SKIP}`,
+  INSTANCE_MISSING: `copy the whole old bucket again, onto a disk that keeps upper and lower case, ${SKIP}`,
+  ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments, ${SKIP}`,
+  EXPERIMENT_UNREADABLE: `repair the record ${COPY}, ${SKIP}`,
   SEED_NOT_CARRIED: `stop the experiment in the old library and start a new one, ${SKIP}`,
   SPLITS_NOT_CARRIED: `stop the experiment in the old library and start a new one, ${SKIP}`,
   NO_DEFAULT: `add the instance to the --defaults file, ${SKIP}`,
-  INVALID_PAYLOAD: `give a default whose shape every payload and translation fits, ${SKIP}`,
+  INVALID_PAYLOAD: `give a default whose shape every payload and translation fits; or pass your own validate to getInstance in the code and add --custom-validate with this instance, ${SKIP}`,
   EXPERIMENT_EXISTS: `import into an empty prefix, or remove that experiment from the target, ${SKIP}`,
   ANOTHER_EXPERIMENT_LIVE: `deactivate the live experiment in the target, ${SKIP}`,
-  PAYLOAD_DIFFERS: `make the stored translations use well-formed locale tags and paths that exist in the payload, ${SKIP}`,
+  PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}, ${SKIP}`,
+  LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}, ${SKIP}`,
+  ASSIGNMENT_DIFFERS: `do not apply: report this as a defect of the import, ${SKIP}`,
+  LIVE_NOT_PROVEN: `do not apply: report this as a defect of the import, ${SKIP}`,
 }
 
 const blockerOf = (instance: string, experiment: string | null, reason: Reason): Blocker => ({
@@ -297,14 +324,19 @@ interface Planned {
   readonly blockers: readonly Blocker[]
   /** The document to write, when there is something new. */
   readonly write: { readonly bytes: Uint8Array; readonly version: string | undefined } | undefined
-  /** The live experiment to check, and the document it would be served from. */
+  /** The old live experiment and the document it would be served from. */
   readonly live: Checkable | undefined
+  /** True when the proof ran and found no difference. */
+  readonly proven: boolean
 }
 
 /** What every instance is planned with. */
 interface Planning {
   readonly target: IStorageAdapter
   readonly defaults: Record<string, unknown>
+  /** What each old instance served, read apart from the converter. */
+  readonly served: ReadonlyMap<string, OldLive | undefined>
+  readonly ownValidate: ReadonlySet<string>
 }
 
 interface Entry {
@@ -319,7 +351,9 @@ function baseOf({ read, made, converted }: Entry) {
     newName: made.key,
     renamed: made.renamed,
     warnings: [
-      ...read.warnings,
+      ...(read.archiveProblem === undefined
+        ? []
+        : [`${read.archiveProblem}: the archived experiments of this instance are not imported`]),
       ...converted.warnings,
       ...(made.suffixed
         ? [`another instance already has the key '${made.plain}': this one became '${made.key}'`]
@@ -376,7 +410,24 @@ function notBuilt(entry: Entry, status: Status, reason: Reason): Planned {
         : [blockerOf(read.old.folder, live.oldKey, live.refused ?? reason)],
     write: undefined,
     live: undefined,
+    proven: false,
   }
+}
+
+/** The blockers the proof finds, one per kind of difference. */
+async function proofBlockers(target: Checkable, experiment: string | null): Promise<Blocker[]> {
+  const { assignment, different } = await prove(target)
+  const reasons: Reason[] = []
+  if (assignment !== undefined) reasons.push({ code: 'ASSIGNMENT_DIFFERS', message: assignment })
+  if (different.length > 0) {
+    reasons.push({
+      code: 'PAYLOAD_DIFFERS',
+      message: `the new document would not serve what the old library served: ${different
+        .map((one) => `arm ${one.arm} ${one.locale ?? 'base'}`)
+        .join(', ')}`,
+    })
+  }
+  return reasons.map((reason) => blockerOf(target.oldInstance, experiment, reason))
 }
 
 const noDefault = (instance: ReadInstance['old']): Reason => {
@@ -424,6 +475,7 @@ async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     built = await buildDocument({
       instance: made.key,
       defaultValue,
+      ownValidate: planning.ownValidate.has(folder),
       experiments: converted.experiments.filter((experiment) => experiment.refused === undefined),
       existing: existing?.bytes,
     })
@@ -433,37 +485,37 @@ async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     return { ...planned, blockers: [...planned.blockers, ...unreadableLive(entry)] }
   }
   let experiments = converted.experiments.map((experiment) =>
-    applyOutcome(experiment, built.outcomes.get(experiment.oldKey)),
+    applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue),
   )
   const live = liveOf(converted)
   const blockers = unreadableLive(entry)
+  const at = live === undefined ? -1 : converted.experiments.indexOf(live)
+  const reason = experiments[at]?.reason
+  if (live !== undefined && reason !== undefined) {
+    blockers.push(blockerOf(folder, live.oldKey, reason))
+  }
+  const old = planning.served.get(folder)
   let checkable: Checkable | undefined
-  if (live !== undefined) {
-    const at = converted.experiments.indexOf(live)
-    const reported = experiments[at] as ReportExperiment
-    if (live.refused === undefined) {
-      checkable = {
-        oldInstance: folder,
-        instance: made.key,
-        defaultValue,
-        experiment: live,
-        bytes: built.bytes ?? existing?.bytes,
-      }
+  let proven = false
+  if (old !== undefined) {
+    checkable = {
+      oldInstance: folder,
+      instance: made.key,
+      defaultValue,
+      ownValidate: planning.ownValidate.has(folder),
+      old,
+      bytes: built.bytes ?? existing?.bytes,
     }
-    if (reported.reason !== undefined) {
-      blockers.push(blockerOf(folder, live.oldKey, reported.reason))
-    } else if (checkable !== undefined) {
-      const { different } = await checkPayloads(checkable)
-      if (different.length > 0) {
-        const reason = {
-          code: 'PAYLOAD_DIFFERS',
-          message: `the new document would not serve what the old library served: ${different
-            .map((one) => `arm ${one.arm} ${one.locale ?? 'base'}`)
-            .join(', ')}`,
-        }
-        blockers.push(blockerOf(folder, live.oldKey, reason))
+    if (blockers.length === 0) {
+      const found = await proofBlockers(checkable, live?.oldKey ?? null)
+      proven = found.length === 0
+      blockers.push(...found)
+      const first = found[0]
+      if (first !== undefined) {
         experiments = experiments.map((one, i) =>
-          i === at ? { ...one, status: 'skipped', reason } : one,
+          i === at
+            ? { ...one, status: 'skipped', reason: { code: first.code, message: first.message } }
+            : one,
         )
       }
     }
@@ -490,6 +542,7 @@ async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     write:
       built.bytes === undefined ? undefined : { bytes: built.bytes, version: existing?.version },
     live: checkable,
+    proven,
   }
 }
 
@@ -609,6 +662,38 @@ export const importCommand: Command = {
   },
 }
 
+/**
+ * Every old live experiment, counted from the old store, is proven, left out with `--skip`, or
+ * named by a blocker: one that is none of these gets a blocker of its own.
+ */
+function coverageOf(
+  expected: readonly Expected[],
+  planned: readonly { readonly entry: Entry; readonly plan: Planned }[],
+  skip: ReadonlySet<string>,
+  blockers: readonly Blocker[],
+): { readonly proof: Report['proof']; readonly blockers: readonly Blocker[] } {
+  const proven = new Set(
+    planned.filter(({ plan }) => plan.proven).map(({ entry }) => entry.read.old.folder),
+  )
+  const named = new Set(blockers.map((one) => one.instance))
+  const missed = expected.filter(
+    ({ folder }) => !skip.has(folder) && !proven.has(folder) && !named.has(folder),
+  )
+  return {
+    proof: {
+      live: expected.length,
+      proven: expected.filter(({ folder }) => proven.has(folder)).length,
+      leftOut: expected.filter(({ folder }) => skip.has(folder)).length,
+    },
+    blockers: missed.map(({ folder }) =>
+      blockerOf(folder, null, {
+        code: 'LIVE_NOT_PROVEN',
+        message: 'the old store serves an experiment here that the import did not prove',
+      }),
+    ),
+  }
+}
+
 async function doImport(
   context: Context,
   idsFile: string | undefined,
@@ -620,14 +705,26 @@ async function doImport(
 
   const { source, described } = openSource(context)
   const old = await readOldStore(source)
-  const planning: Planning = { target: await context.storage(), defaults }
+  const expected = await readOldLive(source)
   const skip = new Set(flags.skip ?? [])
+  const ownValidate = new Set(flags.customValidate ?? [])
+  const planning: Planning = {
+    target: await context.storage(),
+    defaults,
+    served: new Map(expected.map((one) => [one.folder, one.live])),
+    ownValidate,
+  }
 
   const folders = new Set([
     ...old.instances.map((entry) => entry.old.folder),
     ...old.unreadable.map((entry) => entry.folder),
   ])
-  const notes = [...old.notes]
+  const notes: string[] = []
+  for (const name of ownValidate) {
+    if (!folders.has(name)) {
+      notes.push(`--custom-validate names an instance the old store does not have: '${name}'`)
+    }
+  }
   for (const name of Object.keys(defaults)) {
     if (!folders.has(name)) {
       notes.push(`the defaults file names an instance the old store does not have: '${name}'`)
@@ -644,7 +741,7 @@ async function doImport(
   const reports: ReportInstance[] = []
   const blockers: Blocker[] = []
   for (const folder of old.unreadable) {
-    const reason = { code: 'INDEX_UNREADABLE', message: folder.reason }
+    const reason = { code: folder.code, message: folder.reason }
     const leftOut = skip.has(folder.folder)
     reports.push({
       oldName: folder.folder,
@@ -691,6 +788,16 @@ async function doImport(
     blockers.push(...made.blockers)
   }
 
+  // An archive that cannot be read may hold experiments: it stops the run until it is dealt with.
+  for (const read of old.instances) {
+    if (read.archiveProblem !== undefined && !skip.has(read.old.folder)) {
+      const reason = { code: 'ARCHIVE_UNREADABLE', message: read.archiveProblem }
+      blockers.push(blockerOf(read.old.folder, null, reason))
+    }
+  }
+  const coverage = coverageOf(expected, planned, skip, blockers)
+  blockers.push(...coverage.blockers)
+
   const live = planned.flatMap(({ plan }) => (plan.live === undefined ? [] : [plan.live]))
   if (live.length > 0) notes.push(NUMBER_IDS)
   let check: Check | undefined
@@ -719,6 +826,12 @@ async function doImport(
     source: described,
     instances: reports,
     blockers,
+    proof: coverage.proof,
+    customValidate: planned.flatMap(({ entry }) =>
+      ownValidate.has(entry.read.old.folder) && !skip.has(entry.read.old.folder)
+        ? [{ oldName: entry.read.old.folder, newName: entry.made.key }]
+        : [],
+    ),
     ...(check === undefined ? {} : { check }),
     notes,
     totals: totalsOf(reports),
