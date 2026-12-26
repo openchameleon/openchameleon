@@ -213,6 +213,7 @@
     {"id":"alice","seed":2903771455,"arms":["control","treatment"],"splits":[5000,5000],"digest":1131351749,"bucket":2634,"variation":"control"},
     {"id":"user-6565","seed":2903771455,"arms":["control","treatment"],"splits":[5000,5000],"digest":1598969967,"bucket":3722,"variation":"control"},
     {"id":"user-6565","seed":17,"arms":["control","treatment"],"splits":[5001,4999],"digest":2147872130,"bucket":5000,"variation":"control"},
+    {"id":"user-1728012","seed":17,"arms":["control","treatment"],"splits":[7735,2265],"digest":3322157203,"bucket":7734,"variation":"control"},
     {"id":"user-0","seed":0,"arms":["control","treatment"],"splits":[5000,5000],"digest":861677947,"bucket":2006,"variation":"control"},
     {"id":"user-7","seed":0,"arms":["control","variant-1","variant-2"],"splits":[3300,3300,3400],"digest":1745014256,"bucket":4062,"variation":"variant-1"},
     {"id":"user-14","seed":0,"arms":["control","treatment"],"splits":[1000,9000],"digest":3961864700,"bucket":9224,"variation":"treatment"},

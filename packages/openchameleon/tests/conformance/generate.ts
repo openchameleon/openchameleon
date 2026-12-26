@@ -158,6 +158,15 @@ function seedCases(): Case[] {
   ]
 }
 
+/**
+ * An id whose digest lands just below a bucket edge: scaled by 2^32 - 1, a likely slip, it falls in the
+ * next bucket, and the range edge there puts it in the other arm. About one id in 860,000 shows the
+ * difference, so no other case would.
+ */
+function scaleCases(): Case[] {
+  return [makeCase('user-1728012', 17, [7735, 2265])]
+}
+
 function bulkCases(): Case[] {
   const seeds = [0, 0xffffffff, SEED, 2 ** 31, 0xdeadbeef]
   const tables = [
@@ -334,6 +343,7 @@ export function generateVectorsText(): string {
     ...digestSideCases(),
     ...edgeCases(),
     ...seedCases(),
+    ...scaleCases(),
     ...bulkCases(),
   ]
   const lines: string[] = ['{']

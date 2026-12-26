@@ -37,6 +37,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Fixed
 
 - **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
+- A refused state change reads "cannot activate an experiment that is live"; it used to say "a activate is not allowed". The error codes are the same.
 - A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.

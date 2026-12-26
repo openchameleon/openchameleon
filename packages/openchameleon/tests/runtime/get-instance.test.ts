@@ -118,6 +118,7 @@ describe('stored payloads are checked against the default, at getInstance and at
     )
     await h.clock.advance(INTERVAL)
     expect(h.lines('INVALID_PAYLOAD')).toHaveLength(1)
+    expect(JSON.stringify([h.logs, h.errors])).not.toContain(SECRET)
     expect(instance.view().active?.servable).toBe(false)
     await h.adapter.put('paywall', doc({ state: 'live' }))
     await h.clock.advance(INTERVAL)
