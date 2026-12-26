@@ -8,7 +8,7 @@ How to set up, what the checks run, and how a change is reviewed and merged.
 
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). [`ROADMAP.md`](ROADMAP.md) says what the first release
 holds and what is next; for a change that adds to the public API, open an issue first, because a new export is a promise.
-New to the code? [`guide/code-map.md`](guide/code-map.md) says what every folder and file is for.
+New to the code? [`guide/code-map.md`](guide/code-map.md) says what every folder and source file is for.
 
 ## Table of contents
 
@@ -79,7 +79,7 @@ ignored the same way.
 | `pnpm test:release`      | the tests of the repository's scripts                                                                                                                                                                                                                                                                  |
 | `pnpm build`             | builds every package                                                                                                                                                                                                                                                                                   |
 | `pnpm api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); regenerate with `pnpm api:surface` after an intended change, and see [`api-surface/README.md`](api-surface/README.md)                                                                 |
-| `pnpm smoke`             | loads each built package through its `exports` map, under ESM and `require`                                                                                                                                                                                                                            |
+| `pnpm smoke`             | loads each built package through its `exports` map, under ESM and `require`, and runs the library README's first example                                                                                                                                                                               |
 | `pnpm check:tarballs`    | each package's tarball holds only its own files                                                                                                                                                                                                                                                        |
 | `pnpm check:leaks`       | no packed file holds a credential                                                                                                                                                                                                                                                                      |
 | `pnpm check:examples`    | the TypeScript examples in the guides and READMEs compile against the code                                                                                                                                                                                                                             |

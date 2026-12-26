@@ -25,7 +25,7 @@ Include what lets us reproduce it:
 - what an attacker needs to be able to do (supply an id, write a stored document, read the bucket) and what they gain;
 - the smallest input or call sequence that shows it, and what you expected instead.
 
-You get a first answer within 3 working days and an assessment within 10 working days.
+We aim to give you a first answer within 3 working days and an assessment within 10.
 
 Good-faith research is welcome: test against your own buckets and keys, stay within what is needed to show the issue, do
 not read or keep other people's data, and report privately.
@@ -85,5 +85,5 @@ If you are unsure whether something is in scope, report it privately; we would r
 
 **Who changed a document.** The `operator` in an experiment's history is whatever the writer passed, unchecked, and
 anyone who can write the bucket can rewrite the history along with the document. Ask the store instead: turn on bucket
-versioning, which keeps each earlier version of a document, and record access with AWS CloudTrail data events for S3
-(or S3 server access logs), which name the identity behind each write. Neither is on until you turn it on.
+versioning, which keeps each earlier version of a document, and record access with AWS CloudTrail data events for S3,
+which name the identity behind each write (S3 server access logs do too, but AWS does not promise that they are complete). Neither is on until you turn it on.
