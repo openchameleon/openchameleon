@@ -1,16 +1,18 @@
 # Migrating from `aws-chameleon` to OpenChameleon
 
 > **Purpose:** move a production application from `aws-chameleon` to OpenChameleon: the install, every
-> call site, the data your own code keeps about experiments, the experiments themselves and the order
-> to roll it out in.
+> call site, the data your own code keeps about experiments, the experiments themselves and the one day
+> on which you switch.
 > **Scope:** an engineer who runs `aws-chameleon` 2.0.4 (the last release) today. The library reads no
 > `aws-chameleon` bucket and keeps no compatibility shim; the command line's one-time `import` reads an old
-> bucket, read only, and converts its experiments. So this is a plan to follow, not a switch to
-> flip. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
+> bucket, read only, and converts its experiments. So moving is a plan to follow, carried out in one
+> release. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
-> **Status:** release 0.2.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli`
-> are on npm, and these commands install them.
+> **Status:** `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` 0.2.0 are on npm, but **this
+> guide needs the release after 0.2.0, which is not published yet.** It describes the code on `main`. The
+> 0.2.0 import does not bring a live experiment over live, so check `openchameleon --version` before you
+> plan the day.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
 > `@openchameleon/s3` or `@openchameleon/cli` on `main`; where it says "run", it was also executed
 > against the built packages with the file adapter. What `aws-chameleon` does is read in the source of
@@ -20,7 +22,9 @@
 
 ## Table of contents
 
-- [Checklist](#checklist)
+- [The one-day move](#the-one-day-move): [before](#before-the-day), [the day](#the-day),
+  [rolling back](#rolling-back), [old names](#keep-the-old-names-in-events-and-comparisons),
+  [what can go wrong](#what-can-go-wrong)
 - [What changes at a glance](#what-changes-at-a-glance)
 - [1. Install and setup](#1-install-and-setup)
 - [2. Handles created at module load in CommonJS](#2-handles-created-at-module-load-in-commonjs)
@@ -36,48 +40,317 @@
 - [12. Keeping users in their arm](#12-keeping-users-in-their-arm)
 - [13. Operations](#13-operations)
 - [14. Runbooks and scripts](#14-runbooks-and-scripts)
-- [15. Rolling out](#15-rolling-out)
-- [16. Moving the experiments](#16-moving-the-experiments)
+- [15. Moving the experiments](#15-moving-the-experiments)
 - [Every old call, and where it went](#every-old-call-and-where-it-went)
 - [What is gone](#what-is-gone)
 - [What was run](#what-was-run)
 
-## Checklist
+## The one-day move
 
-The steps in the order to do them. Each links to the section that explains it.
+One release swaps the libraries. Every server moves with that release: no instance is moved on its own,
+and no code asks both libraries. Users keep their arms because the import copies each live experiment's seed
+and split ([section 12](#12-keeping-users-in-their-arm)).
 
-1. **Understand what changes** and what keeps a user in their arm:
-   [what changes at a glance](#what-changes-at-a-glance) and
-   [section 12](#12-keeping-users-in-their-arm). Imported experiments keep every user's arm, for ids your code
-   passes as text; check that it does not pass numbers.
-2. **Create the new bucket**, its roles and run `openchameleon init`:
-   [section 1](#1-install-and-setup) and [section 13](#13-operations).
-3. **Install** `openchameleon` and `@openchameleon/s3` and start the library once, awaited, at
-   application startup: [section 1](#1-install-and-setup) and
-   [section 2](#2-handles-created-at-module-load-in-commonjs).
-4. **Write each instance's default in code**: the value your code served when `getVariation` returned
-   `null`, not the stored template:
-   [section 1](#1-install-and-setup) and [section 6](#6-defaults-computed-per-request).
-5. **Port the call sites that serve users**: the result fields
-   ([section 4](#4-results)), exposure ([section 11](#11-exposure)) and any defaults computed per
-   request ([section 6](#6-defaults-computed-per-request)).
-6. **Decide what to do about ids your own database or analytics stored:**
-   [section 5](#5-ids-stored-outside-the-library).
-7. **Port the management code**: handles without a template ([section 3](#3-management-code-that-called-the-instance-getter-without-a-template)),
-   write errors ([section 7](#7-writes-and-errors)), admin screens ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)),
-   translations ([section 9](#9-translations)) and your own scripts and runbooks
-   ([section 14](#14-runbooks-and-scripts)).
-8. **Port the tests:** [section 10](#10-tests).
-9. **Move the experiments** with `openchameleon import`: a dry run with `--check-ids` first, then `--apply`;
-   each arrives in the state it was in, the live one live, with its old times:
-   [section 16](#16-moving-the-experiments).
-10. **Deploy with both libraries side by side**, the new one not yet asked for any user, and prove it
-    starts, refreshes and logs: [section 15](#15-rolling-out).
-11. **Freeze experiment changes in both libraries** and **cut over one instance at a time**, behind a switch you can
-    flip back:
-    [section 15](#15-rolling-out) and [section 12](#12-keeping-users-in-their-arm).
-12. **Remove `aws-chameleon`**, its environment variables and the permissions only it needed:
-    [section 15](#15-rolling-out).
+```text
+ expected (the plan; see "What was run")
+
+ before   port the code on a branch, not deployed ─► find numeric ids ─► write defaults.json
+          ─► rehearse the import into a throwaway prefix
+
+ the day  1 freeze experiment edits
+          2 import into a FRESH prefix (the old bucket is only read; exit 0)
+          3 check real ids: arm, payload, locale
+          4 deploy the release WITHOUT aws-chameleon
+          5 watch
+          6 soak, still frozen
+          7 unfreeze  ◄── point of no return
+
+ rollback (steps 1 to 6): redeploy the previous release. The old bucket is as it was, users keep their arms.
+```
+
+### Before the day
+
+1. **Wire the new store.** A bucket, a read-only server role and a management role
+   ([section 1](#1-install-and-setup), [section 13](#13-operations)). Keep the old bucket, its
+   permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them.
+2. **Port the code** on a branch and do not deploy it: install and startup
+   ([sections 1](#1-install-and-setup) and [2](#2-handles-created-at-module-load-in-commonjs)), each instance's
+   default ([sections 1](#1-install-and-setup) and [6](#6-defaults-computed-per-request)), result fields
+   ([section 4](#4-results)), exposure ([section 11](#11-exposure)), stored names
+   ([section 5](#5-ids-stored-outside-the-library)), management code
+   ([sections 3](#3-management-code-that-called-the-instance-getter-without-a-template), [7](#7-writes-and-errors),
+   [8](#8-admin-apis-built-on-the-old-experiment-shape), [9](#9-translations) and
+   [14](#14-runbooks-and-scripts)) and tests ([section 10](#10-tests)). Include the
+   [name mapping](#keep-the-old-names-in-events-and-comparisons).
+3. **Find numeric ids.** The old library gave every number the same arm; the new one hashes its digits, so those
+   users are spread over the arms and no import can prevent it. List the call sites, then check the type of the
+   first argument at each one:
+
+   ```sh
+   grep -rn "getVariation(" --include='*.js' --include='*.ts' --exclude-dir=node_modules .
+   ```
+
+   Look for an integer database key, `Number(...)`, `parseInt(...)`, a unary `+`, and a number read from a JSON
+   body. If you cannot tell from the code, log `typeof id` in the running release for a day.
+
+4. **Write `defaults.json`**: for each old instance name, the value your code served when `getVariation`
+   returned `null` ([section 1](#1-install-and-setup)).
+5. **Rehearse** the whole of step 2 into a throwaway prefix, such as `rehearsal-2026-01-08/`, and run step 3
+   against it. Fix what it reports.
+
+### The day
+
+**1. Freeze experiment edits**, in the old library and in the new store, until step 7. No new experiment, no
+activate or deactivate, no payload or split change.
+
+**2. Import into a fresh prefix.** Use a prefix that has never been written, for example one with the date of
+the day. **Never reuse the rehearsal's**, or the prefix of an attempt you gave up: the import changes nothing that
+is already there, so leftovers make the real run stop or report `exists` once the old store has moved on. Keep it
+in a new bucket, not the old one. The release you deploy in step 4 reads this same prefix (the examples in this guide write `prod/`).
+
+```sh
+openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
+openchameleon init --env production --prefix live-2026-01-15/
+openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
+  --defaults defaults.json --check-ids ids.txt
+openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
+  --defaults defaults.json --check-ids ids.txt --map migration --apply
+```
+
+`ids.txt` is real ids, one per line. The first `import` is a dry run. Run the second only when the first exits 0,
+and go on only when the second exits 0 too. Read the `SUMMARY` at its end and do what each `do:` line says, adding
+the flags it gives (`--custom-validate`, `--skip`) to every later run. A run that got as far as its report has
+written the map even when it failed, and the map never overwrites, so give a rerun a new `--map` name. The old library has no prefix of its own: it
+writes `<instance>/index.json` at the root of its bucket. Add `--from-prefix` only if you read a copy that sits under
+one.
+
+**`--skip` on a live experiment gives its users the default.** The report may suggest a `--skip`; before you paste
+it, check the name against the old library's own list, below, and be sure the experiment is one you can lose.
+
+Then compare what arrived with what the old library has. **Exit 0 alone does not show an instance the old store no
+longer lists**, for example one whose files were removed while running servers still hold it in memory.
+
+```sh
+aws s3 cp s3://old-experiments/index.json -                      # activeInstances: what the old library lists as live
+aws s3 cp s3://old-experiments/paywall/index.json -              # activeExperiment: which one, per instance
+openchameleon list --env production --prefix live-2026-01-15/    # what the new store holds
+```
+
+Every name in `activeInstances`, and every name your code passes to the old `getInstance`, must be in the new
+list, each with the same live experiment.
+
+**3. Check real ids with your own code.** `--check-ids` cannot see your `validate`, and it reads the old bucket,
+not your running servers. A server whose `validate` refuses a payload serves the default to everyone in that
+experiment and logs `INVALID_PAYLOAD`. So run the ported code's own `getInstance`, with its real default and
+`validate`, against the fresh prefix, for real ids in the locales your app really sends.
+
+First save what the old library answers, from the running release (or take the arms your analytics recorded and
+leave `data` out). Pass no `locale` key when there is none: `{ locale: undefined }` makes the old library answer
+`null`. Use the same template and options as your app: the old library saves its index when it starts, and
+options change the stored seed.
+
+```js
+// in the old release, where `paywall` is your old handle and it has finished loading
+const r = paywall.getVariation(id, locale ? { locale } : {})
+const answer = {
+  id,
+  locale,
+  variation_name: r ? r.variation_name : null,
+  data: r ? r.data : undefined,
+}
+fs.appendFileSync('old-answers.jsonl', `${JSON.stringify(answer)}\n`)
+```
+
+Then compare. Turn exposure recording off for this run, so the check is not counted as traffic:
+
+```ts
+import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
+import type { Instance } from 'openchameleon'
+
+// Your ported code (section 2) and the mapping module below.
+declare function startExperiments(): Promise<void>
+declare function stopExperiments(): Promise<void>
+declare function paywallInstance(): Instance<{ layout: string; trialDays: number }>
+declare function oldNames(
+  instance: string,
+  experiment: string,
+  variation: string,
+): { variation_name: string }
+
+interface OldAnswer {
+  id: string
+  locale?: string
+  variation_name: string | null
+  data?: unknown
+}
+
+await startExperiments()
+const paywall = paywallInstance()
+const lines = readFileSync('old-answers.jsonl', 'utf8').split('\n').filter(Boolean)
+let differ = 0
+for (const [index, line] of lines.entries()) {
+  const old = JSON.parse(line) as OldAnswer
+  const v = paywall.getVariation(old.id, { locale: old.locale ?? null })
+  const arm =
+    v.variation === null || v.experiment === null
+      ? null
+      : oldNames(paywall.name, v.experiment, v.variation).variation_name
+  const armDiffers = arm !== old.variation_name
+  const payloadDiffers =
+    old.data !== undefined &&
+    old.variation_name !== null &&
+    !isDeepStrictEqual(structuredClone(v.data), old.data)
+  if (armDiffers || payloadDiffers) {
+    differ += 1
+    console.log(`line ${index + 1}: the ${armDiffers ? 'arm' : 'payload'} differs`)
+  }
+}
+console.log(`${lines.length} answers, ${differ} differ`)
+process.exitCode = differ === 0 && lines.length > 0 ? 0 : 1
+await stopExperiments()
+```
+
+The one difference to expect is a locale. **This is a visible change:** the old library matched a tag exactly, so
+`es-MX` with only `es` stored got the base payload; the new one falls back to the `es` overlay. The import's report
+names, per instance, the stored tags affected. Find the users by listing the distinct locales your app sends and
+looking for one whose language is stored but whose exact tag is not (`es-MX` or `ES` against `es`, `es_MX`
+against `es`). Accept it, or do not send the region for that instance until after the unfreeze.
+
+**4. Deploy the release without `aws-chameleon`**, with the fresh prefix and the `migration.json` written in step 2. A rolling deploy runs old and new servers together for some minutes. Both give a user the same arm, so nobody
+moves. The names in events differ, which the mapping handles.
+
+**5. Watch.** Alert on `STORE_EMPTY` (a wrong bucket or prefix: everyone gets the default), `INVALID_PAYLOAD`,
+`DOCUMENT_REFUSED`, `REFRESH_FAILED`, `CONFIG_STALE`, `INVALID_ID` and `ON_EXPOSURE_FAILED`
+([the usage guide](usage.md#9-watch-it-run)). Check that exposures arrive, with the old names, and that each
+arm's share looks as it did.
+
+**6. Soak, still frozen**, long enough that a problem would have shown, such as a full weekly cycle of your
+traffic.
+
+**7. Unfreeze. This is the point of no return:** a rollback after it loses the edits made in the new store. Then
+remove the `CHAMELEON_*` variables and the old permissions (`s3:CreateBucket`, and write access on serving
+roles), and keep the old bucket as the record of the old experiments. From now on payloads and experiments change
+as usual: `continueFrom`, deactivating, archiving and deleting imported experiments work as for any other.
+Imported experiments of one instance share a seed until they end.
+
+### Rolling back
+
+While edits are frozen, redeploy the previous release. The import only read the old bucket, so the previous
+release finds it as it was, and users keep their arms. Exposures your analytics received from the new release
+stay. If you wrote new names into your own data ([section 5](#5-ids-stored-outside-the-library)), the old release
+needs the old ones again.
+
+Nothing carries a change from the new store back to the old bucket. If someone changed the new store anyway:
+
+| Changed in the new store      | After going back                                            | To redo by hand in the old library                              |
+| ----------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------- |
+| an experiment was stopped     | the old library still runs it: users are in arms again      | deactivate it                                                   |
+| an imported one was activated | the old library does not run it                             | activate it                                                     |
+| a new experiment was started  | the old library does not know it                            | create it again; it draws users afresh, so do not pool the data |
+| payloads or splits changed    | users see the old ones, and a changed split moves them back | make the same change                                            |
+
+### Keep the old names in events and comparisons
+
+The import makes keys from the old free-text names (`Big Button` becomes `big-button`), so the new library reports
+other names than the old one did. Map them back **from the first deploy**, using `migration.json` from `--map`:
+in `onExposure`, and wherever your code compares a returned name.
+
+```ts
+import { readFileSync } from 'node:fs'
+import type { ExposureEvent } from 'openchameleon'
+
+/** The parts of the `--map` JSON file read here. */
+interface ImportMap {
+  instances: {
+    oldName: string
+    newName: string | null
+    experiments: {
+      oldName: string | null
+      oldId: string | null
+      newName: string | null
+      status: string
+      arms: { oldName: string; oldId: string; newName: string }[]
+    }[]
+  }[]
+}
+
+export interface OldNames {
+  instance: string
+  experiment_name: string
+  experiment_id: string
+  variation_name: string
+  variation_id: string
+}
+
+const map = JSON.parse(readFileSync('migration.json', 'utf8')) as ImportMap
+const known = new Map<string, OldNames>()
+for (const instance of map.instances) {
+  for (const experiment of instance.experiments) {
+    // Skip what the run left out or refused: its names were never created.
+    if (!['created', 'alreadyImported', 'ready'].includes(experiment.status)) continue
+    for (const arm of experiment.arms) {
+      known.set(JSON.stringify([instance.newName, experiment.newName, arm.newName]), {
+        instance: instance.oldName,
+        experiment_name: experiment.oldName ?? '',
+        experiment_id: experiment.oldId ?? '',
+        variation_name: arm.oldName,
+        variation_id: arm.oldId,
+      })
+    }
+  }
+}
+
+/** The old names for new ones. An experiment created after the move keeps its own. */
+export function oldNames(instance: string, experiment: string, variation: string): OldNames {
+  return (
+    known.get(JSON.stringify([instance, experiment, variation])) ?? {
+      instance,
+      experiment_name: experiment,
+      experiment_id: experiment,
+      variation_name: variation,
+      variation_id: variation,
+    }
+  )
+}
+
+/** What to send to analytics from `onExposure`. */
+export function withOldNames(event: ExposureEvent) {
+  const old = oldNames(event.instance, event.experiment, event.variation)
+  return {
+    ...event,
+    instance: old.instance,
+    experiment: old.experiment_name,
+    experimentId: old.experiment_id,
+    variation: old.variation_name,
+    variationId: old.variation_id,
+    // If analytics drops repeats by key, write the key your old release wrote. This is one shape.
+    exposureKey: JSON.stringify([
+      old.instance,
+      old.experiment_name,
+      old.variation_name,
+      event.unitId,
+    ]),
+  }
+}
+```
+
+So `onExposure: (event) => analytics.track('exposure', withOldNames(event))`, and a comparison such as
+`r.variation_name === 'Big Button'` becomes
+`v.variation !== null && oldNames(paywall.name, v.experiment, v.variation).variation_name === 'Big Button'`.
+The old ids are text in the map: convert them if your analytics holds numbers. The mapping can go when the last
+imported experiment has ended.
+
+### What can go wrong
+
+| What you see                                     | Why                                                                                        | What to do                                                              |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                           | do what each `do:` line says; you are still on the old library          |
+| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                            | take a new prefix                                                       |
+| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                     | find its files or its default, then run again before deploying          |
+| step 3 prints an arm that differs                | numeric ids, a wrong prefix, or an edit during the freeze                                  | do not deploy until you know which                                      |
+| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`) | roll back                                                               |
+| events carry new names                           | the mapping is missing or reads another file                                               | deploy the fix; rename the events already recorded with `migration.csv` |
 
 ## What changes at a glance
 
@@ -125,12 +398,11 @@ npm install openchameleon @openchameleon/s3
 npm install --save-dev @openchameleon/cli
 ```
 
-Do not uninstall `aws-chameleon` yet if you roll out side by side ([section 15](#15-rolling-out)); install
-the new ones first and remove the old one at the end. Node.js 22 or later is required (the old library
+The release that uses the new packages no longer ships the old one ([the one-day move](#the-one-day-move)).
+Node.js 22 or later is required (the old library
 said Node 8). Both new libraries ship ESM and CommonJS builds with types (verified in code; the
 CommonJS build of each was `require`d and used in a run). `@openchameleon/s3` brings the AWS SDK v3 S3
-client as its own dependency; the old library's `aws-sdk` v2 is a different package and the two can be
-installed together.
+client as its own dependency.
 
 **The bucket.** Create a new bucket (or at least a new prefix; see the warning below) and follow
 [the usage guide's quickstart](usage.md#1-create-the-bucket): private, versioned, encrypted, HTTPS only.
@@ -323,24 +595,8 @@ polled it (or called `reinitializeMainIndex()` to force a reload). Neither exist
 resolution of `create()`: delete the polling loop and `await` the promise. A health endpoint that wants
 more than "started" asks `status()`, which answers from memory. Its `ready` is true once a listing of the
 store has answered and at least one of the documents it showed was loaded, or it showed none, and stays true from
-then on; it says nothing about one particular instance, which you look for in `status().instances`:
-
-```ts
-import { OpenChameleon, type Chameleon } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
-
-let chameleon: Chameleon | undefined
-
-export async function connect(): Promise<void> {
-  chameleon = await OpenChameleon.create({
-    storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-    onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
-  })
-}
-
-/** False until this server has loaded something, or has seen that there is nothing to load. */
-export const ready = (): boolean => chameleon?.status().ready === true
-```
+then on; it says nothing about one particular instance, which you look for in `status().instances`. The example
+below shows it.
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
 served `null` forever and your code used its own fallback. By default `create()` rejects instead, and the
@@ -366,29 +622,24 @@ export async function connect(): Promise<void> {
   })
 }
 
-/** False until this server has loaded something, at boot or later, or has seen that there is nothing to load. */
+/** For a health check. False until something is loaded, or there is nothing to load. */
 export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
-What the option does, verified in the runtime:
+What the option does, verified in the runtime
+([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) has the rest):
 
-- It absorbs a failure of the store or of one document: what was read and accepted is served, and an instance
-  whose document is refused (invalid, or another format version) or could not be read serves its default, with
-  `DOCUMENT_REFUSED` or `REFRESH_FAILED` logged. Only invalid options still reject `create()`.
-- The first pass over the store is given five seconds (a fixed bound, not an option): what was read by then is
-  served. A store that hangs makes `create()` resolve within five seconds on defaults. Without the option
-  `create()` waits the full pass deadline (three refresh intervals, at least 30 seconds) and then rejects.
-- While the store has not been read, every `getVariation` answers the default you gave `getInstance`, with
-  `variation` and `experiment` `null`, and **no exposure is recorded**, so a test that is not running is never
-  counted. A `force` option throws `FORCE_UNRESOLVED` until then, as it does for an instance with no document.
-- The refresh keeps running on its normal schedule, and `create()` has already resolved, so there is nothing to
-  retry by hand. `onStart` is called at the first listing of the store that answers, at boot or later.
-  `CONFIG_STALE` comes at the tenth unsuccessful pass counting the one at boot (about 4.5 minutes at the default
-  interval) ([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
-  The reference is [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down).
+- A failure of the store or of one document does not reject `create()`: what was read is served, and an instance
+  whose document is refused or unread serves its default, with `DOCUMENT_REFUSED` or `REFRESH_FAILED` logged. Only
+  invalid options still reject.
+- The first pass over the store is given five seconds. Without the option `create()` waits the full pass deadline
+  (three refresh intervals, at least 30 seconds) and then rejects.
+- While the store has not been read, every `getVariation` answers your default with `variation` and `experiment`
+  `null`, **no exposure is recorded**, and a `force` option throws `FORCE_UNRESOLVED`.
+- The refresh keeps running on its normal schedule, so there is nothing to retry by hand.
 
 A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
-instance serves its default, so alert on that code right after switching.
+instance serves its default, so alert on that code.
 
 After startup nothing is thrown for a store failure: the library keeps serving the last good copy and writes
 `REFRESH_FAILED` and, after ten refreshes in a row that did not fully succeed, `CONFIG_STALE`
@@ -473,7 +724,7 @@ if (v.variation !== null) {
   // the user is in an experiment: v.experiment names it, v.variation names the arm
 }
 
-// During the move, the old field names for code you have not ported yet:
+// The old field names, holding new names (the one-day move has the mapping to the old ones):
 const oldShape = { data: v.data, variation_name: v.variation, experiment_name: v.experiment }
 ```
 
@@ -485,6 +736,8 @@ Things that bite when a call site is ported mechanically:
 - **`data` is frozen at every depth.** The old library handed out the object it held in memory, and code that
   added a field to it worked. Now the write throws in strict mode (ES modules) and is silently ignored in
   sloppy mode (a CommonJS file without `'use strict'`; run). Copy first: `const page = structuredClone(v.data)`.
+- **Objects in `data` have no prototype** (run). `v.data.hasOwnProperty('x')` throws (use `Object.hasOwn`), and
+  `assert.deepStrictEqual(v.data, { ... })` fails on equal content; compare `structuredClone(v.data)`.
 - **The id.** Any non-empty string of at most 256 UTF-8 bytes, or a safe integer, which becomes its decimal digits
   (`123` and `'123'` give the same arm). The old check refused any falsy id, so `0` was refused; now `0` is the
   id `'0'` (run). **The old library did not hash a number's digits:** it hashed any id that was not a string as if it
@@ -503,122 +756,36 @@ Things that bite when a call site is ported mechanically:
 
 ## 5. Ids stored outside the library
 
-`aws-chameleon` gave every experiment and variation a `name` (free text) and an `id` (a number or generated
-string you chose) and returned both. Applications copied them into their own database tables, unique keys and
-analytics properties, often as one string: `` `${experiment_name}-${experiment_id}` `` (the library itself
-joins them this way as its storage key). OpenChameleon has only names, and they are the identifiers. You have two
-ways to carry old data across; both rest on a one-time map from the old ids to the new names, which
-[`openchameleon import --map`](#16-moving-the-experiments) writes as it converts each experiment.
+`aws-chameleon` gave every experiment and variation a `name` (free text) and an `id` (a number or string you chose)
+and returned both. Applications copied them into their own tables, unique keys and analytics properties, often as one
+string: `` `${experiment_name}-${experiment_id}` `` (the library itself joins them this way as its storage key).
+OpenChameleon has only names, and they are the identifiers.
 
-**The map.** `openchameleon import --map <path>` writes `<path>.json` and `<path>.csv` (verified in code,
-`packages/cli/src/import/report.ts`). The JSON lists each old instance with its new name and status, and under
-it each experiment (`oldComposite` is the old `name-id` string, `oldId`, `oldName`, `newName`, `status`) and each
-arm (`oldComposite`, `oldId`, `oldName`, `newName`). The CSV has one row per instance, experiment and arm, under
-the header `kind`, `old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`,
-`old_variation_name`, `old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`; a cell that a
-spreadsheet would read as a formula gets a leading `'`, and the JSON holds the exact text. It also lists what was
-skipped, under the names it would have had. A dry run writes it too, so you can wire the translation before
-anything moves. The import's key rule is the one below.
+**What a name may be** (verified in code): `^[a-z0-9][a-z0-9_-]{0,63}$`, so lowercase letters, digits, `_` and `-`,
+starting with a letter or a digit, at most 64 characters. `openchameleon import` makes each old name into one:
+accents dropped, letters lower-cased, every run of another character a hyphen, a repeat gets `-2`
+([the exact rule](../packages/cli/README.md#what-each-old-thing-becomes)). `Paywall Test (2020)` is
+`paywall-test-2020`. The experiment keeps its old title as its `label`: free text for people, which may repeat. Arms
+have no label, so an arm's old name survives only in your map.
 
-**What the new name grammar accepts** (verified in code): 1 to 64 characters, matching
-`^[a-z0-9][a-z0-9_-]{0,63}$`: lowercase letters, digits, `_` and `-`, starting with a letter or a digit. So
-these old values are **not** valid keys: anything with a capital letter (`Paywall`), a space (`Big Button`), a
-dot, a slash, an accent or any other punctuation, one that starts with `-` or `_`, an empty string, and anything
-over 64 characters. Numbers written as digits are fine (`1587`), and so are lowercase UUIDs.
+**The map.** `openchameleon import --map <path>` writes `<path>.json` and `<path>.csv` (verified in code). The JSON
+lists each old instance with its new name and status, under it each experiment (`oldComposite` is the old `name-id`
+string, `oldId`, `oldName`, `newName`, `status`) and each arm (`oldComposite`, `oldId`, `oldName`, `newName`). The CSV
+has one row per instance, experiment and arm (`old_composite`, `new_instance`, `new_experiment`, `new_arm` and so on);
+a cell a spreadsheet would read as a formula gets a leading `'`, and the JSON holds the exact text. It also lists what
+was skipped, under the names it would have had. A dry run writes it too. It never overwrites a file.
 
-**How they become keys.** Slugify the old name into a key, make it unique, and keep the old title as the
-experiment's `label`: a label is free text for people (spaces, capitals, any language, no control characters)
-and may repeat. Arms have no label, so an arm's old name survives only in your map.
+**Choose per consumer.**
 
-```ts
-/** A valid key from free text: lowercase, accents dropped, anything else becomes a hyphen. */
-export function toKey(text: string): string {
-  const slug = text
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .slice(0, 64)
-    .replace(/-+$/, '')
-  return slug === '' ? 'x' : slug
-}
+- **A. Keep emitting the old values.** Translate new names back with
+  [the mapping module](#keep-the-old-names-in-events-and-comparisons); for a combined string, join them as your old
+  code did. One change in code, no change to data. A **new** experiment needs a **new** string of your choosing:
+  reusing an old one merges two different populations in your history.
+- **B. Use the new names and rewrite history once**, in the same release that starts writing them. Generate the
+  rewrite from the map, not by hand, and change whatever joins on the old string (a report, a unique key) with it.
+  It costs a one-time rewrite and leaves no translation layer.
 
-/** The key, made unique among those already taken (it records the one it returns). */
-export function uniqueKey(text: string, taken: Set<string>): string {
-  const base = toKey(text)
-  let key = base
-  for (let n = 2; taken.has(key); n += 1) {
-    const suffix = `-${n}`
-    key = `${base.slice(0, 64 - suffix.length)}${suffix}`
-  }
-  taken.add(key)
-  return key
-}
-
-// toKey('Paywall Test (2020)') === 'paywall-test-2020'
-```
-
-**Choice A: keep emitting the old string.** Whatever stores or reports the old combined string keeps getting the
-same values from a map written once. The map is keyed by the new names; the values are the old composites:
-
-```ts
-import type { ExposureEvent } from 'openchameleon'
-
-interface LegacyNames {
-  /** The old `${experiment_name}-${experiment_id}`. */
-  readonly experiment: string
-  /** New arm name to the old `${variation_name}-${variation_id}`. */
-  readonly variations: Readonly<Record<string, string>>
-}
-
-export const LEGACY: Readonly<Record<string, LegacyNames>> = {
-  'paywall-test-2020': {
-    experiment: 'Paywall Test (2020)-1587',
-    variations: { control: 'Control-1588', 'big-button': 'Big Button-1589' },
-  },
-}
-
-/** What the old code stored for a result: both composite strings, or undefined for an unmapped experiment. */
-export function legacyIds(experiment: string, variation: string) {
-  const known = LEGACY[experiment]
-  const old = known?.variations[variation]
-  return known === undefined || old === undefined
-    ? undefined
-    : { experiment: known.experiment, variation: old }
-}
-
-/** The same event with the old composite strings, when the exposure sink still expects them. */
-export function withLegacyIds(event: ExposureEvent): ExposureEvent {
-  const old = legacyIds(event.experiment, event.variation)
-  return old === undefined
-    ? event
-    : { ...event, experiment: old.experiment, variation: old.variation }
-}
-```
-
-A new experiment (one OpenChameleon has never seen) needs a **new** composite string of your choosing, not the
-old one: reusing an old string for a new cohort merges two different populations in your history
-([section 12](#12-keeping-users-in-their-arm)).
-
-**Choice B: switch to the names and translate history once.** New events carry the new names. Old events are
-rewritten from the same map, once, in whatever store holds them, by a script that replaces each old composite
-string with its new name:
-
-```js
-// old composite string to new experiment name, from the map built in section 16
-const rename = { 'Paywall Test (2020)-1587': 'paywall-test-2020' }
-```
-
-Generate the rewrite from the map rather than by hand. If anything joins on the composite (a report, a key), change it in the same release that starts writing names.
-
-A third option is to name each migrated arm after its old id, so the value that flows is unchanged. It works
-only where the old id is already a valid key (a lowercase UUID, a number), and it makes the arm name carry
-no meaning, so prefer A or B unless a downstream system cannot change.
-
-Choose per consumer: A is a code change in one place and no data change; B costs a one-time rewrite and leaves
-no translation layer behind. Either way, keep the map under version control until the last row that needs it
-is gone.
+Keep the map under version control until the last row that needs it is gone.
 
 ## 6. Defaults computed per request
 
@@ -747,27 +914,14 @@ export async function attempt<T>(
   }
 }
 
-/** A lost race is the one error worth retrying: the call re-reads the store, so a second try is current. */
-export async function withRetry<T>(call: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let n = 1; ; n += 1) {
-    try {
-      return await call()
-    } catch (error) {
-      if (codeOf(error) !== 'CONFLICT' || n >= attempts) throw error
-    }
-  }
-}
-
 const ref: ExperimentRef = { name: 'paywall-2026' }
-const result = await attempt(() =>
-  withRetry(() => admin.activateExperiment(ref, { operator: 'release-bot' })),
-)
+const result = await attempt(() => admin.activateExperiment(ref, { operator: 'release-bot' }))
 if (!result.ok) {
   // result.code is one of the stable codes: ANOTHER_EXPERIMENT_LIVE, NOT_FOUND, INVALID_STATE, ...
 }
 ```
 
-Two outcomes need your decision rather than a mapping. `ANOTHER_EXPERIMENT_LIVE` is a refusal, not a
+A `CONFLICT` is worth retrying: the call re-reads the store. Two outcomes need your decision rather than a mapping. `ANOTHER_EXPERIMENT_LIVE` is a refusal, not a
 race: your code asked for something the instance rules out, so surface it or switch to `swapExperiment`. And
 a change that leaves the document exactly as it is resolves without writing, where the old library wrote
 anyway.
@@ -797,90 +951,18 @@ stored twice.
 | instance `activeExperiment` (the `name-id` string)                                                                                            | `getActiveExperiment()`, or the experiment whose `state` is `live`                                                                                                                                                      |
 | instance `hashSeed`, `skipTemplateValidation`                                                                                                 | each experiment has its own `seed` (the import copies `hashSeed` into it); `validate`                                                                                                                                   |
 
-Two consequences. The old timestamps are milliseconds, the new ones are ISO strings: parse with `Date.parse` if
-a client needs numbers. And the history is written at change time by the library's clock, so an experiment you
-recreate by hand gets its `createdAt` from the day you recreate it. An experiment moved by
-[`openchameleon import`](#16-moving-the-experiments) keeps its old times (verified in code,
-`packages/cli/src/import/history-plan.ts`): `create` at the old `createdAt`; an `activate` and a `deactivate`
-at the two ends of every span in `activatedDeactivatedAtMap`; when the map is empty, `activatedAt` is an open span, so an experiment that is live now gets one `activate` at `activatedAt`, and a stopped one carries no activation time, which the report names as not carried; an
-`archive` and an `unarchive` at the two ends of every span in `archivedUnarchivedAtMap`, or at `archivedAt`
-when an experiment filed in `archive.json` has no span that was carried. A time is carried only when it is a finite number from
-1970 to year 9999 and is not later than the import; the entries are ordered by time and one that the
-lifecycle would refuse from the state before it is dropped. Whatever is not carried is named per experiment
-in the import's report (a missing creation time is replaced by the import time). The live experiment arrives
-live, with its activation time (the import time when the old record holds no usable one); the import adds no
-entry of its own. The operator of an old change was never recorded, so none is carried.
+The old timestamps are milliseconds, the new ones are ISO strings: parse with `Date.parse` if a client needs numbers.
+The history is written at change time by the library's clock. An experiment moved by
+[`openchameleon import`](#15-moving-the-experiments) keeps its old times, and the report names, per experiment, what
+could not be carried ([state and history](../packages/cli/README.md#state-and-history)). The operator of an old change
+was never recorded.
 
-If the consumers of the old shape cannot change yet, a small function in your own code serves it from the new
-state during the move. The swap case is the subtle one: a `swap` entry in an experiment's history either made
-it live or stopped it, depending on whether it was live before.
-
-```ts
-import type { Experiment } from 'openchameleon'
-
-const ms = (iso: string | null): number | null => (iso === null ? null : Date.parse(iso))
-
-/** The old record for one experiment: ids are the names, times are milliseconds. */
-export function toLegacyExperiment<T>(experiment: Experiment<T>) {
-  const activatedDeactivatedAtMap: Record<string, number | null> = {}
-  const archivedUnarchivedAtMap: Record<string, number | null> = {}
-  let liveSince: number | null = null
-  let archivedSince: number | null = null
-  for (const entry of experiment.history) {
-    const at = Date.parse(entry.at)
-    const goesLive = entry.change === 'activate' || (entry.change === 'swap' && liveSince === null)
-    const stops = entry.change === 'deactivate' || (entry.change === 'swap' && liveSince !== null)
-    if (goesLive) {
-      liveSince = at
-      activatedDeactivatedAtMap[String(at)] = null
-    } else if (stops && liveSince !== null) {
-      activatedDeactivatedAtMap[String(liveSince)] = at
-      liveSince = null
-    } else if (entry.change === 'archive') {
-      archivedSince = at
-      archivedUnarchivedAtMap[String(at)] = null
-    } else if (entry.change === 'unarchive' && archivedSince !== null) {
-      archivedUnarchivedAtMap[String(archivedSince)] = at
-      archivedSince = null
-    }
-  }
-  return {
-    name: experiment.label ?? experiment.name,
-    id: experiment.name,
-    control: {
-      name: experiment.control.name,
-      id: experiment.control.name,
-      data: experiment.control.data,
-    },
-    variations: experiment.variations.map((arm) => ({
-      name: arm.name,
-      id: arm.name,
-      data: arm.data,
-    })),
-    splits: experiment.splits,
-    createdAt: Date.parse(experiment.createdAt),
-    activatedAt: ms(experiment.activatedAt),
-    archivedAt: ms(experiment.archivedAt),
-    activatedDeactivatedAtMap,
-    archivedUnarchivedAtMap,
-    status: experiment.state,
-  }
-}
-
-/** The old `getAllExperiments()` result, keyed by name instead of `name-id`. */
-export function toLegacyIndex<T>(template: T, experiments: readonly Experiment<T>[]) {
-  return {
-    template,
-    activeExperiment: experiments.find((experiment) => experiment.state === 'live')?.name ?? null,
-    experiments: Object.fromEntries(
-      experiments.map((experiment) => [experiment.name, toLegacyExperiment(experiment)]),
-    ),
-  }
-}
-```
+If the consumers of the old shape cannot change yet, serve it from the new state with a function of your own, using
+the table. One trap: a `swap` entry in an experiment's history either made it live or stopped it, depending on whether
+it was live before it.
 
 New things an admin screen can show that the old one could not: the history with who did what
-(`operator` is recorded as given and not verified), the revision a user saw (it is on every exposure), and
+(`operator` is recorded as given and not verified), the revision a user was served (it is on every exposure), and
 `updateExperiment`, which fixes a live experiment's payloads without moving anyone.
 
 ## 9. Translations
@@ -931,93 +1013,8 @@ The OpenChameleon arm is that base payload plus this overlay (`price` is absent 
 }
 ```
 
-The two directions in code, with the example above run through both:
-
-```ts
-import assert from 'node:assert/strict'
-import type { JsonValue } from 'openchameleon'
-
-type Step = string | number
-type Tree = { [key: string]: JsonValue }
-
-/** `cta[0].label` to `['cta', 0, 'label']`. */
-function parsePath(path: string): Step[] {
-  const steps: Step[] = []
-  for (const part of path.split('.')) {
-    const match = /^([^[\]]*)((?:\[\d+\])*)$/.exec(part)
-    if (match === null) throw new Error(`cannot read the path segment ${part}`)
-    if (match[1] !== '') steps.push(match[1] as string)
-    for (const index of (match[2] as string).matchAll(/\[(\d+)\]/g)) steps.push(Number(index[1]))
-  }
-  return steps
-}
-
-function child(value: JsonValue, step: Step): JsonValue {
-  return Array.isArray(value)
-    ? (value[step as number] as JsonValue)
-    : (value as Tree)[step as string]!
-}
-
-/** Old `{ path: translated string }` map to an overlay for `base`: objects down to the first array, then the whole array. */
-export function pathsToOverlay(base: JsonValue, paths: Record<string, JsonValue>): JsonValue {
-  const translated = structuredClone(base)
-  const overlay: Tree = {}
-  for (const [path, text] of Object.entries(paths)) {
-    const steps = parsePath(path)
-    let node: JsonValue = translated
-    for (const step of steps.slice(0, -1)) node = child(node, step)
-    const last = steps[steps.length - 1] as Step
-    if (Array.isArray(node)) node[last as number] = text
-    else (node as Tree)[last as string] = text
-    const firstIndex = steps.findIndex((step) => typeof step === 'number')
-    const keys = (firstIndex === -1 ? steps : steps.slice(0, firstIndex)) as string[]
-    let into = overlay
-    for (const key of keys.slice(0, -1)) into = (into[key] ??= {}) as Tree
-    let value: JsonValue = translated
-    for (const key of keys) value = child(value, key)
-    into[keys[keys.length - 1] as string] = value
-  }
-  return overlay
-}
-
-/** An overlay back to the old `{ path: string }` map: every string and every array of strings, by its path. */
-export function overlayToPaths(overlay: JsonValue, at = ''): Record<string, JsonValue> {
-  const out: Record<string, JsonValue> = {}
-  if (typeof overlay === 'string') return { [at]: overlay }
-  if (Array.isArray(overlay)) {
-    if (overlay.every((item) => typeof item === 'string')) return { [at]: overlay }
-    overlay.forEach((item, i) => Object.assign(out, overlayToPaths(item, `${at}[${i}]`)))
-  } else if (overlay !== null && typeof overlay === 'object') {
-    for (const [key, item] of Object.entries(overlay))
-      Object.assign(out, overlayToPaths(item, at === '' ? key : `${at}.${key}`))
-  }
-  return out
-}
-
-const base: JsonValue = {
-  headline: { title: 'Try it free' },
-  bullets: { items: ['One', 'Two'] },
-  cta: [{ label: 'Start' }, { label: 'Skip' }],
-  price: 5,
-}
-const paths = {
-  'headline.title': 'Pruébalo gratis',
-  'bullets.items': ['Uno', 'Dos'],
-  'cta[0].label': 'Empezar',
-  'cta[1].label': 'Omitir',
-}
-const overlay = pathsToOverlay(base, paths)
-assert.deepEqual(overlay, {
-  headline: { title: 'Pruébalo gratis' },
-  bullets: { items: ['Uno', 'Dos'] },
-  cta: [{ label: 'Empezar' }, { label: 'Omitir' }],
-})
-assert.deepEqual(overlayToPaths(overlay), paths)
-```
-
-Limits of the conversion: it reads the old path syntax (`a.b[0].c`), so a payload key that itself contains a
-dot or a bracket is ambiguous in the old format and must be converted by hand; and `overlayToPaths` returns the
-paths of every string in the overlay, which is what the old upload took.
+An admin tool that uploaded path maps now writes overlays in this shape. The import converts what is already stored
+([translations](../packages/cli/README.md#translations)).
 
 **Editing one locale's overlay with the management calls.** The old functions (`upsertTranslationsForVariation`,
 `removeTranslationsForVariation`, `getTranslationsMapForVariation`, `getAvailableTranslationsLocalesForVariation`,
@@ -1061,26 +1058,6 @@ export async function setLocale(
   )
 }
 
-/** Remove one locale from every arm. */
-export async function removeLocale(
-  admin: ManagementHandle,
-  experiment: string,
-  locale: string,
-  operator: string,
-) {
-  const current = admin.getAllExperiments().find((candidate) => candidate.name === experiment)
-  if (current === undefined) throw new Error(`no experiment called ${experiment}`)
-  const edit = (arm: CurrentArm) => {
-    const { [locale]: _removed, ...rest } = arm.locales
-    return armWith(arm, rest)
-  }
-  return admin.updateExperiment(
-    { name: experiment },
-    { control: edit(current.control), variations: current.variations.map(edit) },
-    { operator },
-  )
-}
-
 // Open the handle just before the change: it lists the document as it was when it was opened.
 const admin = await OpenChameleon.manage('paywall', {
   storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
@@ -1094,7 +1071,7 @@ await setLocale(
 )
 ```
 
-To list the locales an arm has, read its `locales` keys (the old `getAvailable…Locales…` function). The CLI does
+To remove a locale, make the same call with that key left out of every arm's `locales`. To list the locales an arm has, read its `locales` keys (the old `getAvailable…Locales…` function). The CLI does
 the same with a file: `openchameleon update paywall paywall-2026 fix.json`, where the file holds the arms with
 their `locales` ([the update command](../packages/cli/README.md#update)).
 
@@ -1230,7 +1207,8 @@ request.run({ analyticsAllowed: true }, () => handle())
 
 Call `getVariation` where the result is used, not early for every request: an exposure is recorded each time it
 puts an id in an arm, so calling it early for users who never see the variation counts people who saw nothing.
-Delivery is at least once and every repeat carries the same `exposureKey`, so count unique users per
+Nothing is retried: an event your code loses is gone unless the user is served again. A user served again
+records again, and every repeat carries the same `exposureKey`, so count unique users per
 variation. If the application's own rule dropped exposures for a reason other than the request (an outage of the
 tracker), do not carry that over silently: a dropped exposure cannot be recovered.
 
@@ -1239,30 +1217,9 @@ tracker), do not carry that over silently: a dropped exposure cannot be recovere
 `openchameleon import` keeps every user in the arm they had, so a running experiment moves without stopping. Both
 libraries hash the id with MurmurHash3 into 10,000 positions; the import copies the instance's `hashSeed` (`1` when
 none was stored) onto each experiment and writes the bucket counts that hold the same positions as the old, inclusive,
-bounds, so 50/50 becomes 5,001/4,999 ([the rule and a table](../packages/cli/README.md#seed-and-counts)).
-
-```text
- aws-chameleon   [ paywall-test, live, unchanged ..................... ]
-                                  import            flip the instance
- OpenChameleon                    [ paywall-test, live, same seed and counts ........ ]
- a user's arm    control ───────────────────────────────────────────────────► control
-```
-
-What it needs from you:
-
-- **Ids passed as text.** The old library gave every number the same arm ([section 4](#4-results)); no import can
-  reproduce that.
-- **No experiment change in either library after the import**, until you no longer want to go back
-  ([rolling back](#rolling-back)). A change in the old library is not carried by itself: running the import again adds
-  new experiments, and stops with a blocker for a live one that was stopped, replaced or edited, since it never changes
-  anything in the new store. An edited experiment that is not live is reported `exists` and left as it is, and the run
-  exits 1 until you `--skip` it. An instance deleted from the old store is not noticed, and stays live in the new one.
-- **Proof.** `--check-ids` compares the old arm with the new one for your own ids
-  ([checking with your own ids](../packages/cli/README.md#checking-with-your-own-ids)). It reads the seed and table
-  from the old bucket, not from your running servers, so where your analytics recorded arms, compare a sample with
-  those too.
-- **What cannot be carried stops the run.** A live experiment with a table that left users out, say, means nothing is
-  written ([nothing by halves](../packages/cli/README.md#nothing-by-halves)).
+bounds, so 50/50 becomes 5,001/4,999 ([the rule and a table](../packages/cli/README.md#seed-and-counts)). This holds
+for **ids passed as text**, of at most 256 bytes. The old library gave every number the same arm
+([section 4](#4-results)).
 
 **An experiment you recreate by hand** is a new one: it draws a seed of its own, so its users are drawn fresh. Recreate
 only between experiments, give it a new composite string ([section 5](#5-ids-stored-outside-the-library), choice A),
@@ -1286,7 +1243,7 @@ arithmetic, not measured: at the default interval a server makes 86,400 / 30 = 2
 old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **Startup and
 refresh are measured only over a local folder**, not against a bucket
 ([limits and scale](limits-and-scale.md)). If you have many instances, measure `create()`
-against your own bucket before the cutover. Give the documents a dedicated prefix or bucket, because the
+against your own bucket before the day. Give the documents a dedicated prefix or bucket, because the
 listing walks every key under the prefix.
 
 **IAM.** The library never creates a bucket.
@@ -1298,7 +1255,7 @@ listing walks every key under the prefix.
 | creating the bucket    | every server, at startup                                                                   | a separate setup role, once ([the quickstart](usage.md#1-create-the-bucket))                                    |
 | `s3:DeleteObject`      | not used                                                                                   | never granted: nothing in OpenChameleon deletes                                                                 |
 
-After the cutover, remove `s3:CreateBucket` and the write permission from the roles that only served users; that
+After the unfreeze, remove `s3:CreateBucket` and the write permission from the roles that only served users; that
 is the point of the move. The S3 adapter's [permissions](../packages/s3/README.md#permissions) and `expectedBucketOwner`
 option are the reference.
 
@@ -1308,20 +1265,10 @@ silent.
 
 ## 14. Runbooks and scripts
 
-Runbooks and scripts that read the old bucket with the AWS CLI need the new layout in mind.
-
-```text
- aws-chameleon                                        OpenChameleon
- ───────────────────────────────────────────          ─────────────────────────────────────
- <bucket>/index.json                                  (none: the instances are the listing)
- <bucket>/<instance>/index.json                       <bucket>/<prefix><instance>.json
-   template, hashSeed, activeExperiment,                formatVersion and every experiment: arms,
-   every experiment with payloads                       seed, splits, locales, history
- <bucket>/<instance>/archive.json                     (inside <instance>.json; archived experiments
-                                                        are not held in memory)
- <bucket>/<instance>/<exp>-<id>/<var>-<id>.json       (none: one copy of each payload)
-                                                      <bucket>/<prefix>.openchameleon-init  (the setup probe)
-```
+Runbooks and scripts that read the old bucket with the AWS CLI need the new layout in mind: one file per instance,
+`<bucket>/<prefix><instance>.json`, holds every experiment, archived ones included, with its seed, splits, locales and
+history. There is no root index, no `archive.json` and no file per variation; `<prefix>.openchameleon-init` is the
+setup probe.
 
 | Runbook step with the old bucket                        | Now                                                                                                                                   |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1354,333 +1301,45 @@ sees the default in between:
 npx openchameleon swap paywall paywall-2026 paywall-2027 --env production --operator release-bot --yes
 ```
 
-**An application's own command-line tool** that wrapped the old calls becomes a script over the static
-management handle, which reads one document and starts no timer. Map the error classes to exit codes the way the
-CLI does, so shell callers keep working:
+**An application's own command-line tool** that wrapped the old calls becomes a script over the static management
+handle ([section 3](#3-management-code-that-called-the-instance-getter-without-a-template)), which reads one document
+and starts no timer. To keep shell callers working, exit as the CLI does: 2 for `ConflictError`, 3 for `NotFoundError`,
+4 for `StartupError` and `StorageError`, 1 for any other `ChameleonError`.
 
-```ts
-import { ChameleonError, OpenChameleon } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
+## 15. Moving the experiments
 
-/** The CLI maps by error class: conflict 2, not found 3, store problems 4, any other refusal 1. */
-function exitCodeOf(error: ChameleonError): number {
-  switch (error.name) {
-    case 'ConflictError':
-      return 2
-    case 'NotFoundError':
-      return 3
-    case 'StartupError':
-    case 'StorageError':
-      return 4
-    default:
-      return 1 // ValidationError
-  }
-}
-
-export async function main(argv: readonly string[]): Promise<number> {
-  const [action, instance, experiment, replacement] = argv
-  if (instance === undefined || experiment === undefined) {
-    console.error(
-      'usage: experiments <activate|deactivate|swap> <instance> <experiment> [replacement]',
-    )
-    return 64
-  }
-  const operator = { operator: process.env.USER ?? 'script' }
-  try {
-    const admin = await OpenChameleon.manage(instance, {
-      storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-    })
-    if (action === 'activate') await admin.activateExperiment({ name: experiment }, operator)
-    else if (action === 'deactivate')
-      await admin.deactivateExperiment({ name: experiment }, operator)
-    else if (action === 'swap' && replacement !== undefined)
-      await admin.swapExperiment({ name: experiment }, { name: replacement }, operator)
-    else return 64
-    return 0
-  } catch (error) {
-    if (!(error instanceof ChameleonError)) throw error
-    console.error(`${error.code}: ${error.message}`)
-    return exitCodeOf(error)
-  }
-}
-```
-
-## 15. Rolling out
-
-The old library can run next to the new one. It brings its own AWS SDK (`aws-sdk`, version 2), the new
-adapter brings `@aws-sdk/client-s3` (version 3): different packages with different names, so they install together
-and share the process's credentials and role. The old library still starts its cron and reads its
-`CHAMELEON_*` variables at `require` time, so leave them in place until it is gone.
-
-```text
- 1  new bucket, roles, init ─► 2  install both ─► 3  import the experiments (live stays live)
-                                                     │
- 6  remove the old library ◄─ 5  flip one instance ◄─ 4  deploy: new library started, not asked for users
-    and its permissions          at a time              (prove startup, refresh, logging, permissions)
-```
-
-1. **Prepare the new store** ([section 1](#1-install-and-setup)): the bucket, the read-only server role, the
-   management role, `openchameleon init`.
-2. **Install the new packages** and start the library at application startup
-   ([section 2](#2-handles-created-at-module-load-in-commonjs)), with the old one still serving.
-3. **Import the experiments** ([section 16](#16-moving-the-experiments)); each arrives in the state it was in, so
-   the live one is live in the new store. Nothing is assigned or recorded until your code calls the new
-   `getVariation`. From here, make no experiment change in either library ([rolling back](#rolling-back)).
-4. **Deploy and watch.** With no call to the new `getVariation` yet, the deployed code must start (`create()`
-   resolves), list the instances you imported, refresh without `REFRESH_FAILED` and show no `DOCUMENT_REFUSED` or
-   `INVALID_PAYLOAD`. This proves the roles, the region, the prefix and the payload shapes before a single user
-   depends on them.
-5. **Flip one instance at a time**, behind a switch you can flip back. While both stores hold what the import left,
-   both libraries give a user the same arm, so the flip and a flip back move nobody. A list of instance names in your own configuration is enough:
-
-```ts
-declare function fromOld(
-  instance: string,
-  userId: string,
-): { data: unknown; variation: string | null }
-declare function fromNew(
-  instance: string,
-  userId: string,
-): { data: unknown; variation: string | null }
-
-// Instances served by OpenChameleon, e.g. EXPERIMENTS_ON_OPENCHAMELEON=paywall,checkout
-const onNew = new Set((process.env.EXPERIMENTS_ON_OPENCHAMELEON ?? '').split(',').filter(Boolean))
-
-export function variation(instance: string, userId: string) {
-  return onNew.has(instance) ? fromNew(instance, userId) : fromOld(instance, userId)
-}
-```
-
-The flip for an instance is adding its name to the list. Call exactly one library per request. The old library records
-nothing, but if your application has its own recorder around `fromOld`, calling both would record one user twice.
-
-6. **Soak, then end the freeze.** Stay frozen for a period your team chooses, long enough that a problem would have
-   shown: at least a full cycle of your traffic, such as a week or two. Ending the freeze is deciding not to go back.
-7. **Remove the old library** once every instance is on the new one and the freeze has ended: uninstall
-   `aws-chameleon`, delete the `CHAMELEON_*` variables, remove `s3:CreateBucket` and the write permission from the
-   serving roles, remove the compatibility shims from [section 4](#4-results) and
-   [section 5](#5-ids-stored-outside-the-library) that you no longer need, and leave the old bucket in place
-   (versioned) as the record of the old experiments. Keep it until nothing needs its history.
-
-### Rolling back
-
-Going back is taking the instance's name off the list. It moves nobody **only if nothing changed in either store since
-the import**. Nothing carries a change from the new store back to the old bucket, so keep experiment changes frozen in
-**both** libraries, from the import until the soak ends.
-
-```text
- import ─► flip instances ─► soak (frozen in BOTH) ─► lift the freeze ─► remove the old library
-   └──────── going back moves nobody ──────────┘   └─► no way back without re-drawing users
-```
-
-If something was changed in the new store anyway and you go back, the old library serves what its bucket still holds:
-
-| Changed in the new store      | After going back                                                                        | To redo by hand in the old library                              |
-| ----------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| an experiment was stopped     | the old library still runs it: users are in arms again                                  | deactivate it                                                   |
-| an imported one was activated | the old library does not run it                                                         | activate it                                                     |
-| a new experiment was started  | the old library does not know it: its users get whatever the old bucket serves, or none | create it again; it draws users afresh, so do not pool the data |
-| payloads or splits changed    | users see the old ones, and a changed split moves them back                             | make the same change                                            |
-
-Exposures your analytics received from the new library stay: for an experiment that was changed, treat the data from
-both sides of the return as separate. If you wrote new names into your own data
-([section 5](#5-ids-stored-outside-the-library)), the old library needs the old ones again.
-
-## 16. Moving the experiments
-
-`openchameleon import` moves the experiments for you: it reads the old bucket, converts what is in it with the key
-rule of [section 5](#5-ids-stored-outside-the-library) and the overlays of [section 9](#9-translations), builds
-each instance's document with the library (so every rule a write meets applies) and, when you ask, writes it.
-Everything below was read in `packages/cli/src/commands/import.ts` and `packages/cli/src/import/`; the flags,
-the report and the errors are in the
+`openchameleon import` moves the experiments: it reads the old bucket, converts what is in it with the
+[key rule](#5-ids-stored-outside-the-library) and the [overlays](#9-translations), builds each instance's document
+with the library (so every rule a write meets applies) and, when you ask, writes it. The commands are in
+[the one-day move](#the-day). The flags, the report, the key rule, the errors and every state are in the
 [CLI README](../packages/cli/README.md#importing-an-aws-chameleon-bucket).
-
-```sh
-openchameleon import --from-bucket old-experiments --from-prefix prod/ --env production --defaults defaults.json
-```
-
-1. **Write the defaults file.** The old `template` was only a shape check, so the import cannot know what your
-   code served when `getVariation` returned `null`. `--defaults` is a JSON object from each old instance name to
-   that value ([section 1](#1-install-and-setup), [section 6](#6-defaults-computed-per-request)). An instance with
-   no default is reported and not imported, and a dry run lists them all, so one pass fills the file in.
-2. **Run it as a dry run, with your ids.** Without `--apply` nothing is written to any store; the report lists, per
-   instance and experiment, the old name and the new, the state, the seed, counts and shares carried, a status
-   (`ready`, `alreadyImported`, `nothing`, `skipped` with the reason, `exists`, `leftOut`) and its warnings. Add `--check-ids ids.txt` (one
-   id per line, UTF-8) to compare the old arm and payloads with the new ones; it exits 1 when anything differs. It never
-   prints a payload, a translation, a default, an old template or an id.
-3. **Read the report.** It ends with a `SUMMARY` that says what to do, with the flag to paste; add those flags to every
-   later run.
-4. **Run it again with `--apply` and `--map <path>`.** The map, `<path>.json` and `<path>.csv`
-   ([section 5](#5-ids-stored-outside-the-library)), refuses to overwrite an existing file, so a second `--apply` needs a
-   new name. Keep it under version control until the last row that needs it is gone. While any live experiment cannot be carried exactly, nothing is written and the
-   report says what to do; `--skip <old instance>` or `--skip <old instance>/<old name-id>` leaves something out on
-   purpose. The command exits 0 only when everything asked for is carried or already there, as a dry run does. The
-   report ends with a summary, and the CLI README has
-   [the whole day step by step](../packages/cli/README.md#the-day-step-by-step). To change anything old, copy the bucket
-   to a folder on a disk that keeps upper and lower case, edit the copy and import it with `--from-dir`; every later run then reads that copy too. Each instance's document is created
-   only if it does not exist; when the target already holds one, the new experiments are added after those already in
-   it, against the version read, so nothing already there changes. A second run reports `alreadyImported` and
-   succeeds; a different experiment under the same name is `exists` and never overwritten, and a live experiment in the
-   new store that the old one does not serve blocks the run. A rerun never changes, stops or overwrites anything. A write
-   that loses to
-   another writer is built again from the document now there, up to three times (then exit 2).
-5. **Flip your code** ([section 15](#15-rolling-out)).
 
 **What it carries.** Names (made keys; the old text is kept as the `label`), arms and payloads, the seed, the split as
 bucket counts (the equal split when the old library ran one: no table, a table of another length, or one starting with
-`0`), the state (the live experiment arrives live), translations as overlays, an arm with no translation for a locale another arm
-has gets `{}`, and the history with the old times ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)).
+`0`), translations as overlays, the history with the old times ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)),
+and the state: the live experiment arrives **live**, one in `archive.json` archived, one that was stopped `stopped`, one
+never activated a `draft`, except that one archived and then unarchived is `stopped` ([the exact rules](../packages/cli/README.md#state-and-history)).
 
-**Proof on every run.** Apart from the converter, the import reads the old store's JSON again and compares it with the
-finished documents: every live experiment keeps the same arm for every text id of 1 to 256 bytes, and every arm the same
-payload for the base and every old locale tag. An instance listed as live and missing from the source, an unreadable
-`archive.json`, or a source with no root `index.json` stops the run.
+**What it does not carry.** The `template` and `skipTemplateValidation` (the default comes from `--defaults`), the ids
+(the name is the id; they are in the map), the variation files (they repeat what the instance index holds), any old
+time the new format cannot hold, the operator of an old change, the arm of an id passed as a number or over 256 bytes,
+and a locale that had texts but no finished translation, which nobody was served.
 
 **Payload shapes.** A payload must have the shape of the default, unless your code passes its own `validate` to
 `getInstance`; say so with `--custom-validate <old instance>`, and then the code must pass it or every user gets the
-default. A changed default is also what users see whenever no experiment is live.
+default.
 
-**What it does not carry.** The `template` and `skipTemplateValidation` (the default comes from `--defaults`), the
-ids (the name is the id; they are in the map), `variationsMap` and the variation files (they repeat what the instance
-index holds), any old time the new format cannot hold, the operator of an old change, the arm of an id your code passed
-as a number or one over 256 bytes, and a locale that had texts but no finished translation, which nobody was served.
-Translations are taken from `translatedVariationsMap`, which is what users were served. Old locale tags that are not
-canonical or have no region are noted per instance, because the new library falls back from a region to its language
-and the old one matched the tag exactly.
+**It writes all or nothing for live experiments.** It reads the old store's JSON a second time and compares it with the
+finished documents: every live experiment keeps the same arm for every text id of 1 to 256 bytes, and every arm the same
+payload for the base and every old locale tag. While any live experiment cannot be carried exactly, nothing is written
+and the report says what to do. It only reads the old bucket, and a rerun never changes, stops or overwrites anything in
+the new store. To change anything old first, copy the bucket to a folder on a disk that keeps upper and lower case, edit
+the copy and import it with `--from-dir`; every later run then reads that copy too.
 
-**The state each experiment arrives in** (verified in `convert.ts` and `history-plan.ts`):
-
-- live now (the instance index names it and it is not archived): `live`, with its activation time, or the import time
-  when the old record holds no usable one (with a note);
-- live earlier but not now, with a closed span in `activatedDeactivatedAtMap`: `stopped`; with only an `activatedAt` and
-  no map, no activation is carried (an open span cannot be true of an experiment that is not live), so it is a
-  `draft`, and the report says it was stopped, arrives as a draft, and names the time as not carried;
-- never activated: a `draft`, except that one archived and then unarchived is `stopped`, because the lifecycle makes an
-  unarchived experiment stopped (with a warning);
-- filed in `archive.json`: `archived`.
-
-**What it touches.** It never changes or deletes an object it reads in the old bucket: the old store is opened
-through a reader that can only list and get. It writes only through the target store (the usual `--env`,
-`--bucket` and `--prefix` flags), and only with `--apply`; the target can be the same bucket as the old one under
-another prefix. The old credentials need `s3:GetObject` and `s3:ListBucket`. `--from-dir` reads a local copy
-(`aws s3 sync`), regular files only, if you would rather not give the command any access to the old bucket.
-
-**Doing it by hand.** For a handful of experiments, when you cannot run the CLI against the old bucket and no user
-needs to keep an arm, you can recreate each one yourself, as below. This path **draws users fresh** and keeps no old times: the history is written by the library's clock.
-Take the old `<instance>/index.json` and `<instance>/archive.json` (`aws s3 cp s3://old-bucket/paywall/index.json .`),
-decide which experiments move (a live experiment and any never-activated draft usually do), and convert each one
-with the function below. It turns an old experiment into the arguments of `createExperiment`: free-text names
-become keys (the old title is kept as the label), arms keep their payloads, translations become overlays, and the
-old composite strings go into the map. An old `splits` that is empty or does not match the arms was an equal split
-at run time, so it becomes an explicit one; for three arms 33/33/34 is not exact, and the function gives the extra
-point to the first arms. `createExperiment` writes a draft; nothing is live and nobody is assigned.
-
-```ts
-import { readFileSync } from 'node:fs'
-import { OpenChameleon, type ArmInput, type ExperimentSpec, type JsonValue } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
-
-declare function toKey(text: string): string
-declare function uniqueKey(text: string, taken: Set<string>): string
-declare function pathsToOverlay(base: JsonValue, paths: Record<string, JsonValue>): JsonValue
-
-interface OldArm {
-  name: string
-  id: string | number
-  data: JsonValue
-}
-
-/** One entry of `experiments` in the old `<instance>/index.json` (or `archive.json`). */
-interface OldExperiment {
-  name: string
-  id: string | number
-  control: OldArm
-  variations: OldArm[]
-  splits: number[]
-  /** `${arm.name}-${arm.id}` to locale (`default` or a tag) to the old path map. */
-  translationsMap?: Record<string, Record<string, Record<string, JsonValue>>>
-}
-
-export interface Converted {
-  spec: ExperimentSpec
-  control: ArmInput<JsonValue>
-  variations: ArmInput<JsonValue>[]
-  splits: number[]
-  /** For the section 5 map: the old composite strings. */
-  legacy: { experiment: string; variations: Record<string, string> }
-}
-
-/** Whole-number percentages for `arms` arms, the extra points going to the first arms. */
-export function equalSplits(arms: number): number[] {
-  const each = Math.floor(100 / arms)
-  const extra = 100 - each * arms
-  return Array.from({ length: arms }, (_, i) => each + (i < extra ? 1 : 0))
-}
-
-export function convert(old: OldExperiment, takenExperiments: Set<string>): Converted {
-  const armKeys = new Set<string>()
-  const oldArms = [old.control, ...old.variations]
-  const legacy: Converted['legacy'] = { experiment: `${old.name}-${old.id}`, variations: {} }
-
-  const arms = oldArms.map((arm): ArmInput<JsonValue> => {
-    const name = uniqueKey(arm.name, armKeys)
-    legacy.variations[name] = `${arm.name}-${arm.id}`
-    const maps = old.translationsMap?.[`${arm.name}-${arm.id}`] ?? {}
-    const locales: Record<string, JsonValue> = {}
-    for (const [locale, paths] of Object.entries(maps)) {
-      if (locale !== 'default') locales[locale] = pathsToOverlay(arm.data, paths)
-    }
-    return { name, data: arm.data, locales }
-  })
-
-  // The arms of an experiment must cover the same locales; an overlay of {} means the base payload.
-  const every = new Set(arms.flatMap((arm) => Object.keys(arm.locales ?? {})))
-  const covered = arms.map((arm) => ({
-    ...arm,
-    locales: Object.fromEntries([...every].map((tag) => [tag, arm.locales?.[tag] ?? {}])),
-  }))
-
-  const splits = old.splits.length === arms.length ? old.splits : equalSplits(arms.length)
-  const [control, ...variations] = covered as [ArmInput<JsonValue>, ...ArmInput<JsonValue>[]]
-  return {
-    spec: { name: uniqueKey(old.name, takenExperiments), label: old.name },
-    control,
-    variations,
-    splits,
-    legacy,
-  }
-}
-
-// By hand: recreate every experiment of one old instance as a draft, and print the map for section 5.
-const old = JSON.parse(readFileSync('paywall-index.json', 'utf8')) as {
-  experiments: Record<string, OldExperiment>
-}
-const admin = await OpenChameleon.manage('paywall', {
-  storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-})
-const taken = new Set<string>()
-// Only the experiments worth moving, by their old names (drafts and the live one, say).
-const moving = new Set(['Paywall Test (2020)'])
-for (const experiment of Object.values(old.experiments).filter((experiment) =>
-  moving.has(experiment.name),
-)) {
-  const made = convert(experiment, taken)
-  await admin.createExperiment(made.spec, made.control, made.variations, made.splits, {
-    operator: 'migration',
-  })
-  console.log(JSON.stringify({ [made.spec.name]: made.legacy }))
-}
-```
-
-`toKey`, `uniqueKey` and `pathsToOverlay` are the functions from sections 5 and 9, declared here so each block
-stands alone. The conversion cannot validate payloads against your default (a management handle has none);
-every server checks a payload when it loads it, and the deployment watch in [section 15](#15-rolling-out) is
-where a mismatch shows (`INVALID_PAYLOAD`).
-
-The same can be done by hand with the CLI for a small number of experiments: write each as an experiment file
-(`name`, `label`, `control`, `variations`, `splits`, optional `locales` on each arm), `openchameleon validate` it,
-then `openchameleon create <instance> <file> --env production`
-([the file format](../packages/cli/README.md#validate)).
+**A store the command cannot read.** Write each experiment as an experiment file (`name`, `label`, `control`,
+`variations`, `splits`, optional `locales` on each arm), `openchameleon validate` it, then
+`openchameleon create <instance> <file> --env production` ([the file format](../packages/cli/README.md#validate)).
+`create` writes a draft, and **those users are drawn afresh**.
 
 ## Every old call, and where it went
 
@@ -1699,7 +1358,7 @@ Every export and instance member of `aws-chameleon` 2.0.4 (read in its source), 
 | `deleteInstance()` (a stub, not exported)                                                                                                                                     | gone: delete the instance's file with your storage tool                                             | [14](#14-runbooks-and-scripts)                                                |
 | `backupInstance()` (did not exist)                                                                                                                                            | gone: copy the bucket's objects; a versioned bucket keeps every write                               | [14](#14-runbooks-and-scripts)                                                |
 | `instance.getVariation(id, options, experiment, variation)`                                                                                                                   | `instance.getVariation(id, { locale?, force? })`                                                    | [4](#4-results)                                                               |
-| `instance.createExperiment(experiment, control, variations, splits)`                                                                                                          | the same order: `createExperiment(spec, control, variations, splits, { operator?, continueFrom? })` | [7](#7-writes-and-errors), [16](#16-moving-the-experiments)                   |
+| `instance.createExperiment(experiment, control, variations, splits)`                                                                                                          | the same order: `createExperiment(spec, control, variations, splits, { operator?, continueFrom? })` | [7](#7-writes-and-errors)                                                     |
 | `instance.activateExperiment(e)`, `deactivateExperiment(e)`                                                                                                                   | the same, with `{ name }` and `{ operator? }`; plus `swapExperiment`                                | [7](#7-writes-and-errors), [14](#14-runbooks-and-scripts)                     |
 | `instance.archiveExperiment(e)`, `unarchiveExperiment(e)`                                                                                                                     | the same; archiving the live one is refused; unarchiving gives `stopped`                            | [7](#7-writes-and-errors)                                                     |
 | `instance.deleteExperiment(e)` (a stub)                                                                                                                                       | works, for archived experiments                                                                     | [7](#7-writes-and-errors)                                                     |
@@ -1719,25 +1378,14 @@ Every export and instance member of `aws-chameleon` 2.0.4 (read in its source), 
 
 ## What is gone
 
-Nothing here has a replacement because it never worked, was a stub, or was a flaw:
+What has no replacement never worked, was a stub, or was a flaw: `getAllInstancesAndMetaData()`, which always threw;
+`getActiveExperimentVariations()` and the old `deleteExperiment()`, which did nothing; the per-instance `hash_seed`,
+which held every user in the same position in every experiment of an instance and silently re-drew everyone when
+changed; the silent equal split for invalid splits; the 10-experiment cap; the refusal of `0`, `false` and `""` as
+payloads; the bucket created at import; and the `null` that meant five different things.
 
-- `getAllInstancesAndMetaData()` read a field that does not exist on its entries and always threw.
-- `getActiveExperimentVariations()` and the old `deleteExperiment()` returned `{}` and did nothing;
-  `deleteInstance()` and `backupInstance()` were marked to do in the old README and are not in the new
-  library. An instance is only its file: copy it with your storage tool; to delete it, deactivate, wait
-  until every server has refreshed (about 33 seconds with the default interval), then delete the file. A
-  store whose last file is deleted keeps serving what servers hold.
-- The per-instance seed (`hash_seed`; `openchameleon import` copies it into the experiments it moves): it correlated users across experiments (every user held the same
-  bucket position in every experiment of an instance) and, when changed, silently re-randomised everyone.
-- The silent replacement of invalid splits by an equal split, the 10-experiment cap, the rejection of `0`,
-  `false` and `""` as payloads, the bucket created at import, and the `null` that meant five different things.
-- Tooling the old library never had: the library computes no statistics and keeps no counts (you join the
-  exposures to your analytics; analysis is planned as a separate, later package), and there is no visual editor or
-  heatmap.
-
-What a migrating application might need and OpenChameleon does not do: it cannot reproduce the arm the old library gave
-an id passed as a number ([section 12](#12-keeping-users-in-their-arm)), and the import cannot carry an old time the new
-format cannot hold ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)).
+The library computes no statistics and keeps no counts (you join the exposures to your analytics; analysis is planned
+as a separate, later package), and there is no visual editor or heatmap.
 
 ## What was run
 
@@ -1749,5 +1397,9 @@ touching the network; the error code of each write refusal marked "run" in [sect
 ignored in a sloppy-mode file; that `AsyncLocalStorage` reaches `onExposure`; that adding a locale to one arm of a
 live experiment is refused with `LOCALES_INCOMPLETE` and to every arm in one call is accepted as a new revision;
 that `swapExperiment` writes a `swap` entry with `with` on both experiments, and `deactivatedAt` and `activatedAt`
-come out equal. Not run: anything about `aws-chameleon` itself (read in its source only), any call against a real
-S3 bucket, and the refresh timing ([section 13](#13-operations)).
+come out equal. Also run, on a made-up old store in a folder, with the file adapter in place of S3: the `list`,
+`init` and `import` commands of [the one-day move](#the-one-day-move) (with `--from-dir`), the name mapping and
+the step 3 comparison, and the old library's own bucketing function, to make the old answers. Not run:
+`aws-chameleon` itself (otherwise read in its source only), any call against a real S3 bucket, and the refresh
+timing ([section 13](#13-operations)). **The one-day move has not been rehearsed end to end, and the import has
+not met a real AWS bucket.**
