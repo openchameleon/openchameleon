@@ -229,8 +229,9 @@ view.forced // true on a QA override; absent otherwise
 
 `getVariation` reads memory only, so its cost is CPU time. These figures come from `pnpm bench`; they
 are a measurement on one machine, not a promise, and the default object, the payloads and the id
-lengths are the bench's own (payloads of 40 items, 36-character ids). What grows with traffic and what
-it costs is in [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md).
+lengths are the bench's own (payloads of 40 items; ids of 36 ASCII characters, 46 in the row that is
+not ASCII). What grows with traffic and what it costs is in
+[limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md).
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
@@ -238,19 +239,19 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,279,280 |     2,872,426 |
-| with a locale                   |    466,068 |       423,627 |
-| an id that is not ASCII         |  1,157,584 |       978,036 |
-| no `onExposure`                 |  6,737,687 |     4,343,139 |
-| no live experiment              |  2,665,170 |     2,303,200 |
-| an invalid id                   |  4,568,600 |     2,965,732 |
-| a forced view                   | 15,255,239 |     5,509,684 |
+| a live experiment               |  4,139,373 |     2,883,960 |
+| with a locale                   |    456,865 |       426,986 |
+| an id that is not ASCII         |    786,948 |       989,503 |
+| no `onExposure`                 |  6,296,067 |     4,285,204 |
+| no live experiment              |  2,561,969 |     2,318,540 |
+| an invalid id                   |  4,332,469 |     1,924,595 |
+| a forced view                   | 10,026,082 |     5,258,265 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    71 ms |
-| One refresh with nothing changed      |  35.8 ms |
-| Heap held per instance                |    49 KB |
+| Start: `create()` over a local folder |    79 ms |
+| One refresh with nothing changed      |  36.4 ms |
+| Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
 

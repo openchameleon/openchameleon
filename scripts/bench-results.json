@@ -5,43 +5,43 @@
   "calls": [
     {
       "name": "a live experiment",
-      "one": 4279280,
-      "many": 2872426
+      "one": 4139373,
+      "many": 2883960
     },
     {
       "name": "with a locale",
-      "one": 466068,
-      "many": 423627
+      "one": 456865,
+      "many": 426986
     },
     {
       "name": "an id that is not ASCII",
-      "one": 1157584,
-      "many": 978036
+      "one": 786948,
+      "many": 989503
     },
     {
       "name": "no `onExposure`",
-      "one": 6737687,
-      "many": 4343139
+      "one": 6296067,
+      "many": 4285204
     },
     {
       "name": "no live experiment",
-      "one": 2665170,
-      "many": 2303200
+      "one": 2561969,
+      "many": 2318540
     },
     {
       "name": "an invalid id",
-      "one": 4568600,
-      "many": 2965732
+      "one": 4332469,
+      "many": 1924595
     },
     {
       "name": "a forced view",
-      "one": 15255239,
-      "many": 5509684
+      "one": 10026082,
+      "many": 5258265
     }
   ],
   "instances": {
-    "startMs": 71,
-    "refreshMs": 35.8,
-    "heapKb": 49
+    "startMs": 79,
+    "refreshMs": 36.4,
+    "heapKb": 48
   }
 }

@@ -27,13 +27,16 @@ stated input) or **priced** (a published price, with its date).
  exposures   ─► one call to onExposure per assigned call: your analytics volume
 ```
 
+Nothing is stored per id, so memory does not depend on how many different ids there are.
+
 `onExposure` is called when a user is put in a variation and shown it, so your team can send it to
 its analytics. The library does not drop repeats, so the volume follows calls, not users.
 
 ## Measured
 
 The second table is over a local folder, so a start or a refresh against a bucket adds the network.
-The payloads are the bench's own (40 items each, a Spanish overlay); larger ones use more memory.
+The payloads are the bench's own (40 items each, a Spanish overlay); larger ones use more memory. Ids are 36 ASCII characters, and those of
+the row that is not ASCII are 46 characters (47 UTF-8 bytes).
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
@@ -41,27 +44,27 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,279,280 |     2,872,426 |
-| with a locale                   |    466,068 |       423,627 |
-| an id that is not ASCII         |  1,157,584 |       978,036 |
-| no `onExposure`                 |  6,737,687 |     4,343,139 |
-| no live experiment              |  2,665,170 |     2,303,200 |
-| an invalid id                   |  4,568,600 |     2,965,732 |
-| a forced view                   | 15,255,239 |     5,509,684 |
+| a live experiment               |  4,139,373 |     2,883,960 |
+| with a locale                   |    456,865 |       426,986 |
+| an id that is not ASCII         |    786,948 |       989,503 |
+| no `onExposure`                 |  6,296,067 |     4,285,204 |
+| no live experiment              |  2,561,969 |     2,318,540 |
+| an invalid id                   |  4,332,469 |     1,924,595 |
+| a forced view                   | 10,026,082 |     5,258,265 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    71 ms |
-| One refresh with nothing changed      |  35.8 ms |
-| Heap held per instance                |    49 KB |
+| Start: `create()` over a local folder |    79 ms |
+| One refresh with nothing changed      |  36.4 ms |
+| Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
 
 ## Derived
 
-- **CPU.** At 2 million calls a second on a core, a server that calls `getVariation` 1,000 times a
-  second spends 0.05 % of one core in it.
-- **Users.** A billion different ids leave the library's memory where it was.
+- **CPU.** At the table's 2,883,960 calls a second (a live experiment, 250 instances), a server that
+  calls `getVariation` 1,000 times a second spends about 0.03 % of one core in it; with a locale on
+  every call, at 426,986 a second, about 0.23 %.
 - **Exposures.** One event for a 36-character id is about 400 bytes as JSON, so a billion assigned
   calls is about 400 GB sent to your analytics, before any compression or your own dropping of
   repeats by `exposureKey`.

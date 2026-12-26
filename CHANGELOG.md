@@ -26,7 +26,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Performance
 
-- **`getVariation` is several times faster** for a live experiment (715,000 to 2.4 million calls a second on one Apple M3 Pro core, exposure callback included). Assignments, payloads and exposure events are the same. Two things to know: calls that serve one arm in one language now return the same frozen result object, so do not use the object's identity to tell calls apart; and an id string of more than 256 characters is refused as `TOO_LONG` without being scanned, so `assign` reports that reason even when the string also holds a lone surrogate.
+- **`getVariation` is faster**, with the same assignments, payloads and exposure events: about 3.5 times for a live experiment with ASCII ids (4 to 5 times on one instance or with short ids), about 1.8 times with a requested locale, and about the same for other ids and calls (measured side by side on one Apple M3 Pro core). One thing to know: the frozen result object is now shared per arm and language until the next refresh, and a forced view still makes a new one, so do not use the object's identity to tell calls apart.
 
 ### Fixed
 
