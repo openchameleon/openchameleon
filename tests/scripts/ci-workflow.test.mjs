@@ -117,12 +117,26 @@ describe('ci.yml', () => {
       'node scripts/scan/install-check.mjs .',
     ].map((step) => r.indexOf(step))
     assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], String(order))
-    const files = r.at(-1).match(/packages\/\S+\.test\.ts/g)
-    assert.deepEqual(files, [
-      'packages/openchameleon/tests/storage/file-adapter.test.ts',
-      'packages/openchameleon/tests/runtime/file-adapter.test.ts',
-    ])
-    for (const file of files) assert.ok(readFileSync(join(ROOT, file)).length > 0, file)
+    // The file adapter's tests run twice: on Node 24, then on the oldest Node the test runner supports.
+    const nodes = stepsUsing(j, 'actions/setup-node').map((s) => String(s.with['node-version']))
+    assert.deepEqual(nodes, ['24', '22.12.0'])
+    const tests = r.filter((x) => x.includes('vitest.mjs run'))
+    assert.equal(tests.length, 2)
+    for (const step of tests) {
+      const files = step.match(/packages\/\S+\.test\.ts/g)
+      assert.deepEqual(files, [
+        'packages/openchameleon/tests/storage/file-adapter.test.ts',
+        'packages/openchameleon/tests/runtime/file-adapter.test.ts',
+      ])
+      for (const file of files) assert.ok(readFileSync(join(ROOT, file)).length > 0, file)
+    }
+  })
+
+  test('no job and no step may fail without failing the run', () => {
+    for (const [name, j] of Object.entries(ci.wf.jobs)) {
+      assert.equal(j['continue-on-error'], undefined, name)
+      for (const s of j.steps) assert.equal(s['continue-on-error'], undefined, `${name}: ${s.name}`)
+    }
   })
 
   test('the S3 conformance job builds, then runs the script, whose image is pinned by digest', () => {

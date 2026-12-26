@@ -70,7 +70,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
           : entry,
       )
     }) as typeof real.readdir,
+    readFile: (async (path: string, ...rest: unknown[]) => {
+      refuse('readFile', path)
+      return (real.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
+    }) as typeof real.readFile,
     stat: (async (path: string, ...rest: unknown[]) => {
+      refuse('stat', path)
       const answer = await (real.stat as (...args: unknown[]) => Promise<RealFs.Stats>)(
         path,
         ...rest,
@@ -105,6 +110,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return (real.open as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
     }) as typeof real.open,
     lstat: (async (path: string, ...rest: unknown[]) => {
+      refuse('lstat', path)
       const answer =
         staleLstat.paths.get(path) ??
         (await (real.lstat as (...args: unknown[]) => Promise<RealFs.Stats>)(path, ...rest))
@@ -555,6 +561,7 @@ describe('a file call that Windows refuses for a moment', () => {
     ['rename', 'x.json', 'EBUSY'],
     ['create', 'x.json.lock', 'EPERM'],
     ['unlink', 'x.json.lock', 'EPERM'],
+    ['readFile', 'x.json', 'EPERM'],
   ])('is made again for a write: %s of %s, refused with %s', async (call, name, code) => {
     onPlatform('win32')
     const { dir, adapter, version, path } = await holding('one')
@@ -568,15 +575,45 @@ describe('a file call that Windows refuses for a moment', () => {
     expect(await readFile(path, 'utf8')).toBe('two')
   })
 
-  it('is made again for a read and for a listing', async () => {
+  it.each(['open', 'lstat'])('is made again for a read and for a listing: %s', async (call) => {
     onPlatform('win32')
     const { adapter, version, path } = await holding('one')
-    staleLstat.refused = { call: 'open', path, code: 'EPERM', times: 3 }
+    staleLstat.refused = { call, path, code: 'EPERM', times: 3 }
     expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
     expect(staleLstat.refused.times).toBe(0)
-    staleLstat.refused = { call: 'open', path, code: 'EPERM', times: 3 }
+    staleLstat.refused = { call, path, code: 'EPERM', times: 3 }
     expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
     expect(staleLstat.refused.times).toBe(0)
+  })
+
+  it('is made again when a writer looks at the lock of another', async () => {
+    onPlatform('win32')
+    const { adapter, version, path } = await holding('one')
+    await writeFile(`${path}.lock`, '')
+    staleLstat.refused = { call: 'stat', path: `${path}.lock`, code: 'EPERM', times: 3 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(staleLstat.refused.times).toBe(0)
+  })
+
+  it('is not made again for an old leftover: a write holding the lock does not wait for those', async () => {
+    onPlatform('win32')
+    const { dir, adapter, version } = await holding('one')
+    const leftover = join(dir, '.x.json.dead.tmp')
+    await writeFile(leftover, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(leftover, past, past)
+    for (const call of ['unlink', 'lstat']) {
+      staleLstat.refused = { call, path: leftover, code: 'EPERM', times: Infinity }
+      const before = Date.now()
+      const text = encoder.encode(call)
+      const held = await adapter.read('x.json', { maxBytes: 100 })
+      const from = held.ok && held.status === 'found' ? held.version : version
+      expect(await adapter.write('x.json', text, from)).toMatchObject({ ok: true })
+      expect(Date.now() - before).toBeLessThan(400)
+    }
   })
 
   it('keeps the lock while it waits, so another writer is told of a conflict', async () => {
@@ -621,13 +658,14 @@ describe('a file call that Windows refuses for a moment', () => {
     expect(await readFile(path, 'utf8')).toBe('one')
   })
 
-  it('reads a file whose path reports device 0, as some Node versions on Windows do', async () => {
+  it('reads a file whose path reports another device, as some Node versions on Windows do', async () => {
+    onPlatform('win32')
     const { adapter, version, path } = await holding('one')
-    staleLstat.device = { path, dev: 0n }
+    staleLstat.device = { path, dev: 12345678901n }
     expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
     expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
-    // Any other device is another file.
-    staleLstat.device = { path, dev: 12345678901n }
+    // Elsewhere another device is another file.
+    onPlatform('linux')
     expect(await adapter.read('x.json', { maxBytes: 100 })).toEqual({ ok: false, kind: 'failed' })
     expect(await adapter.list('')).toEqual({ ok: true, entries: [], skipped: ['x.json'] })
   })

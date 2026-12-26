@@ -345,7 +345,7 @@ instance document is `<dir>/<name>.json`. It is for local development, tests, an
 with a deploy. It is **one machine only**, on Linux, macOS or Windows: it relies on the operating system letting exactly one
 process create a file exclusively, and that is not reliable on network file systems such as NFS. For
 anything shared between machines use a bucket. CI runs its tests on all three; those about
-permission bits and device files run on Linux and macOS only.
+permission bits, device files and the `O_NOFOLLOW` flag run on Linux and macOS only.
 
 ```ts
 import { file } from 'openchameleon'
@@ -400,8 +400,8 @@ exclusive create of an empty lock instead, and the moved file is removed only on
 the path; if that create fails too, the moved file stays and the write fails.
 
 One gap remains: between B moving F aside and putting it back, the path holds no lock, and any writer
-arriving in those two system calls creates a lock of its own and gets in without ever seeing the stale
-one. The gap needs a crash (the original stale lock), a second writer breaking it, and any writer
+arriving between those two system calls (on Windows each may be waited for) creates a lock of its own and
+gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking it, and any writer
 arriving in that window. Then two writers are inside, and the first one's release removes the other's
 lock.
 
@@ -434,7 +434,8 @@ Listings ignore it, and the next write to the same key removes it once it is old
   the cap has one source). The read opens the file without following links and takes at most
   `maxBytes + 1` bytes, so a file that grows after the `lstat` is not read in full; `read` bounds
   its read the same way. The open does not follow links where the platform has `O_NOFOLLOW`. On every
-  platform the opened file's device and inode are compared with a fresh `lstat` of the path, so a
+  platform the opened file's inode is compared with a fresh `lstat` of the path, and its device too except on
+  Windows, where some Node versions report a wrong one for a path. So a
   file swapped for a link or a folder after the first `lstat` is never read. A file replaced by a
   write in between (the adapter writes by rename) is opened again up to 5 times; after that it is
   refused like a non-regular file, reported as `not-a-regular-file` (`read` answers `failed`, `list`
@@ -462,7 +463,8 @@ Windows refuses two things that other systems allow: replacing a file while anot
 opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
 (`EPERM`, `EACCES` or `EBUSY`). So on Windows each file call that is refused is made again every 10 ms for up to half a
 second, and only then does the refusal stand. A write keeps its lock while it waits, so another writer gets `conflict`, as
-always. A real missing permission is reported after that half second.
+always; removing old leftovers is the one thing it does not wait for, so the lock is held for a few seconds at the
+very most, well short of the ten after which another writer may break it. A real missing permission is reported after half a second, or up to a second and a half for a write.
 
 ### Known limits
 
