@@ -11,20 +11,30 @@ const SCRATCH_INSTANCE = 'validate'
 
 /**
  * Run the library's create on a throwaway store. A `continueFrom` is checked against an earlier
- * experiment made from the same arms and unit, because the real earlier one lives in an
- * instance this command is not given. With a default, the payloads are checked as a server does.
+ * experiment with the same arm names and unit, because the real earlier one lives in an
+ * instance this command is not given; it holds no payloads of the file, which would count twice
+ * against the size limits. With a default, the payloads are checked as a server does.
  */
 async function dryRun(file: ExperimentFile, defaultValue?: JsonValue): Promise<void> {
   if (defaultValue === undefined) {
-    await createOn(await OpenChameleon.manage(SCRATCH_INSTANCE, { storage: scratchStore() }), file)
+    const handle = await OpenChameleon.manage(SCRATCH_INSTANCE, { storage: scratchStore() })
+    await createOn(handle, file, null)
     return
   }
   await onServer(SCRATCH_INSTANCE, { default: defaultValue }, (instance) =>
-    namingMismatch([file.control, ...file.variations], defaultValue, createOn(instance, file)),
+    namingMismatch(
+      [file.control, ...file.variations],
+      defaultValue,
+      createOn(instance, file, defaultValue),
+    ),
   )
 }
 
-async function createOn(handle: ManagementHandle, file: ExperimentFile): Promise<void> {
+async function createOn(
+  handle: ManagementHandle,
+  file: ExperimentFile,
+  standInData: JsonValue,
+): Promise<void> {
   const { continueFrom } = file
   if (continueFrom !== undefined) {
     if (!isValidName(continueFrom)) {
@@ -35,8 +45,8 @@ async function createOn(handle: ManagementHandle, file: ExperimentFile): Promise
     }
     await handle.createExperiment(
       { name: continueFrom, ...(file.unit === undefined ? {} : { unit: file.unit }) },
-      file.control,
-      file.variations,
+      { name: file.control.name, data: standInData },
+      file.variations.map((arm) => ({ name: arm.name, data: standInData })),
       // Any valid split: the real one is the earlier experiment's, which the file does not hold.
       [100, ...file.variations.map(() => 0)],
     )
