@@ -1,3 +1,4 @@
+import { exposureKeyPrefix } from '../core/exposure-key.js'
 import type { StoredExperiment } from '../core/document.js'
 import type { ExperimentView } from '../core/history.js'
 import type { JsonValue } from '../core/json.js'
@@ -46,6 +47,8 @@ export interface ServedArm {
   readonly served: Served
   /** The same tags as `locales`, each to the result with that payload. */
   readonly servedLocales: ReadonlyMap<string, Served>
+  /** What every exposure key of this arm starts with. */
+  readonly keyPrefix: string
 }
 
 /** One experiment ready to serve. */
@@ -138,7 +141,16 @@ export function compileInstance(
         servedLocales.set(tag, data === arm.data ? base : result(data))
       }
       const { end } = table[i] as SplitRange
-      return { name: arm.name, data: arm.data, locales, end, served: base, servedLocales }
+      const keyPrefix = exposureKeyPrefix(name, experiment.name, arm.name)
+      return {
+        name: arm.name,
+        data: arm.data,
+        locales,
+        end,
+        served: base,
+        servedLocales,
+        keyPrefix,
+      }
     })
     const [control, ...variations] = served as [ServedArm, ...ServedArm[]]
     return { ...held, servable: bad.length === 0, arms: served, control, variations }

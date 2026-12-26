@@ -117,7 +117,7 @@ function serveAssigned(
     context.expose({
       instance: context.name,
       experiment,
-      variation: arm.name,
+      arm,
       unitId,
       configVersion: view.configVersion,
     })
