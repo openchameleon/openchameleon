@@ -119,11 +119,13 @@ describe('the snapshot (--write and --check)', () => {
 
   test('--check fails an addition, a removal and a change, with was and now the right way round', () => {
     withMain((s) => `${s}export declare function fresh(): void;\n`)
-    // The one run of the script as a command: the executable itself exits 1 and prints to standard error.
+    // The script as a command: it exits 1 on a difference, printed to standard error, and on an error of its own.
     const cli = spawnSync('node', [SCRIPT, '--check', '--root', repo], { encoding: 'utf8' })
     assert.equal(cli.status, 1)
     assert.match(cli.stderr, /added: +@fx\/a fresh\n\s+now: function fresh\(\): void;/)
     assert.doesNotMatch(cli.stderr, /removed:/)
+    const broken = spawnSync('node', [SCRIPT, '--against', 'nope', '--root', repo])
+    assert.equal(broken.status, 1)
 
     reset()
     withMain((s) =>

@@ -262,7 +262,10 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
 
   test('verify: the whole gate runs on the tagged commit, without the private needles', () => {
     const gate = job('verify').steps[atRun('verify', /^pnpm run check$/)]
-    assert.equal(gate.env, undefined, 'the gate runs every dependency and test: it gets no secrets')
+    assert.equal(gate.if, undefined, 'the gate runs on every run, dry runs included')
+    // The gate runs every dependency and test, so no secret may reach it, from the job or the workflow either.
+    assert.deepEqual([gate.env, job('verify').env], [undefined, undefined])
+    assert.doesNotMatch(JSON.stringify(wf.env), /secrets/)
   })
 
   test('verify: the environment is checked before publish can start, and fails closed', () => {

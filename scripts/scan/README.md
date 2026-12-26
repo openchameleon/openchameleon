@@ -233,8 +233,9 @@ install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 `tests/scripts/scan.test.mjs` proves the rules each mode shares: each public rule fires on its plant and not on the
 look-alikes (a needle's substring inside another word, a public `github.com/openchameleon/...` URL, `user@example.com`),
 and a path that matches a rule is withheld. Of the tools run by hand it proves less: the leak scan finds a needle in a
-text file, in a binary file and in a deleted old blob, and refuses to run without private needles. No test covers its
-other places (an unmerged branch, a commit message or author, a tag message), its exit codes on a hit or a clean run, or
+text file, in a binary file and in a deleted old blob, refuses to run without private needles, and with `--snapshot` exits 1 on
+a hit and 0 when clean and never prints the needle. No test covers its
+other places (an unmerged branch, a commit message or author, a tag message), the exit codes of `--history`, or
 `pr-text-scan.mjs <repository> <number>`, which reads a pull request through `gh`.
 `tests/scripts/install-check.test.mjs` builds small packages and proves `install-check.mjs`: a good one passes; a bin
 that exits non-zero, a bin that prints nothing and an `exports` entry that points at nothing each fail; a package's
