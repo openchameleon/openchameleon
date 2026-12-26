@@ -161,6 +161,15 @@ describe('explain --default says when a server refuses the payload', () => {
     expect(json.json()).toMatchObject({ variation: null, reason: 'INVALID_PAYLOAD' })
   })
 
+  it('the arm that is refused is named, not a language of another arm that a server only drops', async () => {
+    const control = arm('control', { layout: 'classic' }, { layout: 90210 })
+    const slideshow = arm('slideshow', { layout: 90210 }, { layout: 'presentación' })
+    await h.write('both.json', experimentFile({ control, variations: [slideshow] }))
+    await live('both.json')
+    const out = await h.run('explain', 'paywall', 'user-1', '--default', 'default.json')
+    expect(out.stdout).toContain(ARM)
+  })
+
   it('a payload a server accepts is said to be checked', async () => {
     await live('fits.json')
     const out = await h.run('explain', 'paywall', 'user-1', '--default', 'default.json')

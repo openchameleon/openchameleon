@@ -69,10 +69,9 @@ async function refusalOf(
 ): Promise<string | undefined> {
   const { variation } = await assign(document, instance, id, { default: defaultValue })
   if (variation !== null) return undefined
-  return (
-    shapeMessage([live.control, ...live.variations], defaultValue) ??
-    'a stored payload fails the check'
-  )
+  // Only an arm's own payload keeps an experiment from being served: a locale that fails is dropped.
+  const arms = [live.control, ...live.variations].map(({ name, data }) => ({ name, data }))
+  return shapeMessage(arms, defaultValue) ?? 'a stored payload fails the check'
 }
 
 const SERVED = 'checked      a server serves this arm with this default (locales are not looked at)'
