@@ -441,8 +441,8 @@ chameleon.status()
 ```
 
 - **`ready`**: true once a listing of the store has answered and at least one of the documents it showed was
-  loaded, or it showed none. From then on it stays true, because a server that was ready goes on serving
-  what it served. So one that starts and can read none of its documents is not ready; one that starts with a
+  loaded, or it showed none. From then on it stays true: a later bad document, failed read or outage
+  changes nothing the server already serves. So one that starts and can read none of its documents is not ready; one that starts with a
   new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
   says nothing about one particular instance: if one must be there, look for it in `instances`.
 - **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A

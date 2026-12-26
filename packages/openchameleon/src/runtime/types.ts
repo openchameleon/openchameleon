@@ -366,7 +366,7 @@ export interface RuntimeStatus {
    * new. `null` when none has yet.
    */
   readonly lastGoodRefreshAt: string | null
-  /** Each instance served from a document, in alphabetical order, with the SHA-256 of its bytes. */
+  /** Each instance whose document this server holds, in alphabetical order, with the SHA-256 of its bytes. */
   readonly instances: StartInfo['instances']
 }
 
