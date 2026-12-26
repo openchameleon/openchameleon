@@ -426,7 +426,8 @@ export function validateDocument(raw: unknown): ParseResult {
   }
 }
 
-function assertLimit(maxDocumentBytes: number | undefined): number {
+/** The `maxDocumentBytes` option, checked: a positive integer, the default when absent. */
+export function checkedMaxDocumentBytes(maxDocumentBytes: number | undefined): number {
   const limit = maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES
   if (!Number.isSafeInteger(limit) || limit < 1) {
     throw new RangeError('maxDocumentBytes must be a positive integer')
@@ -444,7 +445,7 @@ function problem(rule: DocumentRule, message: string): ParseResult {
  * of the history is checked (see the README). Returns a problem and never throws for bad bytes.
  */
 export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}): ParseResult {
-  const limit = assertLimit(options.maxDocumentBytes)
+  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
   if (bytes.byteLength > limit) {
     return problem('size', `the document is ${bytes.byteLength} bytes, over the limit of ${limit}`)
   }
@@ -510,7 +511,7 @@ export function serializeDocument(
   document: StoredDocument,
   options: DocumentOptions = {},
 ): Uint8Array {
-  const limit = assertLimit(options.maxDocumentBytes)
+  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
   const bytes = new TextEncoder().encode(
     stringifyJson(orderedDocument(assertValidDocument(document))),
   )

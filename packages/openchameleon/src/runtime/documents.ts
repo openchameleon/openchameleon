@@ -1,4 +1,4 @@
-import { DEFAULT_MAX_DOCUMENT_BYTES, parseDocument } from '../core/document.js'
+import { parseDocument } from '../core/document.js'
 import type { DocumentProblem, StoredDocument } from '../core/document.js'
 import { viewOf } from '../core/lifecycle.js'
 import { configVersion } from '../storage/config-version.js'
@@ -35,15 +35,6 @@ export type Fetched =
       readonly bytes: Uint8Array
     }
   | Exclude<Loaded, { readonly kind: 'ok' }>
-
-/** The `maxDocumentBytes` option, checked: a positive integer, the default when absent. */
-export function checkedMaxDocumentBytes(value: number | undefined): number {
-  const limit = value ?? DEFAULT_MAX_DOCUMENT_BYTES
-  if (!Number.isSafeInteger(limit) || limit < 1) {
-    throw new RangeError('maxDocumentBytes must be a positive integer')
-  }
-  return limit
-}
 
 /** The experiments a server holds for a document: every one that is not archived, with its replayed view. */
 export function heldExperiments(document: StoredDocument): readonly HeldExperiment[] {

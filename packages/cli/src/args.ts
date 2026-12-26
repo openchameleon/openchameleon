@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { UsageError } from './errors.js'
 
-/** The flags every command accepts. A flag a command does not use is still accepted and ignored. */
+/** The flags of every command, parsed together. `run.ts` refuses most that a command does not take. */
 export interface Flags {
   readonly json: boolean
   readonly yes: boolean

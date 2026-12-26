@@ -220,8 +220,8 @@ describe('every error a management call can raise, one test each', () => {
   })
 
   it('DOCUMENT_TOO_LARGE: when not even archiving fits, the message gives the way out, which works', async () => {
-    const full = serializeDocument(doc({ state: 'stopped' })).byteLength
-    const h = await withDoc({ state: 'stopped' }, { maxDocumentBytes: full })
+    const full = serializeDocument(doc({ state: 'draft' })).byteLength
+    const h = await withDoc({ state: 'draft' }, { maxDocumentBytes: full })
     const ref = { name: 'paywall-2026' }
     const error = await refused(
       h,

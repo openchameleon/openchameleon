@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import type { StoredArm, StoredDocument, StoredExperiment } from '../core/document.js'
-import { serializeDocument } from '../core/document.js'
+import { serializeDocument, checkedMaxDocumentBytes } from '../core/document.js'
 import { ConflictError, StartupError, StorageError, ValidationError } from '../core/errors.js'
 import type { StartupErrorCode } from '../core/errors.js'
 import type { JsonValue } from '../core/json.js'
@@ -23,12 +23,7 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 import { instanceKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock } from './clock.js'
-import {
-  checkedMaxDocumentBytes,
-  heldExperiments,
-  readDocument,
-  UNREACHABLE_MESSAGE,
-} from './documents.js'
+import { heldExperiments, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
 import { toExperiment } from './experiment.js'
 import type { HeldExperiment, PayloadCheck } from './snapshot.js'
 import type {

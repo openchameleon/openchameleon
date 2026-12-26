@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -16,6 +16,7 @@ import {
   type StorageFailure,
   type WriteResult,
 } from './adapter-kit.js'
+import { configVersion } from './config-version.js'
 
 /** Options for {@link file}. */
 export interface FileAdapterOptions {
@@ -89,10 +90,6 @@ function kindOf(error: unknown): FailureKind {
   return 'failed'
 }
 
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
 /** A size limit the adapter can honour: a positive whole number of bytes. */
 function isValidLimit(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
@@ -115,7 +112,7 @@ async function checkRoot(dir: string): Promise<StorageFailure<FailureKind> | nul
 /** The SHA-256 of the file's bytes, or `null` when the file does not exist. */
 async function currentVersion(path: string): Promise<string | null> {
   try {
-    return sha256(await readFile(path))
+    return configVersion(await readFile(path))
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return null
     throw error
@@ -191,7 +188,7 @@ async function listedVersion(path: string, maxBytes: number): Promise<string | n
   const bytes = await readRegularFile(path, maxBytes + 1)
   if (bytes === null) return null
   // The file may have grown between the stat and the read: at most one byte past the cap was read.
-  return bytes.length > maxBytes ? oversizeVersion(bytes.length) : sha256(bytes)
+  return bytes.length > maxBytes ? oversizeVersion(bytes.length) : configVersion(bytes)
 }
 
 /** Create the lock file exclusively. True when this caller now holds the lock. */
@@ -412,7 +409,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
             ? { ok: true, status: 'unchanged', version }
             : storageFailure('tooLarge')
         }
-        const version = sha256(bytes)
+        const version = configVersion(bytes)
         if (version === ifNoneMatch) return { ok: true, status: 'unchanged', version }
         return { ok: true, status: 'found', bytes, version }
       } catch {
@@ -438,7 +435,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         await writeTemp(tempPath, bytes)
         await rename(tempPath, path)
         await syncFolder(dir)
-        return { ok: true, version: sha256(bytes) }
+        return { ok: true, version: configVersion(bytes) }
       } catch (error) {
         return storageFailure(kindOf(error))
       } finally {
