@@ -151,9 +151,9 @@ stays testable with a fake clock. **Enforced by:** review; no check reads this. 
 
 **Job:** everything that happens while a program runs: load, refresh, serve, record exposures, manage. **Never:** let
 `getVariation` do I/O, throw (except for a `force` that does not resolve) or log an id or a payload. **Enforced by:** the
-tests, mainly `get-variation.test.ts`, `exposure.test.ts`, `alert-payload.test.ts` and `hardening.test.ts`. The first,
-no I/O, is held by review: the memory tests in `exposure.test.ts` catch an asynchronous call, and nothing catches a
-synchronous one. **Tests:** `tests/runtime/`, with the helpers in `tests/helpers/`. Rules:
+tests, mainly `get-variation.test.ts`, `exposure.test.ts`, `alert-payload.test.ts` and `hardening.test.ts`, and for the
+first also `pnpm lint:arch`: this folder and `api/` may import no file, network or process module, no npm package and not
+the file adapter, so what is stored is reached only through the injected adapter. **Tests:** `tests/runtime/`, with the helpers in `tests/helpers/`. Rules:
 [runtime README](../packages/openchameleon/src/runtime/README.md).
 
 | File            | What it does                                                                                       | Imported by                                                                               |
