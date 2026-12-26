@@ -1,0 +1,376 @@
+{
+  "index.json": { "activeInstances": ["paywall", "onboarding", "banner"], "instancesMap": {} },
+  "checkout/archive.json": {
+    "instanceName": "checkout",
+    "experiments": {
+      "Express 2020-4": {
+        "name": "Express 2020",
+        "id": 4,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "steps": 3, "express": false },
+          "url": "checkout/Express 2020-4/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "Express",
+            "id": 2,
+            "data": { "steps": 2, "express": true },
+            "url": "checkout/Express 2020-4/Express-2.json"
+          }
+        ],
+        "splits": [70, 30],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "steps": 3, "express": false },
+            "url": "checkout/Express 2020-4/Control-1.json"
+          },
+          "Express-2": {
+            "name": "Express",
+            "id": 2,
+            "data": { "steps": 2, "express": true },
+            "url": "checkout/Express 2020-4/Express-2.json"
+          }
+        },
+        "translationsMap": { "Control-1": { "default": {} }, "Express-2": { "default": {} } },
+        "translatedVariationsMap": { "Control-1": {}, "Express-2": {} },
+        "createdAt": 1798260742542,
+        "activatedAt": 1798260742542,
+        "archivedAt": 1798260742543,
+        "activatedDeactivatedAtMap": { "1798260742542": 1798260742542 },
+        "archivedUnarchivedAtMap": { "1798260742543": null }
+      }
+    }
+  },
+  "checkout/index.json": {
+    "instanceName": "checkout",
+    "activeExperiment": null,
+    "experiments": {
+      "Old One Page-3": {
+        "name": "Old One Page",
+        "id": 3,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "steps": 3, "express": false },
+          "url": "checkout/Old One Page-3/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "One Page",
+            "id": 2,
+            "data": { "steps": 1, "express": true },
+            "url": "checkout/Old One Page-3/One Page-2.json"
+          }
+        ],
+        "splits": [50, 50],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "steps": 3, "express": false },
+            "url": "checkout/Old One Page-3/Control-1.json"
+          },
+          "One Page-2": {
+            "name": "One Page",
+            "id": 2,
+            "data": { "steps": 1, "express": true },
+            "url": "checkout/Old One Page-3/One Page-2.json"
+          }
+        },
+        "translationsMap": { "Control-1": { "default": {} }, "One Page-2": { "default": {} } },
+        "translatedVariationsMap": { "Control-1": {}, "One Page-2": {} },
+        "createdAt": 1798260742538,
+        "activatedAt": 1798260742538,
+        "archivedAt": null,
+        "activatedDeactivatedAtMap": { "1798260742538": 1798260742541 }
+      },
+      "Draft Idea-5": {
+        "name": "Draft Idea",
+        "id": 5,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "steps": 3, "express": false },
+          "url": "checkout/Draft Idea-5/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "Two Page",
+            "id": 2,
+            "data": { "steps": 2, "express": false },
+            "url": "checkout/Draft Idea-5/Two Page-2.json"
+          }
+        ],
+        "splits": [50, 50],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "steps": 3, "express": false },
+            "url": "checkout/Draft Idea-5/Control-1.json"
+          },
+          "Two Page-2": {
+            "name": "Two Page",
+            "id": 2,
+            "data": { "steps": 2, "express": false },
+            "url": "checkout/Draft Idea-5/Two Page-2.json"
+          }
+        },
+        "translationsMap": { "Control-1": { "default": {} }, "Two Page-2": { "default": {} } },
+        "translatedVariationsMap": { "Control-1": {}, "Two Page-2": {} },
+        "createdAt": 1798260742543,
+        "activatedAt": null,
+        "archivedAt": null
+      }
+    },
+    "template": { "steps": 0, "express": false }
+  },
+  "checkout/Express 2020-4/Control-1.json": { "steps": 3, "express": false },
+  "checkout/Express 2020-4/Express-2.json": { "steps": 2, "express": true },
+  "checkout/Old One Page-3/Control-1.json": { "steps": 3, "express": false },
+  "checkout/Old One Page-3/One Page-2.json": { "steps": 1, "express": true },
+  "checkout/Draft Idea-5/Two Page-2.json": { "steps": 2, "express": false },
+  "checkout/Draft Idea-5/Control-1.json": { "steps": 3, "express": false },
+  "paywall/index.json": {
+    "instanceName": "paywall",
+    "activeExperiment": "Paywall Copy Test-1",
+    "experiments": {
+      "Paywall Copy Test-1": {
+        "name": "Paywall Copy Test",
+        "id": 1,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "layout": "classic", "trialDays": 7, "cta": "Start" },
+          "url": "paywall/Paywall Copy Test-1/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "Big Button",
+            "id": 2,
+            "data": { "layout": "big", "trialDays": 14, "cta": "Start now" },
+            "url": "paywall/Paywall Copy Test-1/Big Button-2.json"
+          }
+        ],
+        "splits": [50, 50],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "layout": "classic", "trialDays": 7, "cta": "Start" },
+            "url": "paywall/Paywall Copy Test-1/Control-1.json"
+          },
+          "Big Button-2": {
+            "name": "Big Button",
+            "id": 2,
+            "data": { "layout": "big", "trialDays": 14, "cta": "Start now" },
+            "url": "paywall/Paywall Copy Test-1/Big Button-2.json"
+          }
+        },
+        "translationsMap": { "Control-1": { "default": {} }, "Big Button-2": { "default": {} } },
+        "translatedVariationsMap": { "Control-1": {}, "Big Button-2": {} },
+        "createdAt": 1798260742531,
+        "activatedAt": 1798260742532,
+        "archivedAt": null,
+        "activatedDeactivatedAtMap": { "1798260742532": null }
+      }
+    },
+    "template": { "layout": "", "trialDays": 0, "cta": "" }
+  },
+  "paywall/Paywall Copy Test-1/Control-1.json": {
+    "layout": "classic",
+    "trialDays": 7,
+    "cta": "Start"
+  },
+  "paywall/Paywall Copy Test-1/Big Button-2.json": {
+    "layout": "big",
+    "trialDays": 14,
+    "cta": "Start now"
+  },
+  "onboarding/index.json": {
+    "instanceName": "onboarding",
+    "activeExperiment": "Onboarding Steps-7",
+    "experiments": {
+      "Onboarding Steps-7": {
+        "name": "Onboarding Steps",
+        "id": 7,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "cta": [{ "label": "Next" }], "steps": 3, "title": "Welcome" },
+          "url": "onboarding/Onboarding Steps-7/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "Short Flow",
+            "id": 2,
+            "data": { "cta": [{ "label": "Go" }], "steps": 2, "title": "Hi there" },
+            "url": "onboarding/Onboarding Steps-7/Short Flow-2.json"
+          },
+          {
+            "name": "Video",
+            "id": 3,
+            "data": { "cta": [{ "label": "Play" }], "steps": 4, "title": "Watch this" },
+            "url": "onboarding/Onboarding Steps-7/Video-3.json"
+          }
+        ],
+        "splits": [20, 50, 30],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "cta": [{ "label": "Next" }], "steps": 3, "title": "Welcome" },
+            "url": "onboarding/Onboarding Steps-7/Control-1.json"
+          },
+          "Short Flow-2": {
+            "name": "Short Flow",
+            "id": 2,
+            "data": { "cta": [{ "label": "Go" }], "steps": 2, "title": "Hi there" },
+            "url": "onboarding/Onboarding Steps-7/Short Flow-2.json"
+          },
+          "Video-3": {
+            "name": "Video",
+            "id": 3,
+            "data": { "cta": [{ "label": "Play" }], "steps": 4, "title": "Watch this" },
+            "url": "onboarding/Onboarding Steps-7/Video-3.json"
+          }
+        },
+        "translationsMap": {
+          "Control-1": {
+            "default": { "title": "Welcome", "cta[0].label": "Next" },
+            "es": { "title": "Bienvenido", "cta[0].label": "Siguiente" },
+            "pt-BR": { "title": "Bem-vindo", "cta[0].label": "Próximo" }
+          },
+          "Short Flow-2": {
+            "default": { "title": "Hi there", "cta[0].label": "Go" },
+            "es": { "title": "Hola", "cta[0].label": "Vamos" },
+            "pt-BR": { "title": "Olá", "cta[0].label": "Vamos" }
+          },
+          "Video-3": {
+            "default": { "title": "Watch this", "cta[0].label": "Play" },
+            "es": { "title": "Mira", "cta[0].label": "Ver" },
+            "pt-BR": { "title": "Veja", "cta[0].label": "Ver" }
+          }
+        },
+        "translatedVariationsMap": {
+          "Control-1": {
+            "es": {
+              "name": "Control",
+              "id": 1,
+              "data": { "cta": [{ "label": "Siguiente" }], "steps": 3, "title": "Bienvenido" },
+              "url": "onboarding/Onboarding Steps-7/Control-1.json"
+            },
+            "pt-BR": {
+              "name": "Control",
+              "id": 1,
+              "data": { "cta": [{ "label": "Próximo" }], "steps": 3, "title": "Bem-vindo" },
+              "url": "onboarding/Onboarding Steps-7/Control-1.json"
+            }
+          },
+          "Short Flow-2": {
+            "es": {
+              "name": "Short Flow",
+              "id": 2,
+              "data": { "cta": [{ "label": "Vamos" }], "steps": 2, "title": "Hola" },
+              "url": "onboarding/Onboarding Steps-7/Short Flow-2.json"
+            },
+            "pt-BR": {
+              "name": "Short Flow",
+              "id": 2,
+              "data": { "cta": [{ "label": "Vamos" }], "steps": 2, "title": "Olá" },
+              "url": "onboarding/Onboarding Steps-7/Short Flow-2.json"
+            }
+          },
+          "Video-3": {
+            "es": {
+              "name": "Video",
+              "id": 3,
+              "data": { "cta": [{ "label": "Ver" }], "steps": 4, "title": "Mira" },
+              "url": "onboarding/Onboarding Steps-7/Video-3.json"
+            },
+            "pt-BR": {
+              "name": "Video",
+              "id": 3,
+              "data": { "cta": [{ "label": "Ver" }], "steps": 4, "title": "Veja" },
+              "url": "onboarding/Onboarding Steps-7/Video-3.json"
+            }
+          }
+        },
+        "createdAt": 1798260742533,
+        "activatedAt": 1798260742538,
+        "archivedAt": null,
+        "activatedDeactivatedAtMap": { "1798260742538": null }
+      }
+    },
+    "template": { "title": "", "cta": [], "steps": 0 }
+  },
+  "onboarding/Onboarding Steps-7/Short Flow-2.json": {
+    "cta": [{ "label": "Go" }],
+    "steps": 2,
+    "title": "Hi there"
+  },
+  "onboarding/Onboarding Steps-7/Control-1.json": {
+    "cta": [{ "label": "Next" }],
+    "steps": 3,
+    "title": "Welcome"
+  },
+  "onboarding/Onboarding Steps-7/Video-3.json": {
+    "cta": [{ "label": "Play" }],
+    "steps": 4,
+    "title": "Watch this"
+  },
+  "banner/index.json": {
+    "instanceName": "banner",
+    "activeExperiment": "Banner Color-9",
+    "experiments": {
+      "Banner Color-9": {
+        "name": "Banner Color",
+        "id": 9,
+        "control": {
+          "name": "Control",
+          "id": 1,
+          "data": { "text": "Sale", "color": "blue" },
+          "url": "banner/Banner Color-9/Control-1.json"
+        },
+        "variations": [
+          {
+            "name": "Red",
+            "id": 2,
+            "data": { "text": "Sale", "color": "red", "badge": "NEW" },
+            "url": "banner/Banner Color-9/Red-2.json"
+          }
+        ],
+        "splits": [50, 50],
+        "variationsMap": {
+          "Control-1": {
+            "name": "Control",
+            "id": 1,
+            "data": { "text": "Sale", "color": "blue" },
+            "url": "banner/Banner Color-9/Control-1.json"
+          },
+          "Red-2": {
+            "name": "Red",
+            "id": 2,
+            "data": { "text": "Sale", "color": "red", "badge": "NEW" },
+            "url": "banner/Banner Color-9/Red-2.json"
+          }
+        },
+        "translationsMap": { "Control-1": { "default": {} }, "Red-2": { "default": {} } },
+        "translatedVariationsMap": { "Control-1": {}, "Red-2": {} },
+        "createdAt": 1798260742543,
+        "activatedAt": 1798260742543,
+        "archivedAt": null,
+        "activatedDeactivatedAtMap": { "1798260742543": null }
+      }
+    },
+    "hashSeed": 154,
+    "skipTemplateValidation": true,
+    "template": { "text": "", "color": "" }
+  },
+  "banner/Banner Color-9/Red-2.json": { "text": "Sale", "color": "red", "badge": "NEW" },
+  "banner/Banner Color-9/Control-1.json": { "text": "Sale", "color": "blue" }
+}

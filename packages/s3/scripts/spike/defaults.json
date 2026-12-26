@@ -1,0 +1,6 @@
+{
+  "paywall": { "layout": "classic", "trialDays": 7, "cta": "Start" },
+  "onboarding": { "title": "Welcome", "cta": [{ "label": "Next" }], "steps": 3 },
+  "checkout": { "steps": 3, "express": false },
+  "banner": { "text": "Hello", "color": "blue" }
+}
