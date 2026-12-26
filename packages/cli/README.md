@@ -541,6 +541,7 @@ has never been written.
 2. **Import into a fresh prefix.** Never the rehearsal's, or one from an attempt you gave up.
 
    ```sh
+   openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
    openchameleon init --env production --prefix live-2026-01-15/
    openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt
    openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt --map migration --apply
@@ -558,7 +559,9 @@ has never been written.
      `--skip`, so there is nothing to compare for it. The `SUMMARY` names it; its users get the default.
    - `check: FAILED, ...` (exit 1): something differs. Do not go on.
 
-   Compare the list with the old library's own: exit 0 alone does not show an instance the old store no longer lists.
+   Compare the list with the old library's own: exit 0 alone does not show an instance the old store no longer lists. Run the first `import` again
+   just before step 4 and before step 7: it must exit 0 and say `to be written: 0 experiments in 0 instances`. Something to write is an experiment added
+   to the old store since.
    The old library writes at the root of its bucket; add `--from-prefix` only for a copy that sits under a prefix.
 
 3. **Check real ids** with your own code's `getInstance`, `validate` included: arm, payload and locale

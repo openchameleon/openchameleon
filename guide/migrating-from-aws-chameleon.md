@@ -11,8 +11,8 @@
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
 > **Status:** release 0.2.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **This
 > guide describes `main`, which is ahead of release 0.2.0, and the one-day move needs 0.3.0 or
-> later:** the 0.2.0 import does not bring a live experiment over live. Check `npx openchameleon --version` before you plan the
-> day.
+> later:** the 0.2.0 import does not bring a live experiment over live. Check `npx @openchameleon/cli --version` before you
+> plan the day.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
 > `@openchameleon/s3` or `@openchameleon/cli` on `main`; where it says "run", it was also executed
 > against the built packages with the file adapter. What `aws-chameleon` does is read in the source of
@@ -72,7 +72,8 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 
 1. **Wire the new store.** A bucket, a read-only server role and a management role
    ([section 1](#1-install-and-setup), [section 13](#13-operations)), and `openchameleon.config.json` for the command
-   ([configuration](../packages/cli/README.md#configuration)): `--env` reads it. Keep the old bucket, its
+   ([configuration](../packages/cli/README.md#configuration)). **Choose the day's prefix now**, such as `live-2026-01-15/`: give both roles that prefix, and the
+   management role the rehearsal's too, and write the day's prefix in the config file; `--prefix` overrides it for the rehearsal. Keep the old bucket, its
    permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them.
 2. **Port the code** on a branch and do not deploy it: install and startup
    ([sections 1](#1-install-and-setup) and [2](#2-handles-created-at-module-load-in-commonjs)), each instance's
@@ -93,7 +94,8 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
    ```
 
    Look for an integer database key, `Number(...)`, `parseInt(...)`, a unary `+`, and a number read from a JSON
-   body. If you cannot tell from the code, log `typeof id` in the running release for a day.
+   body. If you cannot tell from the code, log `typeof id` in the running release for a day. Look too for ids that are
+   objects or longer than 256 bytes: those users now get the default.
 
 4. **Write `defaults.json`**: for each old instance name, the value your code served when `getVariation`
    returned `null` ([section 1](#1-install-and-setup)).
@@ -109,7 +111,7 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
      id,
      locale,
      variation_name: r ? r.variation_name : null,
-     data: r ? r.data : undefined,
+     data: r ? r.data : fallback, // what your code served instead; leave data out if that is computed per request
    }
    fs.appendFileSync('old-answers-paywall.jsonl', `${JSON.stringify(answer)}\n`)
    ```
@@ -123,8 +125,7 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 **1. Freeze experiment edits**, in the old library and in the new store, until step 7. No new experiment, no
 activate or deactivate, no payload or split change.
 
-**2. Import into a fresh prefix.** Use a prefix that has never been written, for example one with the date of
-the day. **Never reuse the rehearsal's**, or the prefix of an attempt you gave up: the import changes nothing that
+**2. Import into a fresh prefix.** Use a prefix that has never been written, the one you gave the roles. **Never reuse the rehearsal's**, or the prefix of an attempt you gave up: the import changes nothing that
 is already there, so leftovers make the real run stop or report `exists` once the old store has moved on. Keep it
 in a new bucket, not the old one. The release you deploy in step 4 reads this same prefix (the examples in this guide write `prod/`).
 
@@ -151,16 +152,19 @@ Then compare what arrived with what the old library has. **Exit 0 alone does not
 longer lists**, for example one whose files were removed while running servers still hold it in memory.
 
 ```sh
-aws s3 cp s3://old-experiments/index.json -                      # activeInstances: what the old library lists as live
+aws s3 cp s3://old-experiments/index.json -                      # activeInstances: can miss a live one
 aws s3 cp s3://old-experiments/paywall/index.json -              # activeExperiment: which one, per instance
 npx openchameleon list --env production --prefix live-2026-01-15/    # what the new store holds
 ```
 
-The two must match both ways: every name in `activeInstances`, and every name your code passes to the old `getInstance`, is in
-the new list with the same live experiment, and nothing else is live there.
+Compare both ways, using the new names in the map. Every instance whose own `index.json` names an `activeExperiment` is live in the new list with
+that experiment, and nothing else is live there. Check every name in `activeInstances` and every name your code passes to the old `getInstance`: the
+root list can miss a live one. An instance that never had an experiment is not listed.
 
-**Run the first `import` again just before step 4, and again before step 7.** It writes nothing and must exit 0. It finds an edit that somebody made in
-either store during the freeze, which no server logs.
+**Run the first `import` again just before step 4, and again before step 7.** It writes nothing. It must exit 0 **and say
+`to be written: 0 experiments in 0 instances`** under `SUMMARY`. Something to write at exit 0 is an experiment added to the old store since, perhaps
+a live one, whose users would get the default. No server logs such an edit. Look at `list` again too: it shows an instance that somebody
+added to the new store, which the import does not.
 
 **3. Check real ids with your own code.** `--check-ids` cannot see your `validate`, and it reads the old bucket,
 not your running servers. A server whose `validate` refuses a payload serves the default to everyone in that
@@ -168,7 +172,7 @@ experiment and logs `INVALID_PAYLOAD`. So run the ported code's own `getInstance
 `validate`, against the fresh prefix, for real ids in the locales your app really sends.
 
 Compare with the answers you saved, one run per instance. Give your `startExperiments` a switch that passes `onExposure: () => {}` and use
-it here, so the check is not counted as traffic:
+it here, so the check is not counted as traffic. Save it as `.mts`, so it runs in a CommonJS application too:
 
 ```ts
 import { readFileSync } from 'node:fs'
@@ -205,9 +209,7 @@ for (const [index, line] of lines.entries()) {
       : oldNames(paywall.name, v.experiment, v.variation).variation_name
   const armDiffers = arm !== old.variation_name
   const payloadDiffers =
-    old.data !== undefined &&
-    old.variation_name !== null &&
-    !isDeepStrictEqual(structuredClone(v.data), old.data)
+    old.data !== undefined && !isDeepStrictEqual(structuredClone(v.data), old.data)
   if (armDiffers || payloadDiffers) {
     differ += 1
     console.log(
@@ -221,16 +223,16 @@ await stopExperiments()
 ```
 
 The one difference to expect is a locale, which each line names. **This is a visible change:** the old library matched a tag exactly, so
-`es-MX` with only `es` stored got the base payload; the new one falls back to the `es` overlay. The import's report
-names, per instance, the stored tags affected. Find the users by listing the distinct locales your app sends and
-looking for one whose language is stored but whose exact tag is not (`es-MX` or `ES` against `es`, `es_MX`
-against `es`). Accept it, or do not send the region for that instance until after the unfreeze.
+`es-MX` with only `es` stored got the base payload; the new one falls back to the `es` overlay. The import's report names the stored
+tags without a region. Find the users by listing the distinct locales your app sends and looking for one that is not stored exactly but is another
+spelling of a stored tag (`pt_BR` against `pt-BR`) or has its language stored (`es-MX` or `ES` against `es`). Accept it, or pass `locale: null` for
+those tags until after the unfreeze.
 
 **4. Deploy the release without `aws-chameleon`**, with the day's prefix and the day's `migration.json`, not the
 rehearsal's: neither mistake logs anything. A rolling deploy runs old and new servers together for some minutes. Both give a text id the same arm, so nobody
 moves; a user whose locale is affected, above, can see either payload until the deploy ends. The names in events differ, which the mapping handles.
 
-**5. Watch.** Alert on `STORE_EMPTY` (a wrong bucket or prefix: everyone gets the default), `INVALID_PAYLOAD`,
+**5. Watch.** Alert on `STORE_EMPTY` (a wrong bucket or prefix: everyone gets the default), `INSTANCE_NOT_FOUND` (a wrong or renamed instance; its level is `info`), `INVALID_PAYLOAD`,
 `DOCUMENT_REFUSED`, `REFRESH_FAILED`, `CONFIG_STALE`, `INVALID_ID` and `ON_EXPOSURE_FAILED`
 ([the usage guide](usage.md#9-watch-it-run)). Check that exposures arrive, with the old names, and that each
 arm's share looks as it did.
@@ -356,15 +358,15 @@ any numeric id column before you create the first one. The mapping can go when t
 
 ### What can go wrong
 
-| What you see                                     | Why                                                                                                               | What to do                                                              |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| the import exits 64: the map file exists         | an earlier run, or the rehearsal, wrote it                                                                        | give another `--map` name, and deploy the day's map                     |
-| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                                                  | do what each `do:` line says; you are still on the old library          |
-| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                                                   | take a new prefix                                                       |
-| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                                            | find its files or its default, then run again before deploying          |
-| step 3 prints an arm that differs                | numeric ids, a wrong prefix, an edit during the freeze, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
-| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                        | roll back                                                               |
-| events carry new names                           | the mapping is missing or reads another file                                                                      | deploy the fix; rename the events already recorded with `migration.csv` |
+| What you see                                     | Why                                                                                                                                     | What to do                                                              |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| the import exits 64: the map file exists         | an earlier run, or the rehearsal, wrote it                                                                                              | give another `--map` name, and deploy the day's map                     |
+| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                                                                        | do what each `do:` line says; you are still on the old library          |
+| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                                                                         | take a new prefix                                                       |
+| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                                                                  | find its files or its default, then run again before deploying          |
+| step 3 prints an arm that differs                | numeric ids, a wrong prefix, an edit since you saved the answers, a `--skip`, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
+| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
+| events carry new names                           | the mapping is missing or reads another file                                                                                            | deploy the fix; rename the events already recorded with `migration.csv` |
 
 ## What changes at a glance
 
@@ -466,7 +468,7 @@ export async function startExperiments() {
       expectedBucketOwner: '111122223333',
     }),
     refreshIntervalMs: refreshSeconds * 1000,
-    onExposure: (event) => analytics.track('exposure', event),
+    onExposure: (event) => analytics.track('exposure', event), // during the move: withOldNames(event)
   })
 }
 ```
@@ -615,7 +617,7 @@ then on; it says nothing about one particular instance, which you look for in `s
 below shows it.
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
-served `null` forever and your code used its own fallback. By default `create()` rejects instead, and the
+served `null` until a refresh succeeded, and your code used its own fallback. By default `create()` rejects instead, and the
 application chooses what to do: stop (the usual choice for a misconfigured bucket, because the failure is loud)
 or start anyway. To start anyway, pass `startup: 'serve-defaults'`:
 
@@ -642,17 +644,8 @@ export async function connect(): Promise<void> {
 export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
-What the option does, verified in the runtime
-([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) has the rest):
-
-- A failure of the store or of one document does not reject `create()`: what was read is served, and an instance
-  whose document is refused or unread serves its default, with `DOCUMENT_REFUSED` or `REFRESH_FAILED` logged. Only
-  invalid options still reject.
-- The first pass over the store is given five seconds. Without the option `create()` waits the full pass deadline
-  (three refresh intervals, at least 30 seconds) and then rejects.
-- While the store has not been read, every `getVariation` answers your default with `variation` and `experiment`
-  `null`, **no exposure is recorded**, and a `force` option throws `FORCE_UNRESOLVED`.
-- The refresh keeps running on its normal schedule, so there is nothing to retry by hand.
+While the store has not been read, every `getVariation` answers your default and **no exposure is recorded**; the refresh keeps trying by itself
+([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down)).
 
 A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
 instance serves its default, so alert on that code.
@@ -994,62 +987,16 @@ An admin tool that uploaded path maps now writes overlays in this shape. The imp
 
 **Editing one locale's overlay with the management calls.** The old functions (`upsertTranslationsForVariation`,
 `removeTranslationsForVariation`, `getTranslationsMapForVariation`, `getAvailableTranslationsLocalesForVariation`,
-`getTranslatedVariation`) are gone; to preview a locale of an arm, use `getVariation(id, { force, locale })`. Three facts decide the recipe, all verified in code. `updateExperiment`
-**replaces the whole arm** it is given, base payload and every overlay, so build the arm from a current copy
-and send it straight away: `chameleon.manage(name).getAllExperiments()` lists what this server last refreshed, which can be stale, so open a fresh static `OpenChameleon.manage` handle right before the write, as below. The arms of an experiment must cover the same locales, so adding or removing a
-locale takes **one call that names every arm**; a call that changes one arm's locales alone is refused with
-`LOCALES_INCOMPLETE` (run). And overlays can change while the experiment is live: it is a new revision, and
-nobody moves.
+`getTranslatedVariation`) are gone; to preview a locale of an arm, use `getVariation(id, { force, locale })`.
 
-```ts
-import { OpenChameleon, type ArmInput, type JsonValue, type ManagementHandle } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
+- `updateExperiment` **replaces the whole arm** it is given, base payload and every overlay, so build the arm from a current copy: open a static
+  `OpenChameleon.manage` handle right before the write, because `chameleon.manage(name)` lists what this server last refreshed.
+- The arms of an experiment must cover the same locales, so adding or removing a locale takes **one call that names every arm**; a call that changes
+  one arm's locales alone is refused with `LOCALES_INCOMPLETE` (run).
+- Overlays can change while the experiment is live: it is a new revision, and nobody moves.
 
-interface CurrentArm {
-  readonly name: string
-  readonly data: unknown
-  readonly locales: { readonly [tag: string]: JsonValue }
-}
-
-function armWith(arm: CurrentArm, locales: Record<string, JsonValue>): ArmInput<JsonValue> {
-  return { name: arm.name, data: arm.data as unknown as JsonValue, locales }
-}
-
-/** Set one locale's overlay on every arm of an experiment; `overlays` maps an arm name to its overlay. */
-export async function setLocale(
-  admin: ManagementHandle,
-  experiment: string,
-  locale: string,
-  overlays: Readonly<Record<string, JsonValue>>,
-  operator: string,
-) {
-  const current = admin.getAllExperiments().find((candidate) => candidate.name === experiment)
-  if (current === undefined) throw new Error(`no experiment called ${experiment}`)
-  const edit = (arm: CurrentArm) =>
-    armWith(arm, { ...arm.locales, [locale]: overlays[arm.name] ?? {} })
-  return admin.updateExperiment(
-    { name: experiment },
-    { control: edit(current.control), variations: current.variations.map(edit) },
-    { operator },
-  )
-}
-
-// Open the handle just before the change: it lists the document as it was when it was opened.
-const admin = await OpenChameleon.manage('paywall', {
-  storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-})
-await setLocale(
-  admin,
-  'paywall-2026',
-  'es',
-  { control: { cta: [{ label: 'Empezar' }] }, slideshow: {} },
-  'release-bot',
-)
-```
-
-To remove a locale, make the same call with that key left out of every arm's `locales`. To list the locales an arm has, read its `locales` keys (the old `getAvailable…Locales…` function). The CLI does
-the same with a file: `openchameleon update paywall paywall-2026 fix.json`, where the file holds the arms with
-their `locales` ([the update command](../packages/cli/README.md#update)).
+The CLI does the same with a file: `openchameleon update paywall paywall-2026 fix.json`, where the file holds the arms with their `locales`
+([the update command](../packages/cli/README.md#update)).
 
 ## 10. Tests
 
@@ -1094,7 +1041,7 @@ export const chameleon = await OpenChameleon.create({
   onExposure: (event) => {
     // The old rule: record only when the request allowed it.
     if (request.getStore()?.analyticsAllowed === false) return
-    analytics.track('exposure', event)
+    analytics.track('exposure', event) // during the move: withOldNames(event)
   },
 })
 
