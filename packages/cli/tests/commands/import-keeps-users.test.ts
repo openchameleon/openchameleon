@@ -576,8 +576,9 @@ describe('import: what users were served', () => {
     ['empty text', ''],
     ['zero', 0],
     ['false', false],
-  ])('does not serve the base where a translation was %s', async (_, nothing) => {
-    await only(two({ t: 'a' }, { t: 'b' }), { t: 'fallback' })
+  ])('reads a translation that was %s as the default the app served', async (_, nothing) => {
+    // With the base equal to the default, the base is what the app served: nothing differs.
+    await only(two({ t: 'fallback' }, { t: 'fallback' }), { t: 'fallback' })
     const key = 'old/one/index.json'
     const index = JSON.parse(new TextDecoder().decode(h.fake.stored(key))) as {
       experiments: Record<string, { translatedVariationsMap: Record<string, unknown> }>
@@ -586,6 +587,9 @@ describe('import: what users were served', () => {
       index.experiments['T-1'] as { translatedVariationsMap: Record<string, unknown> }
     ).translatedVariationsMap['a-1'] = { es: { data: nothing } }
     h.fake.seed(key, new TextEncoder().encode(JSON.stringify(index)))
+    const same = await imp()
+    expect(same.code, same.stdout).toBe(0)
+    await h.write('defaults.json', JSON.stringify({ one: { t: 'other' } }))
     const outcome = await imp('--apply')
     expect(outcome.code, outcome.stdout).toBe(1)
     expect(outcome.stdout).toContain('PAYLOAD_DIFFERS')
