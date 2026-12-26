@@ -92,7 +92,7 @@ export function s3Reader(options: S3ReaderOptions): S3Reader {
           ;(response.Body as BodyStream | undefined)?.destroy?.()
           return storageFailure('tooLarge')
         }
-        const bytes = await readBounded(response.Body, maxBytes)
+        const bytes = await readBounded(response.Body, maxBytes, response.ContentLength)
         return bytes === null ? storageFailure('tooLarge') : { ok: true, bytes }
       } catch (error) {
         return storageFailure(failureKindOf(error, 'read'))

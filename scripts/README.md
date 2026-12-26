@@ -11,13 +11,16 @@ checks (`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` 
 ## Table of contents
 
 - [smoke.mjs](#smokemjs)
+- [bench.mjs](#benchmjs)
 - [api-surface.cjs](#api-surfacecjs)
 - [Release scripts](#release-scripts)
 
 ## smoke.mjs
 
 The package smoke test. After `pnpm build`, it loads every built package by name, the way a consumer
-would, under both `import` and `require`, and calls a few exported functions in each module system.
+would, under both `import` and `require`, and calls a few exported functions in each module system. Then it runs the first
+example of the [package README](../packages/openchameleon/README.md), as written there, and compares what it prints with
+the output shown under it.
 
 ```text
 Figure — what smoke.mjs touches
@@ -31,7 +34,7 @@ Figure — what smoke.mjs touches
                                        └─ calls resolveVariation(), instanceKey(), conformanceChecks() …
 ```
 
-It stores nothing and reads only the built output.
+It reads the built output and that README. The example writes to a new temporary folder and removes it.
 
 Run it:
 
@@ -49,9 +52,46 @@ pnpm smoke        # node scripts/smoke.mjs
 | `import('<name>') failed` / `require('<name>') failed` | the package does not load under that module system    | check its `exports` map and that `pnpm build` ran           |
 | `… should give a module`                               | the entry loaded but is not an object                 | check the entry file's exports                              |
 | `… should expose <function>`                           | a documented export is missing from one module system | fix the export, or the CJS/ESM interop in the package build |
+| `the first example … prints something else`            | the README's example or the library changed           | run the example, then fix the code or the shown output      |
+| `… needs its output after it`                          | the fence after the first `ts` block is not `text`    | put the output block back under the example                 |
 | `Cannot find package`                                  | the package was not built or linked                   | run `pnpm install` and `pnpm build` first                   |
 
 Any of these is an assertion failure with a non-zero exit, so the commit hook, `pnpm check` and CI stop.
+
+## bench.mjs
+
+Measures the built library and keeps the published tables equal to what was measured. Nothing about
+speed is a gate: the check times nothing, so a slow CI machine cannot fail it.
+
+```text
+Figure — where the numbers go
+
+  pnpm bench ─► build ─► create 250 instances in a temporary folder ─► time each case
+                                        │
+                                        ▼
+                         scripts/bench-results.json   (date, Node, CPU, calls per second,
+                                        │              start and refresh time, heap per instance)
+                                        ▼
+                  the tables between the bench markers in
+                  packages/openchameleon/README.md and guide/limits-and-scale.md
+
+  pnpm check:docs ─► node scripts/bench.mjs --check ─► tables rebuilt from the JSON, compared
+```
+
+Run `pnpm bench` on a quiet machine, on a committed tree, and commit the JSON with the tables. It
+writes only those three files and a temporary folder that it removes.
+
+Each case is the best of five rounds of 300,000 calls after a warm-up, on one instance and in turn
+over 250. The ids are made before timing. Start is the median of five `create()` calls, a refresh the
+median time from the listing to `onRefresh`, and heap per instance what the runtime holds after one
+call to each instance, its frozen copies of the defaults included.
+
+| Message                                             | Meaning                                | What to do                       |
+| --------------------------------------------------- | -------------------------------------- | -------------------------------- |
+| `<file>: the table differs from bench-results.json` | a table or the JSON was edited by hand | run `pnpm bench` and commit both |
+| `<file>: the bench markers are missing`             | a marker comment was removed           | put the two comments back        |
+| `bench: cannot read scripts/bench-results.json`     | the file is missing or is not JSON     | restore it, or run `pnpm bench`  |
+| `run it with node --expose-gc`                      | measuring needs to force a collection  | use `pnpm bench`                 |
 
 ## api-surface.cjs
 

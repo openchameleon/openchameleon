@@ -5,13 +5,16 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 /** The severity of a log line. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** The level of every log code the library writes. */
+/** The level of every log code the library writes; `STORE_EMPTY` at startup is a `warn`. */
 export const LOG_LEVELS = {
   EXPOSURES_NOT_RECORDED: 'warn',
   REFRESH_FAILED: 'warn',
   CONFIG_STALE: 'error',
   CONFIG_RECOVERED: 'info',
   DOCUMENT_REFUSED: 'error',
+  STORE_EMPTY: 'error',
+  INSTANCE_REMOVED: 'warn',
+  INSTANCE_NOT_FOUND: 'info',
   INVALID_PAYLOAD: 'error',
   INVALID_ID: 'warn',
   ON_EXPOSURE_FAILED: 'error',
@@ -31,7 +34,7 @@ export interface Logger {
   error(message: string, fields: LogFields): void
 }
 
-/** What `onStart` receives: each instance's name and the hash of its document's bytes. */
+/** What `onStart` receives: each loaded instance's name and the hash of its document's bytes. */
 export interface StartInfo {
   readonly instances: readonly { readonly name: string; readonly configVersion: string }[]
 }
@@ -59,8 +62,8 @@ export interface Hooks {
 }
 
 /**
- * What `onExposure` receives: the record that a user was put in an arm and shown it. It never
- * carries the payload, the locale or anything else about the user.
+ * What `onExposure` receives: the record that a user was put in an arm and handed its payload. It
+ * never carries the payload, the locale or anything else about the user.
  */
 export interface ExposureEvent {
   /** The version of this event's shape. */
@@ -75,7 +78,7 @@ export interface ExposureEvent {
   readonly unit: string
   /** The id the caller passed, as the string the assignment used. */
   readonly unitId: string
-  /** The experiment's revision the user saw. */
+  /** The experiment's revision the user was served. */
   readonly revision: number
   /** The SHA-256 hash of the instance document's bytes that decided it. */
   readonly configVersion: string
@@ -105,11 +108,11 @@ export interface CreateOptions extends Hooks {
   /** The largest document read, in bytes. Default 1,048,576. */
   readonly maxDocumentBytes?: number
   /**
-   * What `create` does when the store cannot be read at startup (`STORE_UNREACHABLE` or
-   * `STORE_ACCESS_DENIED`). `'fail-fast'` (the default) rejects. `'serve-defaults'` resolves
-   * anyway: every instance serves its default and records no exposure until a refresh reads the
-   * store, and `onStart` is called then. An invalid or newer document, and invalid options, still
-   * reject; any other value is a `RangeError`.
+   * What `create` does when the store or a document cannot be read at startup. `'fail-fast'` (the
+   * default) rejects. `'serve-defaults'` resolves anyway and serves what it could read: an instance
+   * whose document was refused or not read serves its default and records no exposure, and unread
+   * documents are tried again at each refresh. `onStart` is called at the first listing of the
+   * store that answers. Invalid options still reject; any other value is a `RangeError`.
    */
   readonly startup?: 'fail-fast' | 'serve-defaults'
 }
@@ -350,6 +353,23 @@ export interface ManageOptions {
   readonly maxDocumentBytes?: number
 }
 
+/** What this server holds and how old it is, for a readiness probe or an alert. */
+export interface RuntimeStatus {
+  /**
+   * True once a listing of the store has answered and at least one of the documents it showed was
+   * loaded, or it showed none; from then on it stays true, since what is held keeps serving. It says
+   * nothing about one particular instance: look for that one in `instances`.
+   */
+  readonly ready: boolean
+  /**
+   * When the last refresh that fully succeeded started (ISO 8601, UTC): the data is at least that
+   * new. `null` when none has yet.
+   */
+  readonly lastGoodRefreshAt: string | null
+  /** Each instance whose document this server holds, in alphabetical order, with the SHA-256 of its bytes. */
+  readonly instances: StartInfo['instances']
+}
+
 /** The running library: what `create` resolves to. */
 export interface Chameleon {
   /** The instance called `name`; the same one every time for the same default. */
@@ -363,6 +383,8 @@ export interface Chameleon {
   getAllInstances(): readonly string[]
   /** The name of every instance whose document has a live experiment, in alphabetical order. */
   getActiveInstances(): readonly string[]
+  /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
+  status(): RuntimeStatus
   /** Stop the refresh loop. Safe to call twice. */
   close(): Promise<void>
 }

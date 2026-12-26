@@ -4,7 +4,6 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assign } from '@/core/assign.js'
 import { parseDocument, serializeDocument } from '@/core/document.js'
 import type { StoredArm, StoredDocument } from '@/core/document.js'
 import {
@@ -14,12 +13,12 @@ import {
   EMPTY_DOCUMENT,
   updateExperiment,
 } from '@/core/lifecycle.js'
-import { countsToRanges } from '@/core/splits.js'
 import { Runtime } from '@/runtime/runtime.js'
 import { RATE_LIMIT_WINDOW_MS } from '@/runtime/reporter.js'
 import type { ExposureEvent, GetVariationOptions } from '@/runtime/types.js'
 import type { VectorCase, VectorsFile } from '../conformance/runner.js'
 import { arm, controlledAdapter, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import { referenceAssign } from '../helpers/reference-assign.js'
 
 const VECTORS_URL = new URL('../conformance/assignment-vectors.json', import.meta.url)
 const SEED = 2903771455
@@ -631,19 +630,15 @@ describe('E6: an event plus the configuration at its configVersion reproduces th
           if (!parsed.ok) throw new Error('the replay document must parse')
           const experiment = parsed.document.experiments.find((e) => e.name === event.experiment)
           if (experiment === undefined) throw new Error('the experiment must be in the document')
-          const table = countsToRanges(
+          expect(event.algorithmVersion).toBe(2)
+          const replay = referenceAssign(
+            event.unitId,
+            experiment.seed,
             [experiment.control.name, ...experiment.variations.map((v) => v.name)],
             experiment.splits,
           )
-          const replay = assign(event.unitId, {
-            seed: experiment.seed,
-            algorithmVersion: event.algorithmVersion,
-            table,
-          })
-          expect(replay.kind).toBe('assigned')
-          expect(replay.kind === 'assigned' && replay.variation).toBe(c.variation)
           // The bucket too: an event whose unitId changed but landed in the same arm would pass on the arm alone.
-          expect(replay.kind === 'assigned' && replay.bucket).toBe(c.bucket)
+          expect(replay).toMatchObject({ variation: c.variation, bucket: c.bucket })
         }
       } finally {
         await h.runtime.close()

@@ -22,7 +22,7 @@ Status: built; living.
 - [Conformance vectors](#conformance-vectors)
 - [Split tables](#split-tables)
 - [The hash and the seed](#the-hash-and-the-seed)
-- [assign](#assign)
+- [From an id to an arm](#from-an-id-to-an-arm)
 - [The document](#the-document)
 - [The lifecycle](#the-lifecycle)
 - [Errors](#errors)
@@ -35,9 +35,9 @@ src/core/
 ├── types.ts    shared types: VariationKey, SplitRange, SplitTable
 ├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges,
 │               resolveVariation, assertValidSplitTable
-├── hash.ts     murmur3_32: MurmurHash3 x86 32-bit over bytes
-├── bucket.ts   normalizeId, bucketFor: from an id and a seed to a bucket
-├── assign.ts   assign: from an id and an experiment to an arm, unassigned or invalid
+├── hash.ts     murmur3_32 over bytes, murmur3_32Ascii over an ASCII string
+├── bucket.ts   normalizeId, bucketFor, placeId: from an id and a seed to a bucket
+├── exposure-key.ts  exposureKeyPrefix, exposureKey: the text that is the same for every repeat
 ├── names.ts    the name grammar, label and locale-tag checks
 ├── json.ts     freezeJson and stringifyJson: iterative checked copy and compact writer for JSON
 ├── document.ts document format 2: parseDocument, serializeDocument, the document types
@@ -130,6 +130,20 @@ same seed and id give the same bucket in every process, on every machine, foreve
                 bucket in [0, 10000)
 ```
 
+`placeId(seed, id)` runs those steps once and gives the hashed string with its bucket; the request path
+uses it. An ASCII string (or a safe integer's digits) of 1 to 256 characters
+passes the id rule by itself and its character codes are its UTF-8 bytes, so it takes one pass that
+encodes and allocates nothing for the hash:
+
+```
+ id ── ASCII, 1 to 256 units? ── yes ─► murmur3_32Ascii(text, seed) ─► scale
+        │ no, or another character met part way (-1)
+        ▼
+        normalizeId ─► TextEncoder ─► murmur3_32(bytes, seed) ─► scale        the definition of the rule
+```
+
+Property tests hold the two paths equal for ASCII, mixed and non-ASCII ids of 1 to 300 units.
+
 Worked example (derived: computed by this code). Seed 2903771455:
 
 | id          | digest (unsigned)         | bucket |
@@ -157,7 +171,9 @@ the request path is refused quietly and the caller decides what to serve and log
 - A string with a lone UTF-16 surrogate is refused (`NOT_WELL_FORMED`): it has no UTF-8 form, so two
   implementations could not agree on its bytes. A correctly paired surrogate, such as an emoji, is
   fine.
-- An id longer than 256 UTF-8 bytes (not characters) is refused (`TOO_LONG`).
+- An id longer than 256 UTF-8 bytes (not characters) is refused (`TOO_LONG`). A string of more than
+  256 UTF-16 units is over that in bytes, so it is refused without being scanned, as `TOO_LONG` even
+  if it also holds a lone surrogate.
 
 ### The seed
 
@@ -178,49 +194,22 @@ has the measurement.
 ports (empty input, every tail length from 1 to 3 bytes, multi-byte UTF-8, seeds other than 0) and
 against SMHasher's verification value for the x86 32-bit function, `0xB0F57EE3`.
 
-## assign
+## From an id to an arm
 
-`assign(id, experiment)` is the whole algorithm in one pure function. It is internal to the core;
-the public call is `getVariation`.
+The request path (`../runtime/serve.ts`) places the id with `placeId`, then takes the first arm whose
+range, built from the stored counts with `countsToRanges`, holds the bucket. A bad id is refused and
+nothing is bucketed. Stored counts cover every bucket, so every usable id gets an arm; for a table of
+your own that has a gap, `resolveVariation` answers `null`, never the control. `ALGORITHM_VERSION`, in `bucket.ts`, is
+2: a stored document that names another is refused when it is read.
 
-```
- id (unknown)                          experiment { seed, algorithmVersion, table }
-   │
-   ▼ normalizeId ── refused ──► { kind: 'invalid', reason }
-   │ ok
-   ▼ bucketFor(seed, id)  =  floor(murmur3_32(id, seed) × 10,000 / 2^32)
-   │
-   ▼ resolveVariation(table, bucket)   first range containing the bucket
-   ├── a range ───► { kind: 'assigned', variation, bucket }
-   └── none ──────► { kind: 'unassigned', bucket }      never the control
-```
-
-- `table` is the experiment's stored counts turned into ranges once, with `countsToRanges`, so a call
-  allocates nothing beyond its result. `algorithmVersion` must be 2; any other value throws a
-  `RangeError`, as does a bad seed (a stored document with either is refused when it is read,
-  so reaching `assign` with one is a bug in the library).
-- A bad id never throws: it returns `invalid` with the reason `normalizeId` gave.
-- `unassigned` cannot happen with stored counts, which cover every bucket; it is reachable with a
-  table that has a gap, and it is a result of its own, never folded into the control.
-- The seed is the experiment's own. `assign` never draws one.
-
-Worked example (derived: computed by this code). Seed 2903771455, counts
-`[5000, 5000]` (control, then `treatment`): `assign('user-42', …)` gives bucket 4955, so
-`{ kind: 'assigned', variation: 'control', bucket: 4955 }`; `assign('', …)` gives
-`{ kind: 'invalid', reason: 'EMPTY' }`.
+Worked example (derived: computed by this code). Seed 2903771455, counts `[5000, 5000]` (control,
+then `treatment`): `user-42` has bucket 4955, so it is in `control`.
 
 ### Uniformity and independence
 
 Both are checked with a Pearson chi-square test at significance 0.001 over 100,000 fixed ids, so a
-result never varies between runs.
-
-| Guarantee                                        | Test                              | Critical value | Measured |
-| ------------------------------------------------ | --------------------------------- | -------------- | -------- |
-| each arm gets its split's share (50/50)          | goodness of fit                   | 10.828 (1 df)  | 2.266    |
-| each arm gets its split's share (33/33/34)       | goodness of fit                   | 13.816 (2 df)  | 1.289    |
-| each arm gets its split's share (10/90)          | goodness of fit                   | 10.828 (1 df)  | 0.100    |
-| two seeds choose arms independently (two arms)   | independence over the paired arms | 10.828 (1 df)  | 3.546    |
-| two seeds choose arms independently (three arms) | independence over the paired arms | 18.467 (4 df)  | 3.545    |
+result never varies between runs. The checks, their inputs and the measured statistics are in the
+[conformance vectors' README](../../tests/conformance/README.md#the-uniformity-tolerance).
 
 An experiment that reused another's seed would put every id in the same arm of both (statistic
 100,000), which is why each experiment draws its own.
@@ -278,6 +267,7 @@ and to the refresh log line later; those are later items.
 | `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                              | `INVALID_NAME`            |
 | `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                               | `RangeError`              |
 | `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
+| `mergedSize`          | more than 500,000 payload values across the locales (below)                                                                                                                                                                                                                                                             | `DOCUMENT_TOO_LARGE`      |
 | `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                   | `INVALID_SPLIT_TABLE`     |
 | `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) |
 | `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                          | `ANOTHER_EXPERIMENT_LIVE` |
@@ -288,7 +278,19 @@ rule, never the value. The rules shown as `RangeError` can only be broken by a d
 library's own code, so they are not one of the 22 error codes (the same choice as a bad seed reaching
 the hash). Locale tags are stored and written exactly as given; only the comparison canonicalizes.
 
-Two things are unbounded on purpose: no limit on experiments, variations, keys or depth. Depth is safe
+**The merged size.** A server merges every locale overlay over its arm's payload, checks it and keeps
+the result, so payload values times locales is what its load time and memory grow with, and this limit
+bounds both. For every experiment that is not archived, each arm's payload values are multiplied by the number of
+its overlays that have at least one key, and the products are summed; over
+`MAX_LOCALE_PAYLOAD_VALUES` (500,000) the document is refused, on read and on write. A payload value
+is a member of an object or an element of an array, at any depth. The values inside the overlays are
+not counted: each is in the document once, so `maxDocumentBytes` bounds them. An overlay of `{}` is
+not counted either, because nothing is copied for it. Example: two arms of 1,000 keys with 250
+locales each is exactly 500,000; one more locale is refused. A stored document over the limit is
+refused like any other bad document, so management calls cannot change it either: edit the file, or
+restore an earlier version of it.
+
+No limit is set on experiments, variations, keys or depth as such. Depth is safe
 because `freezeJson` and `stringifyJson` walk with an explicit stack; a payload nested 100,000 levels
 is read and written in the tests.
 

@@ -36,7 +36,7 @@ It also holds:
   written at all; `--check-ids` compares old and new for your own ids. The old creation, activation and archive times are
   carried into each history where the format allows. The library itself still reads no old data.
 - **A startup option.** `OpenChameleon.create({ startup: 'serve-defaults' })` lets an application boot when the store is
-  unreachable: every instance serves its default, no exposure is recorded until the first good read, and the refresh keeps
+  unreachable: instances that cannot be loaded serve their defaults and record no exposure, and the refresh keeps
   retrying. Failing fast stays the default. It is built on `main`; see
   [Start when the store is down](packages/openchameleon/README.md#start-when-the-store-is-down).
 
@@ -60,7 +60,10 @@ The second release, the three packages again at one version, adds:
 
 The next release, built on `main`, changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
 itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
-experiment's seed and stored split. It is a breaking release: see the changelog.
+experiment's seed and stored split. It is a breaking release: see the changelog. It also makes an emptied store loud,
+lets `startup: 'serve-defaults'` serve what it can read, and refuses a document whose locales would multiply its payload
+past a limit. It adds `chameleon.status()`, the `explain` command, more columns in `list` and the `OPENCHAMELEON_OPERATOR`
+variable.
 
 ## What is next
 

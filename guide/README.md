@@ -4,13 +4,15 @@ The index of the guides: how to use OpenChameleon, how to move to it from `aws-c
 
 **Scope:** the documents in this folder. The [API reference](api-reference.md) indexes every export, option, command, exit code,
 error code and log code; the call-by-call record is each package's README, linked below.
-**Status:** release 0.2.0. These guides describe the packages on npm, and their public surfaces may still
-change in a minor release before 1.0. Every `ts` block in these guides is compiled against the code in this repository
+**Status:** release 0.2.0 is the latest. These are the guides on `main`, which can be ahead of that release;
+[the guides as released in 0.2.0](https://github.com/openchameleon/openchameleon/tree/v0.2.0/guide) describe the
+packages on npm. Their public surfaces may still change in a minor release before 1.0. Every `ts` block in these guides is compiled against the code in this repository
 (`pnpm check:examples`); shell blocks are not run by any check.
 
 ## Table of contents
 
 - [Start here](#start-here)
+- [Find your way in the code](#find-your-way-in-the-code)
 - [Move from `aws-chameleon`](#move-from-aws-chameleon)
 - [Port or check the assignment](#port-or-check-the-assignment)
 - [Reference](#reference)
@@ -21,7 +23,14 @@ change in a minor release before 1.0. Every `ts` block in these guides is compil
 - [**Usage guide**](usage.md): create the bucket, run `openchameleon init`, start the library, name the part of the product
   under test, send exposures to your analytics, create and activate an experiment, and read the result. It ends with a recipe
   book for the things the library leaves to your own code (dropping repeated exposures, leaving out staff and test accounts,
-  building the default per request).
+  building the default per request, undoing a change, starting and stopping at a set time).
+- [**Results you can trust**](trustworthy-results.md): what to check before you believe a result (the split check, ramping up,
+  repeats, several experiments, who is counted, the minutes around a change and when to stop).
+
+## Find your way in the code
+
+- [**Code map**](code-map.md): every folder and source file, how a request and a change travel through them, and where to
+  look for a task. For somebody who is new to the repository.
 
 ## Move from `aws-chameleon`
 
@@ -39,6 +48,8 @@ change in a minor release before 1.0. Every `ts` block in these guides is compil
 - [**API reference**](api-reference.md): one page that indexes the whole public surface: every export of every package, the
   options each call accepts, the command line with its options and exit codes, every error code and log code, and the
   environment variables, each linked to the package README that holds the detail.
+- [**Limits and scale**](limits-and-scale.md): what grows with users, requests, servers, instances and exposures, the
+  measured speed and memory, and what the bucket requests cost.
 - [`openchameleon`](../packages/openchameleon/README.md): the library: every call, option, error code and log code.
 - [`@openchameleon/s3`](../packages/s3/README.md): the Amazon S3 storage adapter and the permissions it needs.
 - [`@openchameleon/cli`](../packages/cli/README.md): the command line.

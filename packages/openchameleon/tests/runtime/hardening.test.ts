@@ -282,9 +282,9 @@ describe('a clock that steps backwards counts as expired, never as muted', () =>
   it('the staleness repeat restarts when the clock goes back, and an age is never negative', () => {
     const s = new Staleness(1_000_000)
     let line = null as number | null
-    for (let i = 0; i < 10; i++) line = s.failure(1_000_000 + i, true).staleAgeMs
+    for (let i = 0; i < 10; i++) line = s.failure(1_000_000 + i, 'unreadable').staleAgeMs
     expect(line).not.toBeNull()
-    expect(s.failure(500_000, true).staleAgeMs).toBe(0)
+    expect(s.failure(500_000, 'unreadable').staleAgeMs).toBe(0)
     expect(s.success(400_000)).toEqual({ staleMs: 0 })
   })
 })

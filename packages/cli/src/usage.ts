@@ -23,6 +23,7 @@ export function usageText(commands: readonly Command[]): string {
     '  --endpoint <url>       an S3-compatible store (R2, MinIO, a local store)',
     '  --prefix <path>        where in the bucket the documents live',
     '  --operator <name>      the name recorded in the history by commands that change experiments',
+    '                         (without it, OPENCHAMELEON_OPERATOR)',
     '  --label <text>         the new label, for update with no file',
     '  --state <state>        show: only experiments that are live, draft, stopped or archived',
     '  --search <text>        show: only experiments whose name or label contains the text (any case)',

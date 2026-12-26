@@ -24,6 +24,12 @@ const IMPORT_ONLY = [
   ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]
 
+/** The operator the environment names; an empty or blank value counts as not set. */
+function operatorOf(env: Io['env']): string | undefined {
+  const named = env?.OPENCHAMELEON_OPERATOR
+  return named === undefined || named.trim() === '' ? undefined : named
+}
+
 function findCommand(word: string): Command {
   const command = COMMANDS.find((candidate) => candidate.name === word)
   if (command !== undefined) return command
@@ -77,7 +83,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     const context: Context = {
       args: positionals,
       json,
-      operator: flags.operator,
+      operator: flags.operator ?? operatorOf(io.env),
       yes: flags.yes,
       label: flags.label,
       flags,

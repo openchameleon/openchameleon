@@ -37,6 +37,9 @@
   - [Convert YAML experiment files to JSON](#convert-yaml-experiment-files-to-json)
   - [Ship a winner](#ship-a-winner)
   - [Keep one identity across login](#keep-one-identity-across-login)
+  - [Undo a change or restore a deleted file](#undo-a-change-or-restore-a-deleted-file)
+  - [Start and stop at a set time](#start-and-stop-at-a-set-time)
+  - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -290,14 +293,38 @@ the table below.
 | `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                  |
 | `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                             |
 
-**Booting while the store is down.** With `startup: 'serve-defaults'`, an outage of the store (the
-bucket unreachable, timing out or refusing the read) at startup no longer stops the app: `create()`
-resolves, every `getVariation` answers the default you gave `getInstance`, and no exposure is recorded.
-The refresh keeps retrying on its schedule, and the first pass that reads every file switches to the
-stored experiments and calls `onStart`. The usual alerts tell the team: `REFRESH_FAILED` at once,
-`CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval), `CONFIG_RECOVERED` at the switch. An invalid file or one of another format version, or
-a bad option, still rejects. The first read gets 5 seconds: if the bucket hangs, `create()` resolves within 5 s on defaults (without the option it waits the full 90 seconds at the default interval before rejecting), and a first read slower than 5 s also boots on defaults and goes live at the next refresh. Only an app whose users can safely see the default while the store is down
-should choose it; the default stays fail-fast.
+**Booting while the store is down.** With `startup: 'serve-defaults'`, `create()` resolves even when
+the store or a file cannot be read, and serves what it can. If the bucket cannot be listed, every
+`getVariation` answers the default you gave `getInstance`. If it can, each file that was read and
+accepted is live, and an instance whose file is refused (invalid, or another format version) or could
+not be read serves its default; unread files are tried again at each refresh. No exposure is recorded
+for an instance on its default. `onStart` is called at the first listing that answers. The usual
+alerts tell the team: `REFRESH_FAILED` or `DOCUMENT_REFUSED` at once, `CONFIG_STALE` at the tenth
+unsuccessful pass counting the startup one (about 4.5 minutes after boot at the default interval).
+A bad option still rejects. The first pass gets 5 seconds: what was read by then is served (without
+the option `create()` waits the full 90 seconds at the default interval before rejecting). Only an
+app whose users can safely see the default should choose it; the default stays fail-fast.
+
+**Give the experiments a bucket or prefix of their own.** Every `<name>.json` directly under it that
+fits the instance name rule is read as a document, so a foreign file there is refused, and with the
+default `startup` that stops the next boot.
+
+**After a change, servers differ for a while.** Each server re-reads the store on its own timer, so
+for up to about 33 seconds (the interval plus its 10 % jitter, plus the time a refresh takes) some
+serve the old configuration and some the new:
+
+```
+ 12:00:00  you activate paywall-2026
+ 12:00:05  u1 ─► server A (not refreshed)   default, no exposure
+ 12:00:12  u1 ─► server B (refreshed)       slideshow, exposure recorded
+ 12:00:20  u1 ─► server A                   default again, no exposure
+ 12:00:33  every server has refreshed       slideshow from now on
+```
+
+The same user can flicker between the default and their arm after an activation or a deactivation,
+and can be exposed to both experiments around a swap. The assignment itself never differs between
+servers. After a deactivation or swap, exposures of the old experiment can still arrive for up to that long.
+[What to leave out of the analysis](trustworthy-results.md#the-minutes-around-a-change).
 
 Each refresh makes one listing call per 1,000 keys under the prefix and downloads only files that changed.
 A bucket listing returns up to 1,000 keys per call and walks every key under the prefix, so give the
@@ -335,9 +362,10 @@ render(view.data)
 - `getVariation` is **synchronous and in memory**: no I/O, no `await`. It never returns `null` and
   never throws for anything about the data or the store.
 - **The id** is any stable string for what you are testing on, usually a user. Use a UUID. If all you
-  have is an email or other personal data, hash it in your own code first, because the id travels in
-  every exposure to your analytics:
-  `paywall.getVariation(createHash('sha256').update(email.trim().toLowerCase()).digest('hex'))`. An id
+  have is an email or other personal data, hash it in your own code first, with a secret key, because the
+  id travels in every exposure to your analytics:
+  `paywall.getVariation(createHmac('sha256', idKey).update(email.trim().toLowerCase()).digest('hex'))`
+  ([with what care](trustworthy-results.md#who-is-counted)). An id
   must be a non-empty string of at most 256 UTF-8 bytes (a safe integer is turned into its digits);
   anything else is not bucketed, the default is served and `INVALID_ID` is logged.
 - **Whoever controls the id controls the arm.** Pass an id from the authenticated session, never one the
@@ -386,10 +414,40 @@ What to know about it:
   of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
 - It is never called for the default, for a forced (QA) view or for an invalid id.
 - It never carries the payload, the locale or anything about the user beyond the id you passed.
-- It must be quick: it runs on the request path. Batch or queue inside it if your analytics is slow.
+- It runs inside the request, so it must only hand the event over. Do no network call or file write
+  in it (an `async` function still runs up to its first `await` inside the request); queue the event
+  and send it elsewhere:
 - If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
   request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
-- Delivery is at least once, not exactly once; `exposureKey` makes a duplicate harmless.
+- Nothing is retried: an event your code loses is gone, unless that user is served again. Repeats of one
+  exposure share an `exposureKey`.
+
+```ts
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
+import { s3 } from '@openchameleon/s3'
+
+declare const analytics: { sendBatch(events: readonly ExposureEvent[]): Promise<void> }
+
+const queue: ExposureEvent[] = []
+const MAX_QUEUED = 10_000 // bound it: a slow analytics service must not fill the memory
+
+setInterval(() => {
+  const batch = queue.splice(0, 500)
+  if (batch.length > 0) {
+    analytics.sendBatch(batch).catch(() => console.warn('exposures were not sent'))
+  }
+}, 1_000).unref()
+
+export const chameleon = await OpenChameleon.create({
+  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
+  onExposure: (event) => {
+    if (queue.length < MAX_QUEUED) queue.push(event)
+  },
+})
+```
+
+This sketch drops a batch that fails and whatever is queued at shutdown; use your analytics client's
+own queue if it has one.
 
 The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
 `revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
@@ -435,7 +493,9 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.
   In a script or CI, where there is no terminal to ask, pass `--yes`; without it the command refuses and
   writes nothing.
-- `--operator` is the name recorded in the experiment's history. It is not verified.
+- `--operator` is the name recorded in the experiment's history. It is not verified. Without the flag the
+  CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
+  the history will name nobody.
 - Servers pick the change up at their next refresh, within 30 seconds by default.
 
 The same calls exist in code, for scripts and admin tools. `createExperiment` takes the experiment's
@@ -532,7 +592,12 @@ npx openchameleon list --env production
 npx openchameleon show paywall --env production
 ```
 
-`list` shows every instance and its live experiment; `show` shows each experiment's state, revision,
+```sh
+npx openchameleon explain paywall user-42 --env production
+```
+
+`list` shows every instance and its live experiment, with its split, since when it is live and who made it
+so; `explain` says which arm one id gets, and records nothing; `show` shows each experiment's state, revision,
 splits, times and full history. `show paywall --state live` or `--search <text>` narrows the list,
 and `show paywall <experiment>` prints one experiment. In code, `paywall.getActiveExperiment()` and
 `paywall.getAllExperiments()` return the same, and `chameleon.getAllInstances()` and
@@ -543,13 +608,15 @@ sent in step 6 and the outcomes already in your analytics are joined on the user
 
 ```text
  onExposure events ──┐                                      per experiment, per variation:
-  (who saw which arm) ├──► your analytics, joined on id ──►  unique users exposed
+  (who got which arm) ├──► your analytics, joined on id ──►  unique users exposed
  outcome events ─────┘    (unitId = the id you passed)      unique users who then converted
  (signup, purchase, ...)
 ```
 
 Count unique users per `variation` within an `experiment`, from `unitId`, which makes repeated
-exposures harmless; `revision` says which payload version a user saw, so an analysis can start at a fix.
+exposures harmless; `revision` says which payload version a user was served, so an analysis can start at a fix.
+Before you believe the numbers, read [Results you can trust](trustworthy-results.md): check the split, and
+decide the length of the experiment before you start it.
 
 ### 9. Watch it run
 
@@ -569,7 +636,7 @@ export const chameleon = await OpenChameleon.create({
   logger: console,
   onStart: ({ instances }) => metrics.gauge('chameleon.instances', instances.length),
   onError: ({ code, instance }) => {
-    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE')
+    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE' || code === 'STORE_EMPTY')
       alerts.send(code, instance ?? 'store')
   },
 })
@@ -577,18 +644,57 @@ export const chameleon = await OpenChameleon.create({
 
 (The empty `onExposure` only keeps this example short; a real application sends exposures.)
 
-Alert at least on these two. The others are `REFRESH_FAILED` (the first failed refresh of a streak),
-`CONFIG_RECOVERED`, `INVALID_PAYLOAD`, `INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`
-and `HOOK_FAILED`.
+Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
+`REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED` and `HOOK_FAILED`.
 
-| Code               | What it means                                                                                                                                             | What to do                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `DOCUMENT_REFUSED` | a stored instance file is invalid at a refresh and is not served; users get the last good copy                                                            | read the message, fix the file or the change                                   |
-| `CONFIG_STALE`     | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | check the bucket, the credentials, the network and any `DOCUMENT_REFUSED` line |
+| Code                 | What it means                                                                                                                                             | What to do                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `DOCUMENT_REFUSED`   | a stored instance file is invalid and is not served; users get the last good copy, or the default where there is none                                     | read the message, fix the file or the change                                                |
+| `CONFIG_STALE`       | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | `instances` names the ones at fault when only some are; else check the store and its access |
+| `STORE_EMPTY`        | the store lists no file although this server holds some (error), or had none at startup (warn)                                                            | check the bucket, prefix or folder, and restore deleted files                               |
+| `INSTANCE_REMOVED`   | one instance's file is gone; it serves its default                                                                                                        | restore the file, unless you removed it                                                     |
+| `INSTANCE_NOT_FOUND` | your code asked for an instance with no file (info)                                                                                                       | expected before its first experiment; otherwise check the name                              |
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
 `onError` is called for every warning and error line with the same code, never with an id or a payload.
-`onRefresh` runs after every successful refresh, so you can alert when it goes quiet.
+`onRefresh` runs after a refresh that read every file it needed, so you can alert when it goes quiet.
+
+**Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
+suits a health endpoint. `ready` is true once a listing of the store has answered and at least one of the
+documents it showed was loaded, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
+From then on it stays true, so a bad file or an outage later never takes your servers out. It says nothing about
+one particular instance; `instances` does:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+/** A readiness probe: false until this server has loaded something, or has seen that there is nothing to load. */
+export const ready = (): boolean => chameleon.status().ready
+
+/** For a page that must not open without these. False until each has its first experiment, so not on a new store. */
+export function hasWhatItNeeds(needed: readonly string[] = ['paywall']): boolean {
+  const held = new Set(chameleon.status().instances.map(({ name }) => name))
+  return needed.every((name) => held.has(name))
+}
+
+/** For an alert only: true when no refresh has fully succeeded for ten refresh intervals. */
+export function stale(now = Date.now(), refreshIntervalMs = 30_000): boolean {
+  const { lastGoodRefreshAt } = chameleon.status()
+  return lastGoodRefreshAt === null || now - Date.parse(lastGoodRefreshAt) > 10 * refreshIntervalMs
+}
+
+/** To compare across servers: the same value for an instance means the same document. */
+export const versions = () => chameleon.status().instances
+```
+
+`lastGoodRefreshAt` is when the last refresh that fully succeeded started, so a refresh that could not read the
+store or a file, or refused one, does not move it. Alert on its age and never take servers out on it: one
+refused document stops it on every server at once while the other experiments stay current. After you change an
+experiment, the change is out when every server reports a `configVersion` for that instance other than the one
+before the change, all of them the same, and none has logged `INVALID_PAYLOAD`.
 
 ### 10. Shut down
 
@@ -617,23 +723,33 @@ The library stays light and keeps no per-user state, so these are left to your c
 same `exposureKey` (a JSON array of instance, experiment, variation and unit id, with no time or
 revision). Three ways to drop repeats, from the least to the most shared.
 
-**In the process.** A set of keys seen so far; bound it, because it grows with the number of users:
+**Mark a repeat after sending, not before.** The library retries nothing. A key marked before the send,
+with a send that then fails, is never sent again. Marked after, the next request of that user tries again;
+two requests that arrive while the first send is under way both send, which counting unique users absorbs.
+The request does not wait for the returned promise.
+
+`send` must resolve only when the analytics service has the event. If you queue events, as
+[step 6](#6-send-exposures-to-your-analytics) advises, mark the keys of a batch after its `sendBatch` resolves: an event whose key is marked
+when it is queued is lost if the batch fails. Each send in progress is held in memory, so limit how many run at once. To tell users of a fixed payload from the others, put
+`event.revision` in the key too.
+
+**In the process.** A set of keys sent so far; bound it, because it grows with the number of users:
 
 ```ts
-import { OpenChameleon } from 'openchameleon'
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
-declare const analytics: { track(event: string, properties: object): void }
+declare const analytics: { send(event: ExposureEvent): Promise<void> } // resolves once accepted
 
-const seen = new Set<string>()
+const sent = new Set<string>()
 
 export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
-  onExposure: (event) => {
-    if (seen.has(event.exposureKey)) return
-    if (seen.size >= 50_000) seen.clear()
-    seen.add(event.exposureKey)
-    analytics.track('exposure', event)
+  onExposure: async (event) => {
+    if (sent.has(event.exposureKey)) return
+    await analytics.send(event) // a rejection is logged as ON_EXPOSURE_FAILED, and nothing is marked
+    if (sent.size >= 50_000) sent.clear()
+    sent.add(event.exposureKey)
   },
 })
 ```
@@ -641,29 +757,32 @@ export const chameleon = await OpenChameleon.create({
 Each process records a user once, until the set is cleared, so a user served by two servers is
 recorded twice, and your analytics must count unique users anyway.
 
-**In a shared store.** `SET` only if absent, with a time to live, keyed by `exposureKey`. The first
-server to see a user records it; for the next 24 hours nobody else does:
+**In a shared store.** Look the key up, send, then store it with a time to live. Once one server has sent a
+user's event, the others do not send it again for 24 hours:
 
 ```ts
-import { OpenChameleon } from 'openchameleon'
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
-declare const analytics: { track(event: string, properties: object): void }
+declare const analytics: { send(event: ExposureEvent): Promise<void> }
 declare const redis: {
-  set(key: string, value: string, options: { NX: true; EX: number }): Promise<string | null>
+  get(key: string): Promise<string | null>
+  set(key: string, value: string, options: { EX: number }): Promise<unknown>
 }
 
 export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
   onExposure: async (event) => {
-    let first = true
+    const key = `exposure:${event.exposureKey}`
+    let done = false
     try {
-      first =
-        (await redis.set(`exposure:${event.exposureKey}`, '1', { NX: true, EX: 86_400 })) !== null
+      done = (await redis.get(key)) !== null
     } catch {
-      // the store is down: record anyway; a repeat is harmless, a lost exposure is not
+      // the store is down: send anyway; a repeat is harmless, a lost exposure is not
     }
-    if (first) analytics.track('exposure', event)
+    if (done) return
+    await analytics.send(event)
+    await redis.set(key, '1', { EX: 86_400 })
   },
 })
 ```
@@ -890,8 +1009,13 @@ it, for this one task:
 aws s3 rm "s3://$BUCKET/prod/paywall.json"
 ```
 
+**Deactivate its experiment, wait until every server has refreshed (about 33 seconds with the default
+interval), then delete.** Servers then already serve the default. A store whose last file is deleted
+keeps serving what servers hold: a server cannot tell that from a wrong bucket, so it logs
+`STORE_EMPTY` until it restarts.
+
 On a versioned bucket this leaves a delete marker and keeps the older versions, so the file can be
-recovered. Servers drop the instance at their next refresh; code that still asks for it serves its
+recovered. Where other files remain, servers drop the instance at their next refresh; code that still asks for it serves its
 default. If you only want one experiment gone, not the instance, use `archive` and then `delete` on
 that experiment: that rewrites the instance's file and needs no delete permission.
 
@@ -1000,20 +1124,192 @@ Accounts created before you adopted this, which only have an account id, keep us
 analytics can still join the anonymous events and the account's by its own alias, but that does not
 move the arm: the arm follows the id you passed to `getVariation`.
 
+### Undo a change or restore a deleted file
+
+An instance is one file, so undoing a change means putting an earlier copy of the file back. This needs the
+bucket's [versioning](#1-create-the-bucket); without it, the only way back is a copy you took.
+
+**Before a risky change,** take that copy. The answer names the `VersionId` you would go back to:
+
+```sh
+aws s3api get-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json paywall.before.json
+```
+
+**Runbook.** `BUCKET` and `ACCOUNT_ID` are as in [step 1](#1-create-the-bucket). You need
+`s3:ListBucketVersions`, `s3:GetObjectVersion`, `s3:GetObject` and `s3:PutObject`, and no permission to delete.
+The `aws` commands here are **not run by us**: they are written from the AWS CLI's documentation, and the
+`--if-match` options need a recent AWS CLI version 2. Try them once on a test bucket before you need them.
+
+```text
+ 1 stop other changes ─► 2 list versions ─► 3 fetch one ─► 4 check it ─► 5 write it back ─► 6 confirm
+```
+
+1. **Stop other changes.** Tell the team and pause scheduled jobs. In a hurry to stop a bad experiment and the
+   file is sound? `openchameleon deactivate` is enough; you are done.
+2. **Note the current ETag, then list the versions,** newest first. For a deleted file the first command fails with a
+   404, and the list shows a delete marker as the latest entry:
+
+   ```sh
+   CURRENT=$(aws s3api head-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --query ETag --output text)
+   aws s3api list-object-versions --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix prod/paywall.json
+   ```
+
+3. **Fetch the last good one** into a folder of its own, with `GOOD` set to its `VersionId`:
+
+   ```sh
+   mkdir -p restore
+   aws s3api get-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --version-id "$GOOD" restore/paywall.json
+   ```
+
+4. **Check it** before anything reads it. This script opens the file as the library does, and prints what it
+   holds; a file it cannot use throws, with the reason. Run it from the folder that holds `restore/`:
+
+   ```ts
+   import { OpenChameleon, file } from 'openchameleon'
+
+   const handle = await OpenChameleon.manage('paywall', { storage: file({ dir: './restore' }) })
+   const { experiments } = await handle.readExperiments()
+   for (const experiment of experiments) {
+     console.log(experiment.name, experiment.state, experiment.splits)
+   }
+   ```
+
+   ```text
+   paywall-2026 live [ 50, 50 ]
+   ```
+
+5. **Write it back**, on the condition that nobody has written since step 2. For a file that exists, name the ETag you
+   noted there:
+
+   ```sh
+   aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-match "$CURRENT"
+   ```
+
+   For a deleted file there is no ETag to name. Write it only if there is still no file:
+
+   ```sh
+   aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-none-match '*'
+   ```
+
+   A `PreconditionFailed`, a `ConditionalRequestConflict` or a 404 means that somebody else wrote or deleted in between:
+   start again at step 2.
+
+6. **Confirm.** `npx openchameleon show paywall --env production` shows the experiments. Servers take the file at
+   their next refresh, within about 33 seconds by default. Each then reports, in `chameleon.status()`, a
+   `configVersion` for `paywall` equal to the SHA-256 of the file you wrote (`shasum -a 256 restore/paywall.json`).
+
+What a restore brings back and what it does not:
+
+- The whole file as it was: every experiment, its state, seed and history. Users get the arms they had then, and
+  an experiment that was live in that copy is live again at once.
+- Changes made after that version are gone from the file, history included. They remain as versions in the bucket.
+- Exposures already sent stay in your analytics. Note the times of the bad change and the restore, and
+  [leave that period out](trustworthy-results.md#the-minutes-around-a-change).
+- `revision` goes back too, so the next payload change reuses a number that the bad change already had. Tell the two apart
+  by `configVersion` or by time. If your duplicate check has `revision` in its key, clear its keys after a restore; otherwise the
+  next change is dropped as a repeat for users who had the bad one.
+- An experiment created after that version is gone. Create it again **under a new name**: it draws a new seed, and one name
+  would then hold two different draws.
+- A version written in an earlier format than your release reads is refused (`UNKNOWN_FORMAT_VERSION`).
+
+**With the file adapter** there are no versions, so the copy is the way back:
+`cp experiments/paywall.json paywall.before.json`, and to restore, `cp paywall.before.json experiments/paywall.json`.
+We ran this against a running server: it took the restored file at its next refresh, both after a change and after
+the file had been removed, and reported the same `configVersion` as before.
+
+### Start and stop at a set time
+
+The library has no schedule of its own. Run the CLI from your scheduler. Save this as `start.sh` in the folder
+that holds `openchameleon.config.json` and the installed CLI:
+
+```sh
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+run() { npx --no-install openchameleon activate paywall paywall-2026 --env production --operator scheduler --yes; }
+run
+code=$?
+# 2 means someone else wrote at the same moment and nothing was applied: try once more
+[ "$code" -ne 2 ] || { sleep 5; run; code=$?; }
+exit "$code"
+```
+
+With cron, at 09:00 on 4 January in the machine's time zone:
+
+```text
+0 9 4 1 * sh /srv/experiments/start.sh >>/srv/experiments/schedule.log 2>&1
+```
+
+For the stop, make `stop.sh` the same with `deactivate` and give it its own line.
+
+- `--yes` is required: there is no terminal to ask on.
+- Create the experiment beforehand. The job only activates it.
+- The job needs the [management role](#1-create-the-bucket)'s credentials, and `npx` on its `PATH`, which is short under cron.
+- A cron line with a date runs again next year. Remove it afterwards.
+- A second run exits 1 (`INVALID_STATE`, the experiment is already live) and changes nothing. Any code but 0 should reach a person: the line above only writes to a log, so have something watch it.
+- Servers follow at their next refresh, so the change is complete up to about 33 seconds later.
+
+We ran `start.sh` twice over a temporary folder standing in for the bucket (exit 0, then exit 1); we did not run it under cron.
+
+### Which arm for a list of ids
+
+For a support question, or to pick test accounts, ask `openchameleon explain` for each id. It records nothing.
+Save as `arms.sh`; it needs [`jq`](https://jqlang.org):
+
+```sh
+#!/bin/sh
+# usage: sh arms.sh <instance> <environment> < ids.txt
+# one line per id: the id, a tab, the arm ("-" when the user gets the default)
+while IFS= read -r id || [ -n "$id" ]; do
+  [ -n "$id" ] || continue
+  out=$(npx --no-install openchameleon explain "$1" --env "$2" --json -- "$id"); code=$?
+  # an id the library refuses still has a "variation" in the answer; any other failure has none: say why and stop
+  arm=$(printf '%s' "$out" | jq -er 'if has("variation") then .variation // "-" else error(.error.message) end') || {
+    [ "$code" -ne 0 ] || code=1
+    exit "$code"
+  }
+  printf '%s\t%s\n' "$id" "$arm"
+done
+```
+
+```sh
+sh arms.sh paywall production < ids.txt
+```
+
+```text
+user-1	control
+user-2	control
+user-3	slideshow
+```
+
+Ids are used exactly as written, so strip Windows line endings from the file first. Each id starts a process
+that reads the instance's file again, and shows up in the machine's list of processes, so this is for tens or
+hundreds of ids. The answer is for the document as it is now, not as it was on an earlier day.
+
+For many ids, or outside Node, compute the assignment yourself from the experiment's seed and split
+(`show paywall --json`) with the [assignment specification](assignment.md), and check your code against its
+vectors. In Node, `getVariation` on a handle created without `onExposure` records nothing either.
+
 ## When something goes wrong
+
+**Who changed the store?** The history inside a document is written by whoever writes the document,
+so it is a convenience, not an audit log. To see who wrote to the bucket, turn on S3 server access
+logs or CloudTrail data events for it (data events are off by default and cost extra).
+
+**An instance serves its default unexpectedly.** Look for `STORE_EMPTY`, `INSTANCE_NOT_FOUND`,
+`INSTANCE_REMOVED` or `DOCUMENT_REFUSED` in the log.
 
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
 
 | Code                     | Usual cause                                                                                                                                                                                                                                 |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), no network, a timeout                                                                                                                                                         |
+| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                               |
 | `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                              |
 | `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) |
 | `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                       |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
-`DOCUMENT_TOO_LARGE` (delete archived experiments, or raise `maxDocumentBytes` on every server and
+`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads; else delete archived experiments, or raise `maxDocumentBytes` on every server and
 writer; when the store itself refused the write, raise the store's limit instead) and the other
 typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
 exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.

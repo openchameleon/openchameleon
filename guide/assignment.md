@@ -24,7 +24,7 @@
 
 ## The algorithm in one picture
 
-Derived from `bucketFor` and `assign` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
+Derived from `bucketFor` and `countsToRanges` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
 vector case (measured by running the vectors):
 
 ```
@@ -185,9 +185,9 @@ other arm (`"user-6565"` under seed 17 is such an id). The ranges are cumulative
 `[3300, 6600)` and `[6600, 10000)`. The arm whose range holds the bucket is the variation (`start <= bucket < end`); a count of 0
 gives an empty range that no bucket falls in. The scan is in declared order and returns the first range that holds the bucket.
 
-Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2. The library's scan can
-also answer "unassigned" (no range holds the bucket), which is never treated as control; no stored document produces it today, so
-the vectors have no such case.
+Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2, and the vectors have no
+case without one. For a table of your own that has a gap, the exported `resolveVariation` answers `null` for a bucket no range holds,
+never the control.
 
 Changing the split table or the arms of a live experiment moves users between arms, so the library refuses it: that is a new
 experiment.
@@ -197,7 +197,7 @@ experiment.
 Pseudocode of everything a port needs (the order is the order of the checks):
 
 ```text
-assign(id, seed, arms, counts):
+variation_for(id, seed, arms, counts):
     text = idToString(id)                 # the id rule above; invalid -> refuse and stop
     digest = murmur3_x86_32(utf8(text), seed)           # unsigned
     bucket = (digest * 10000) >> 32                     # 64-bit product
@@ -221,10 +221,10 @@ npm package.
 | [`runner.ts`](../packages/openchameleon/tests/conformance/runner.ts)                             | the same check for JavaScript implementations                                           |
 | [`README.md`](../packages/openchameleon/tests/conformance/README.md)                             | every field of the file, the steps a port runs, and the optional uniformity checks      |
 
-The file has 386 `cases` (measured: counted in the file), each with an `id`, a `seed`, the `arms`, the `splits`, the expected
+The file has 387 `cases` (measured: counted in the file), each with an `id`, a `seed`, the `arms`, the `splits`, the expected
 `digest`, `bucket` and `variation`; ten `invalid` ids; two `invalidUtf16` ids given as UTF-16 code units; and seventeen
 `invalidUtf8` ids given as hex bytes. The cases cover ids used exactly as given, integer ids, every id length modulo four, ids of
-exactly 256 bytes, digests above and below 2^31, the bucket on each side of every range edge,
+exactly 256 bytes, digests above and below 2^31, the bucket on each side of every range edge, a digest that tells a scale of 2^32 from one of 2^32 - 1,
 the seeds 0, 1, 17, 299, 2^31 and 4,294,967,295, and split tables that whole percentages cannot express. A port passes when it reproduces
 every digest, bucket and variation and refuses every invalid id; there is no partial pass. An implementation that does not pass
 may not claim to be compatible.

@@ -1,4 +1,4 @@
-import { ALGORITHM_VERSION } from '@/core/assign.js'
+import { ALGORITHM_VERSION } from '@/core/bucket.js'
 import { bucketFor } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges, resolveVariation } from '@/core/splits.js'
@@ -156,6 +156,15 @@ function seedCases(): Case[] {
     // Bucket 5000: the control holds it at 5001 to 4999 and the other arm at 5000 to 5000.
     makeCase('user-6565', 17, TABLES.oneOverHalf),
   ]
+}
+
+/**
+ * An id whose digest lands just below a bucket edge: scaled by 2^32 - 1, a likely slip, it falls in the
+ * next bucket, and the range edge there puts it in the other arm. About one id in 860,000 shows the
+ * difference, so no other case would.
+ */
+function scaleCases(): Case[] {
+  return [makeCase('user-1728012', 17, [7735, 2265])]
 }
 
 function bulkCases(): Case[] {
@@ -334,6 +343,7 @@ export function generateVectorsText(): string {
     ...digestSideCases(),
     ...edgeCases(),
     ...seedCases(),
+    ...scaleCases(),
     ...bulkCases(),
   ]
   const lines: string[] = ['{']

@@ -118,6 +118,7 @@ describe('stored payloads are checked against the default, at getInstance and at
     )
     await h.clock.advance(INTERVAL)
     expect(h.lines('INVALID_PAYLOAD')).toHaveLength(1)
+    expect(JSON.stringify([h.logs, h.errors])).not.toContain(SECRET)
     expect(instance.view().active?.servable).toBe(false)
     await h.adapter.put('paywall', doc({ state: 'live' }))
     await h.clock.advance(INTERVAL)
@@ -192,13 +193,16 @@ describe('locale overlays are merged at load', () => {
       ),
     )
     const active = h.runtime.getInstance('paywall', { default: defaults }).view().active
-    expect([...(active?.control.locales.keys() ?? [])]).toEqual(['es-MX'])
-    expect(active?.control.locales.get('es-MX')).toEqual({ layout: 'clásico', trialDays: 7 })
-    expect(active?.variations[0]?.locales.get('es-MX')).toEqual({
+    expect([...(active?.arms[0]?.servedLocales.keys() ?? [])]).toEqual(['es-MX'])
+    expect(active?.arms[0]?.servedLocales.get('es-MX')?.data).toEqual({
+      layout: 'clásico',
+      trialDays: 7,
+    })
+    expect(active?.arms[1]?.servedLocales.get('es-MX')?.data).toEqual({
       layout: 'presentación',
       trialDays: 7,
     })
-    expect(active?.control.data).toEqual(defaults)
+    expect(active?.arms[0]?.served.data).toEqual(defaults)
     expect(h.lines('INVALID_PAYLOAD')).toHaveLength(0)
   })
 
@@ -217,8 +221,8 @@ describe('locale overlays are merged at load', () => {
     const active = instance.view().active
     expect(active?.servable).toBe(true)
     // `es` failed on the control, so the variation loses it too: no arm differs in language.
-    expect([...(active?.control.locales.keys() ?? [])]).toEqual(['fr'])
-    expect([...(active?.variations[0]?.locales.keys() ?? [])]).toEqual(['fr'])
+    expect([...(active?.arms[0]?.servedLocales.keys() ?? [])]).toEqual(['fr'])
+    expect([...(active?.arms[1]?.servedLocales.keys() ?? [])]).toEqual(['fr'])
     const [line] = h.lines('INVALID_PAYLOAD')
     expect(line?.fields).toMatchObject({
       instance: 'paywall',
@@ -233,11 +237,11 @@ describe('locale overlays are merged at load', () => {
       a.put('paywall', overlayed({ layout: 'clásico' }, { layout: 'presentación' })),
     )
     const instance = h.runtime.getInstance('paywall', { default: defaults })
-    expect(instance.view().active?.control.locales.has('es')).toBe(true)
+    expect(instance.view().active?.arms[0]?.servedLocales.has('es')).toBe(true)
     await h.adapter.put('paywall', overlayed({ layout: 'clásico' }, { trialDays: 'x' }))
     await h.clock.advance(INTERVAL)
-    expect(instance.view().active?.control.locales.size).toBe(0)
-    expect(instance.view().active?.variations[0]?.locales.size).toBe(0)
+    expect(instance.view().active?.arms[0]?.servedLocales.size).toBe(0)
+    expect(instance.view().active?.arms[1]?.servedLocales.size).toBe(0)
     expect(h.lines('INVALID_PAYLOAD')).toHaveLength(1)
   })
 })

@@ -50,7 +50,10 @@ describe('end to end on the file adapter', () => {
     await writeFile(join(dir, 'onboarding.json'), serializeDocument(doc({ name: 'welcome' })))
     await clock.advance(30_000)
     await vi.waitFor(() => expect(instance.view().active?.experiment.name).toBe('second'))
-    expect(instance.view().active?.control.data).toEqual({ layout: 'classic', trialDays: 3 })
+    expect(instance.view().active?.arms[0]?.served.data).toEqual({
+      layout: 'classic',
+      trialDays: 3,
+    })
     expect(runtime.getAllInstances()).toEqual(['onboarding', 'paywall'])
     expect(runtime.getActiveInstances()).toEqual(['paywall'])
 

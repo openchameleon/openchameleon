@@ -241,7 +241,9 @@ describe('show fails with the documented exit code', () => {
     await h.config({ dev: { bucket: 'no-such-bucket' } })
     const out = await h.run('show', 'paywall')
     expect(out.code).toBe(4)
-    expect(out.stderr).toBe('error: the store could not be reached or read (STORE_UNREACHABLE)\n')
+    expect(out.stderr).toBe(
+      'error: the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder) (STORE_UNREACHABLE)\n',
+    )
   })
 
   it('4 when the document is already over the size limit', async () => {

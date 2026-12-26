@@ -1,7 +1,7 @@
 {
   "name": "openchameleon",
   "version": "0.2.0",
-  "description": "Open-source, server-side-first A/B/n experimentation for Node.js — deterministic assignment, correct-by-construction exposure, zero infrastructure.",
+  "description": "Open-source, server-side-first A/B/n experimentation for Node.js — deterministic assignment, correct-by-construction exposure, no server or database to run.",
   "keywords": [
     "ab-testing",
     "a-b-testing",
@@ -77,7 +77,6 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "vectors:write": "OPENCHAMELEON_WRITE_VECTORS=1 vitest run tests/conformance/conformance.test.ts",
-    "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept"
+    "vectors:write": "OPENCHAMELEON_WRITE_VECTORS=1 vitest run tests/conformance/conformance.test.ts"
   }
 }

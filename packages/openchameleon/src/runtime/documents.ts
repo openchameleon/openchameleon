@@ -1,13 +1,17 @@
-import { createHash } from 'node:crypto'
 import { DEFAULT_MAX_DOCUMENT_BYTES, parseDocument } from '../core/document.js'
 import type { DocumentProblem, StoredDocument } from '../core/document.js'
 import { viewOf } from '../core/lifecycle.js'
+import { configVersion } from '../storage/config-version.js'
 import { instanceKey } from '../storage/instance-keys.js'
 import type { IStorageAdapter, ReadResult } from '../storage/adapter.js'
 import type { HeldExperiment, SnapshotEntry } from './snapshot.js'
 
 /** How a store call failed, for the failures that are not about one document's content. */
 export type StoreFailure = 'accessDenied' | 'unreachable' | 'failed'
+
+/** What `create` and `manage` say for a store that cannot be reached. It names no location. */
+export const UNREACHABLE_MESSAGE =
+  'the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder)'
 
 /** What reading one instance's document came to. */
 export type Loaded =
@@ -58,7 +62,7 @@ export function entryOf(
   return {
     name,
     version,
-    configVersion: createHash('sha256').update(bytes).digest('hex'),
+    configVersion: configVersion(bytes),
     experiments: heldExperiments(document),
   }
 }
@@ -143,23 +147,20 @@ function interpret(result: ReadResult, maxDocumentBytes: number): Fetched {
 }
 
 /**
- * Run `work` over `items` with at most `limit` in flight, returning results in the items' order.
- * Once `stop()` is true no new item starts; the items never started are left `undefined`.
+ * Run `work` over `items`, in order, with at most `limit` in flight. Once `stop()` is true no new
+ * item starts.
  */
-export async function mapLimit<T, R>(
+export async function forEachLimit<T>(
   items: readonly T[],
   limit: number,
-  work: (item: T) => Promise<R>,
-  stop: () => boolean = () => false,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
+  work: (item: T) => Promise<void>,
+  stop: () => boolean,
+): Promise<void> {
   let next = 0
   const worker = async (): Promise<void> => {
     while (next < items.length && !stop()) {
-      const index = next++
-      results[index] = await work(items[index] as T)
+      await work(items[next++] as T)
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }

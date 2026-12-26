@@ -26,7 +26,9 @@ src/
     ├── command.ts    Command, Context, Result
     ├── index.ts      COMMANDS: every command, in the order help lists them
     ├── change.ts     what every write shares: Plan, the diff text, confirmed(), snapshotOf, applyChange, locate (show uses it too), writeResult
-    ├── list.ts  show.ts  validate.ts      the read commands
+    ├── list.ts  show.ts  explain.ts  validate.ts   the read commands
+    ├── document.ts   openDocument: one read of an instance's document, for show and explain
+    ├── live.ts       the split, the time and the operator of a live experiment, as list and explain print them
     ├── create.ts  update.ts  swap.ts  lifecycle.ts  init.ts   the commands that write
     └── import.ts     the one command that reads another layout (a dry run unless --apply)
 ```
@@ -64,7 +66,8 @@ src/
   must keep working when one document is bad, so it builds the same answer from the listing and
   one static `manage` per instance. A failing instance becomes a row with `error` and the command
   prints every row, then exits with the most severe code of the failing rows: the highest, so 4
-  (store unusable) beats 3, 2 and 1. The table keeps its three columns: a failing row shows
+  (store unusable) beats 3, 2 and 1. A live experiment's row has its split, the minute it last became live and
+  the operator of that change (the last `activate` or `swap` entry of its history). A failing row shows
   `! CODE` in the second column, and a block headed `could not be read:` beneath the table gives each
   message, cut at 320 characters. A listing answer that is not a listing (a 200 page from a wrong
   endpoint) is the S3 adapter's `failed`: exit 4, no table.
@@ -80,6 +83,13 @@ src/
   command that looks an experiment up. `--json` with a name or a filter parses the same
   bytes and cuts the document's `experiments` list to the names that matched; without either it is
   the document untouched.
+- **`explain <instance> <id>`**: reads the document once (`openDocument`, so a bad name, a bad document and a
+  missing one answer as for `show`), then runs `OpenChameleon.create` on a `scratchStore` seeded with those bytes,
+  with no `onExposure` (which is called when a user is put in a variation and shown it, so asking records none) and a `validate` that accepts every payload, and asks its `getVariation`. The arm is
+  therefore the library's own. The library's `INVALID_ID` line is how an id it refuses is told apart (exit 1).
+  The line that says the payload was not checked is printed only with an arm. The id is not printed when it is
+  given as the id; an instance name is. One that starts with `-` and comes without `--` reads as an unknown
+  option, so `args.ts` leaves the option's text out of the message for `explain`.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
   over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms and unit, and a stand-in split, is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
@@ -125,6 +135,11 @@ that version, and nothing is written. The pinned copy only serves what is read: 
 and the rehearsal all come from the one read, and `unchanged()` spares a call that is already known to
 lose. `create` passes the version too (`null` when the instance had no document), so it cannot land on
 a document someone else just made.
+
+The operator of a write is `--operator`, else `OPENCHAMELEON_OPERATOR` from `io.env` (`run.ts` resolves it; a
+blank value is none). A write that lands and names nobody says so once on standard error (`noteUnnamed`, called
+by `applyChange` and `create`): not for a change that wrote nothing, and not for `delete`, which removes the
+history.
 
 `create` is a draft, so it asks nothing and reports the experiment it made. `update` with a file asks
 only for a live experiment whose content would change; `update --label` and a file that changes
@@ -206,6 +221,7 @@ writers: the second exits 2), `tests/commands/rival.test.ts` (a change that land
 question is open: asked again in a terminal, exit 2 otherwise, nothing applied unseen),
 `tests/commands/diff.test.ts` (the diff of a large value), `tests/commands/rival-after-check.test.ts` (a change that lands after the answer: the write is refused and the question asked again), `tests/pinned-store.test.ts` (the replay),
 `tests/usage.test.ts` (help columns), `tests/commands/operator-and-prefix.test.ts` (`--operator` in every
-history, every write under the prefix), `tests/prompt.test.ts` (the terminal question), `tests/bin.test.ts` (the executable bundled and run as a child process against a local
+history, every write under the prefix), `tests/commands/operator-environment.test.ts` (the environment variable and
+the line for a write that names nobody), `tests/commands/explain.test.ts`, `tests/prompt.test.ts` (the terminal question), `tests/bin.test.ts` (the executable bundled and run as a child process against a local
 server that speaks S3, one test per exit code, and the write commands conditional-writing to the local server, including `init` on a
 server that ignores conditions).

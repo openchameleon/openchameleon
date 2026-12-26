@@ -38,7 +38,7 @@ npm install openchameleon
 mkdir -p ./experiments
 ```
 
-The `mkdir` makes the folder the file adapter below reads and writes: `file({ dir })` never
+The `mkdir` makes the folder that the examples naming `./experiments` read and write: `file({ dir })` never
 creates `dir`, so it must exist before the library starts.
 
 The package ships ESM and CommonJS builds with types, and three entry points: `openchameleon`,
@@ -70,45 +70,74 @@ only `OpenChameleon.create` reads the store.
 - The library sends nothing anywhere except to the store you configured and to the functions you pass
   in.
 
+**A first run.** This needs no bucket and no server: save it as `example.mjs` and run `node example.mjs`. It puts the
+documents in a new temporary folder with the file adapter, and removes the folder at the end.
+
 ```ts
-import { mkdirSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { OpenChameleon, file } from 'openchameleon'
 
-declare const analytics: { track(name: string, event: unknown): void }
-declare const user: { id: string }
+const dir = await mkdtemp(join(tmpdir(), 'openchameleon-')) // a new, empty folder for the documents
+const storage = file({ dir })
 
-mkdirSync('./experiments', { recursive: true }) // the file adapter never creates its folder
+// One experiment: create it (a draft), then activate it (live).
+const admin = await OpenChameleon.manage('paywall', { storage })
+await admin.createExperiment(
+  { name: 'slideshow-test' },
+  { name: 'control', data: { layout: 'classic' } },
+  [{ name: 'slideshow', data: { layout: 'slideshow' } }],
+  [0, 100], // everyone gets the new arm, so your output matches the one below; a real test is [50, 50]
+)
+await admin.activateExperiment({ name: 'slideshow-test' })
 
+// Your server: load the folder, then serve from memory.
 const chameleon = await OpenChameleon.create({
-  storage: file({ dir: './experiments' }),
-  onExposure: (event) => analytics.track('exposure', event),
+  storage,
+  onExposure: (e) => console.log('exposure', e.variation, e.unitId, e.exposureKey),
 })
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic' } })
 
-const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
-
-const view = paywall.getVariation(user.id)
-view.data.layout // typed from the default; deep-frozen
-view.variation // 'slideshow', or null when the user is in no experiment
+for (const userId of ['user-1', 'user-2']) {
+  const view = paywall.getVariation(userId)
+  console.log('served', userId, view.variation, view.data.layout)
+}
 
 await chameleon.close()
+await rm(dir, { recursive: true })
 ```
+
+It prints this (measured: `pnpm smoke` runs the block above from the built package and fails when its output differs).
+Each exposure comes first, because `onExposure` is called before `getVariation` returns:
+
+```text
+exposure slideshow user-1 ["paywall","slideshow-test","slideshow","user-1"]
+served user-1 slideshow slideshow
+exposure slideshow user-2 ["paywall","slideshow-test","slideshow","user-2"]
+served user-2 slideshow slideshow
+```
+
+In a server, `create()` runs once at startup, `onExposure` sends each event to your analytics, and the experiments are
+managed from the [command line](https://github.com/openchameleon/openchameleon/tree/main/packages/cli) or your own admin
+code, not by the server itself.
 
 ## Start the library: `OpenChameleon.create`
 
 `OpenChameleon.create(options)` lists the store once, reads every instance's document, builds an
 in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
 
-| Option              | Meaning                                                                                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                  |
-| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                            |
-| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                |
-| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`. |
-| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                  |
-| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`.   |
-| `onStart`           | Hook, called once after the first load with `{ instances: [{ name, configVersion }] }`. Under `startup: 'serve-defaults'` with the store down at startup, it is called at the first good read instead.                   |
-| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                   |
-| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                     |
+| Option              | Meaning                                                                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                              |
+| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                                        |
+| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                            |
+| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.             |
+| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                              |
+| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store or a document cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`. |
+| `onStart`           | Hook, called once, at the first listing of the store that answers, with the loaded instances: `{ instances: [{ name, configVersion }] }`.                                                                                            |
+| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                               |
+| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                                 |
 
 A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
 as a rejection, not a throw. A hook may be a plain or an async function; it is never awaited,
@@ -139,16 +168,16 @@ const chameleon = await OpenChameleon.create({
 })
 ```
 
-Only a failure of the store itself is absorbed: `STORE_UNREACHABLE` and `STORE_ACCESS_DENIED`. A document
-that is invalid or of another format version, and invalid options, still reject. While the store has
-not been read, every `getVariation` answers the default you gave `getInstance`, with `variation` and
-`experiment` `null`, and no exposure is recorded. The refresh keeps running on its normal schedule; the
-first pass that reads every document switches to the stored documents, calls `onStart` (not
-`onRefresh`) and, from then on, behaves as if startup had succeeded. `REFRESH_FAILED` is logged at
-startup, `CONFIG_STALE` at the tenth failed pass counting the startup one (about 4.5 minutes after boot at the default interval) and `CONFIG_RECOVERED` at the switch. A `force` option
-throws `FORCE_UNRESOLVED` until then, as it does for an instance with no document.
+Under this option `create` serves what it can. When the store cannot be listed, every instance serves
+its default. When it can, each document that was read and accepted is served; an instance whose
+document is refused (invalid, or another format version; `DOCUMENT_REFUSED`) or could not be read
+(`REFRESH_FAILED`, read again at each refresh) serves its default. Only invalid options still
+reject. An instance on its default has `variation` and `experiment` `null`, records no exposure, and
+throws `FORCE_UNRESOLVED` for a `force`. `onStart` is called at the first listing that answers, and
+from then on the library behaves as after any startup. `CONFIG_STALE` follows at the tenth
+unsuccessful pass counting the startup one (about 4.5 minutes after boot at the default interval).
 
-Under this option the first read is given 5 seconds (a fixed bound, not an option): a hung store makes `create` resolve within 5 s on defaults. A healthy store that is slower than that on its first read also boots on defaults, logs `REFRESH_FAILED`, and goes live at the next refresh. Without the option `create` waits the full pass deadline (three intervals, at least 30 seconds) and rejects.
+Under this option the first pass is given 5 seconds (a fixed bound, not an option): what was read by then is served, and a hung store makes `create` resolve within 5 s on defaults. Without the option `create` waits the full pass deadline (three intervals, at least 30 seconds) and rejects.
 
 **The refresh.** After startup the store is listed on a timer, and only documents whose version
 changed are read again. A refresh that finds nothing new is one listing call. If the store fails or a
@@ -157,8 +186,15 @@ ten refreshes in a row that did not fully succeed `CONFIG_STALE`, say so, and `C
 says it is over. A change made through the management calls in this process is served at once, before
 the next refresh; a change made elsewhere (the CLI, another server) reaches a server within 1.1
 intervals (the wait is jittered by up to 10 %) plus the time a pass takes. `onRefresh` is called after
-a refresh that refused a document as well; it is skipped only when the store failed to answer or a
-document could not be read.
+a refresh that refused a document as well; it is skipped only when the store failed to answer or
+listed nothing while documents are held, or a document could not be read.
+
+**An emptied store is never silent.** A listing with no document, while this server holds one, keeps
+the last copy of everything and logs `STORE_EMPTY`; a startup that finds no document warns with the
+same code. One document gone among others logs `INSTANCE_REMOVED` and that instance serves its
+default. When the only document is deleted it looks like an emptied store, so deactivate its
+experiment, wait until every server has refreshed (about 33 seconds with the default interval), then
+delete the file.
 
 ## Name the part under test: `getInstance`
 
@@ -203,8 +239,9 @@ view.forced // true on a QA override; absent otherwise
   exposure to your analytics, so hash personal data such as an email address before passing it.
 - **The result.** `data` is the arm's payload, or the default, deep-frozen, so changing it throws in
   strict mode and cannot change what the next request gets. `variation` and `experiment` are the arm
-  and the experiment the user is in, or `null` and `null` when no experiment is live, the user is in no
-  range, or the id is invalid.
+  and the experiment the user is in, or `null` and `null` when no experiment is live or the id is
+  invalid. The object is frozen too, and calls that get one arm in one language return the same one, so
+  do not use it to tell two calls apart.
 - **Assignment** is a pure function of the id, the experiment's seed and the split table, so a user
   keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
   arm. [Why every experiment has its own seed](../../guide/usage.md#why-every-experiment-has-its-own-seed).
@@ -217,6 +254,36 @@ view.forced // true on a QA override; absent otherwise
   forced view is never an exposure, and it never falls back to bucketing. It throws a `ValidationError`
   with code `FORCE_UNRESOLVED` when the experiment is not on the instance (an archived one is not
   held), has no such variation, or cannot be served on this server because a payload failed its check.
+
+### How fast it is
+
+`getVariation` reads memory only, so its cost is CPU time. These figures come from `pnpm bench`; they
+are a measurement on one machine, not a promise, and the default object, the payloads and the id
+lengths are the bench's own (payloads of 40 items; ids of 36 ASCII characters, 46 in the row that is
+not ASCII). What grows with traffic and what it costs is in
+[limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md).
+
+<!-- bench:begin (written by scripts/bench.mjs) -->
+
+Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+
+| `getVariation` calls per second | 1 instance | 250 instances |
+| ------------------------------- | ---------: | ------------: |
+| a live experiment               |  4,270,437 |     2,883,979 |
+| with a locale                   |    468,792 |       435,660 |
+| an id that is not ASCII         |  1,161,349 |       997,478 |
+| no `onExposure`                 |  6,537,977 |     4,280,552 |
+| no live experiment              |  2,578,565 |     2,326,812 |
+| an invalid id                   |  4,543,917 |     2,947,463 |
+| a forced view                   | 13,452,940 |     5,841,880 |
+
+| With 250 instances                    | Measured |
+| ------------------------------------- | -------: |
+| Start: `create()` over a local folder |    82 ms |
+| One refresh with nothing changed      |  36.3 ms |
+| Heap held per instance                |    48 KB |
+
+<!-- bench:end -->
 
 ## Exposure: `onExposure`
 
@@ -237,7 +304,7 @@ const example: ExposureEvent = {
   variation: 'slideshow',
   unit: 'user', // what the experiment's ids identify
   unitId: 'user-42', // the id as the string the assignment used: 42 and '42' both give '42'
-  revision: 1, // the experiment's revision the user saw
+  revision: 1, // the experiment's revision the user was served
   configVersion: '9b74c9897bac', // SHA-256 of the instance document's bytes that decided it (shortened here)
   algorithmVersion: 2,
   timestamp: '2026-11-26T00:00:01.234Z', // ISO 8601 in UTC with milliseconds
@@ -245,11 +312,12 @@ const example: ExposureEvent = {
 }
 ```
 
-- **At least once.** The library may call `onExposure` on every request for the same user, and your
-  pipeline may retry. Every delivery of one exposure has the same `exposureKey`, which has no
-  revision, `configVersion` or time, so a payload fix is not a new exposure. The library does not
-  de-duplicate, so its memory does not grow with the number of users: drop repeats in your pipeline
-  by `exposureKey`.
+- **Repeats, and no retry.** The library calls `onExposure` once for each `getVariation` that puts an
+  id in an arm, so a user served on every request gives one call per request. It retries nothing: an
+  event your code loses is gone, unless that user is served again. Every repeat of one exposure has
+  the same `exposureKey`, which has no revision, `configVersion` or time, so a payload fix is not a new
+  exposure. The library does not de-duplicate, so its memory does not grow with the number of users:
+  drop repeats in your pipeline by `exposureKey`.
 - **Synchronous and never awaited.** The function is called once, after the result is built. A throw
   or a rejected promise is caught and logged as `ON_EXPOSURE_FAILED` (the error's name and code, never
   its message, which can hold the event); nothing reaches the caller of `getVariation`.
@@ -379,10 +447,44 @@ live.state // 'live'
   order, as of the last refresh.
 - `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
   in alphabetical order.
+- `chameleon.status()` says what this server holds: `ready`, `lastGoodRefreshAt` and each instance's
+  `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
+  ([below](#what-this-server-holds-status)).
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running finishes its store calls but applies nothing and calls no
   hook. Calls made after `close` keep working on the last snapshot. The timers never keep the process
   alive, but call `close` in scripts and tests so they exit cleanly.
+
+### What this server holds: `status()`
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+chameleon.status()
+// {
+//   ready: true,
+//   lastGoodRefreshAt: '2026-12-26T02:42:16.479Z',
+//   instances: [{ name: 'paywall', configVersion: 'ca043e22251f57fd159008cef313a556b3726f343329a7c8cadfef93de01e8eb' }],
+// }
+```
+
+- **`ready`**: true once a listing of the store has answered and at least one of the documents it showed was
+  loaded, or it showed none. From then on it stays true: a later bad document, failed read or outage
+  changes nothing the server already serves. So one that starts and can read none of its documents is not ready; one that starts with a
+  new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
+  says nothing about one particular instance: if one must be there, look for it in `instances`.
+- **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
+  refresh that could not read the store, listed nothing while documents are held, or refused or could not
+  read a document does not move it. Alert on its age, at several times your refresh interval, and do not take
+  servers out on it: one refused document stops it on every server at once while the other experiments stay
+  current.
+- **`instances`**: each instance whose document this server holds, by name, with the SHA-256 of that document (the `configVersion` of exposure
+  events). Servers that report the same `configVersion` for an instance hold the same document. An experiment
+  whose payload your code's check refuses (`INVALID_PAYLOAD`) is held and not served.
+
+The [runtime's table](src/runtime/README.md#what-status-answers) says what it answers in every state.
 
 ## The file adapter: `file()`
 
@@ -393,8 +495,8 @@ create a file exclusively, which is not reliable on network file systems such as
 shared between machines use a bucket.
 
 - **`dir` must already exist.** The adapter never creates it: with the folder missing (or not a
-  folder), `create` and the static `manage` reject with `STORE_UNREACHABLE`. Create it first, as the
-  examples do.
+  folder), `create` and the static `manage` reject with `STORE_UNREACHABLE`, whose message says the
+  folder may be missing (it names no path). Create it first, as the examples do.
 - A relative `dir` is resolved once, when `file()` is called.
 - Every write takes `<name>.json.lock`, checks the document's version, writes a temporary file and
   renames it over the document, so a reader sees the old file or the new one and two writers holding
@@ -409,7 +511,8 @@ shared between machines use a bucket.
 - **An oversized file is refused on its own.** The listing never reads a file larger than
   `maxDocumentBytes`: it lists the version `oversize:<bytes>`, and the read that follows answers
   `tooLarge`. At a refresh only that instance is refused (`DOCUMENT_REFUSED`) and the rest keep serving;
-  at startup `create()` rejects with `INVALID_DOCUMENT` naming that instance, instead of `STORE_UNREACHABLE`.
+  at startup `create()` rejects with `INVALID_DOCUMENT` naming that instance, instead of `STORE_UNREACHABLE`
+  (under `startup: 'serve-defaults'` it resolves and only that instance serves its default).
 - Only regular files named `<name>.json` with a valid instance name are listed; other files,
   uppercase names, lock and temporary files and nested folders are skipped.
 
@@ -509,13 +612,13 @@ the subclasses are `StartupError`, `ValidationError` (with its subclass `Invalid
 
 | Code                             | Class             | Raised when                                                                                                                                                                                                                                                                                                   | What you see                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | -------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_ACCESS_DENIED`            | `StartupError`    | `create` or the static `manage` is refused by the store (under `startup: 'serve-defaults'`, `create` boots on defaults instead)                                                                                                                                                                               | `create` or `manage` rejects; check credentials and permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | `create` or the static `manage` is refused by the store (under `startup: 'serve-defaults'`, `create` resolves instead)                                                                                                                                                                                        | `create` or `manage` rejects; check credentials and permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw (the throw is the `cause`; under `startup: 'serve-defaults'`, `create` boots on defaults instead)                                                                                                                       | `create` or `manage` rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                                                                                                                                                                                       | rejects, naming the instance and which it is; upgrade the library; a document from an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon)                                                                                                                                                                                                                                                                 |
-| `INVALID_DOCUMENT`               | `StartupError`    | a document is too large, not UTF-8, not JSON or breaks a rule                                                                                                                                                                                                                                                 | rejects, naming the instance and the rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one (`create` under `serve-defaults` resolves instead)                                                                                                                                                                    | rejects, naming the instance and which it is; upgrade the library; a document from an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon)                                                                                                                                                                                                                                                                 |
+| `INVALID_DOCUMENT`               | `StartupError`    | a document is too large, not UTF-8, not JSON or breaks a rule (`create` under `serve-defaults` resolves instead)                                                                                                                                                                                              | rejects, naming the instance and the rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule: an instance, experiment, arm or `continueFrom` name breaks the name rule; a label has a control character; a unit or operator is empty or has one; two arms of an experiment share a name; a locale tag is malformed or repeated in another spelling | the call throws or rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                                                                                                                                                                                                   | the call throws or rejects; a stored base payload that fails is logged and its experiment is not served; a stored locale overlay that fails is logged and that locale is ignored, the experiment still serving                                                                                                                                                                                                                                                                                                 |
-| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a management read finds a document over `maxDocumentBytes`, or a write would make one, or the store refuses the body for its size                                                                                                                                                                             | the call rejects. A write that would grow the document past the limit: archive and delete experiments, or raise `maxDocumentBytes`. A stored document already over the limit, which every management call reads first: only raising `maxDocumentBytes` helps, because deleting needs that read. A body the store refuses for its size, though within `maxDocumentBytes`: the store's own limit is lower; delete archived experiments, or raise the store's limit and keep `maxDocumentBytes` no higher than it |
+| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a management read finds a document over `maxDocumentBytes`, or a write would make one or would pass 500,000 payload values across its locales, or the store refuses the body for its size                                                                                                                     | the call rejects. A write that would grow the document past the limit: archive and delete experiments, or raise `maxDocumentBytes`. A stored document already over the limit, which every management call reads first: only raising `maxDocumentBytes` helps, because deleting needs that read. A body the store refuses for its size, though within `maxDocumentBytes`: the store's own limit is lower; delete archived experiments, or raise the store's limit and keep `maxDocumentBytes` no higher than it |
 | `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages, one per arm, adding to 100                                                                                                                                                                                                                                       | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                                                                                                                                                                                      | `getInstance` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                                                                                                                                                                                                  | `getVariation` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -538,6 +641,7 @@ Other things you can see:
   a missing `storage`, and a `RangeError` for a `refreshIntervalMs` or `maxDocumentBytes` that is not a
   positive integer or a `refreshIntervalMs` over 715,827,882, or a `startup` that is not `'fail-fast'` or `'serve-defaults'`. A time, seed or similar
   value that is malformed is a `RangeError`, a defect in the calling code, with no code.
+- A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
 - After startup nothing is thrown for a store failure, a refused document or a bad stored payload:
   the library keeps serving the last good copy and writes the log lines below.
 - `getVariation` throws only for `FORCE_UNRESOLVED`; a bad id, a bad locale and no live experiment
@@ -550,17 +654,20 @@ Every line is `logger.<level>(message, { code, ...fields })`; a `warn` or `error
 a stored key or document text. A line is rate-limited to one per code and instance per 60 seconds,
 for the logger and `onError` alike. A logger that throws is ignored.
 
-| Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                      |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                      |
-| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                   |
-| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last success                                                            |
-| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure                                                                                                                                 | `staleMs`                                                                                 |
-| `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes` |
-| `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                     |
-| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                      |
-| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                      |
-| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                          |
+| Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                                                                                       |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                                                                                       |
+| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                                                                                    |
+| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has), and `instances` when only some are refused or unread |
+| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                                                             | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                           |
+| `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes`                                                                  |
+| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` at a startup that finds none                                                                                            | none                                                                                                                                                       |
+| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                                                                                 |
+| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                                                                                 |
+| `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                                                                                      |
+| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                                                                                       |
+| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                                                                                       |
+| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                                                                                           |
 
 Lines for `getVariation`
 (`INVALID_ID`, `ON_EXPOSURE_FAILED`) are delivered in a microtask after it returns, so neither the

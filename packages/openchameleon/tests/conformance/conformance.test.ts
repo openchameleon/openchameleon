@@ -1,11 +1,14 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, assign } from '@/core/assign.js'
-import { normalizeId } from '@/core/bucket.js'
-import { murmur3_32 } from '@/core/hash.js'
+import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, normalizeId, placeId } from '@/core/bucket.js'
+import { murmur3_32, murmur3_32Ascii } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
+import { serve } from '@/runtime/serve.js'
+import { compileInstance } from '@/runtime/snapshot.js'
+import type { SnapshotEntry } from '@/runtime/snapshot.js'
 import { armCounts, goodnessOfFit, independence } from '../helpers/chi-square.js'
 import { ALGORITHM_VERSION, SPEC_VERSION, generateVectorsText } from './generate.js'
+import { referenceAssign } from '../helpers/reference-assign.js'
 import { runVectors } from './runner.js'
 import type { Implementation, VectorsFile } from './runner.js'
 
@@ -24,6 +27,7 @@ interface Variant {
   ignoreSeed?: boolean
   seedInKey?: boolean
   modulo?: boolean
+  scale?: number
   xorDigest?: boolean
   signed?: boolean
   numberText?: (n: number) => string
@@ -31,22 +35,41 @@ interface Variant {
 }
 
 /**
- * The shipped path: `assign()` decides the bucket and the arm, exactly as a request does. The digest
- * is not part of its result, so it is computed from the same bytes to compare with the file.
+ * What `getVariation` runs: an instance prepared by `compileInstance`, served by `serve`. The bucket
+ * and the digest are not in its result, so they come from the two functions it places an id with.
  */
-function library(): Implementation {
+function served(): Implementation {
   return (id, seed, arms, splits) => {
-    const result = assign(id, {
-      seed,
+    const [control, ...variations] = arms.map((name) => ({ name, data: {} }))
+    const experiment = {
+      name: 'vectors',
+      unit: 'user',
       algorithmVersion: CORE_ALGORITHM_VERSION,
-      table: countsToRanges(arms, splits),
-    })
-    if (result.kind === 'invalid') return 'invalid'
-    const normalized = normalizeId(id)
-    if (!normalized.ok) throw new Error('assign accepted an id the id rule refuses')
-    const digest = murmur3_32(encoder.encode(normalized.id), seed)
-    const variation = result.kind === 'assigned' ? result.variation : 'unassigned'
-    return { digest, bucket: result.bucket, variation }
+      seed,
+      splits,
+      control,
+      variations,
+    }
+    const entry = {
+      name: 'vectors',
+      version: '1',
+      configVersion: 'vectors',
+      experiments: [{ experiment, view: { state: 'live', revision: 1 } }],
+    } as unknown as SnapshotEntry
+    const { view } = compileInstance('vectors', entry, () => true)
+    let refused = false
+    const result = serve(
+      { name: 'vectors', default: {}, report: () => void (refused = true) },
+      view,
+      id,
+      undefined,
+    )
+    if (refused) return 'invalid'
+    const placed = placeId(seed, id)
+    if (!placed.ok) throw new Error('getVariation served an id placeId refuses')
+    const onePass = murmur3_32Ascii(placed.id, seed)
+    const digest = onePass < 0 ? murmur3_32(encoder.encode(placed.id), seed) : onePass
+    return { digest, bucket: placed.bucket, variation: result.variation ?? 'unassigned' }
   }
 }
 
@@ -64,7 +87,9 @@ function implementation(variant: Variant = {}): Implementation {
     let digest = murmur3_32(encoder.encode(key), variant.ignoreSeed ? 0 : seed)
     if (variant.xorDigest) digest = (digest ^ 0x80000000) >>> 0
     if (variant.signed) digest = digest | 0
-    const bucket = variant.modulo ? digest % N_BUCKETS : Math.floor((digest * N_BUCKETS) / 2 ** 32)
+    const bucket = variant.modulo
+      ? digest % N_BUCKETS
+      : Math.floor((digest * N_BUCKETS) / (variant.scale ?? 2 ** 32))
     const ranges = countsToRanges(arms, splits)
     const hit = ranges.find((r) =>
       variant.inclusiveEnd
@@ -163,8 +188,12 @@ describe('the conformance vectors file', () => {
 })
 
 describe('our implementation against the vectors', () => {
-  it('assign(), the path a request takes, passes every case and refuses every invalid id', () => {
-    expect(runVectors(file, library())).toEqual([])
+  it('getVariation, the path a request takes, passes every case and refuses every invalid id', () => {
+    expect(runVectors(file, served())).toEqual([])
+  })
+
+  it('the reference other tests compare with passes too', () => {
+    expect(runVectors(file, referenceAssign)).toEqual([])
   })
 
   it('the reference the mutants change passes too, so each mutant differs in one place only', () => {
@@ -175,6 +204,7 @@ describe('our implementation against the vectors', () => {
     ['seed 0 instead of the experiment seed', { ignoreSeed: true }],
     ['the seed as text before the id', { seedInKey: true }],
     ['the digest modulo 10,000 instead of scaled', { modulo: true }],
+    ['the digest scaled by 2^32 - 1', { scale: 2 ** 32 - 1 }],
     ['the digest with its top bit flipped', { xorDigest: true }],
     ['the digest read as signed', { signed: true }],
     ['a number hashed as "123.0" style text', { numberText: (n) => `${n}.0` }],
@@ -251,7 +281,6 @@ describe('the published uniformity bound', () => {
       : ['control', ...splits.slice(1).map((_, i) => `variant-${i + 1}`)]
   const table = (seed: number, splits: readonly number[]) => ({
     seed,
-    algorithmVersion: 2,
     table: countsToRanges(armsFor(splits), splits),
   })
   const critical = (df: number) => block.criticalValues[String(df)] as number

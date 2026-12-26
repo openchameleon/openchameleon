@@ -36,7 +36,7 @@ describe('a prompt that is accepted', () => {
     async (answer) => {
       const { questions } = h.terminal(answer)
       const before = puts()
-      const out = await h.run('deactivate', 'paywall', 'live-one')
+      const out = await h.run('deactivate', 'paywall', 'live-one', '--operator', 'alice')
       expect(out.code).toBe(0)
       expect(questions).toEqual(['Apply this change? [y/N] '])
       expect(out.stderr).toBe(
@@ -82,7 +82,7 @@ describe('--yes', () => {
     // Activating needs the live experiment stopped first; the rest run against the seeded instance.
     if (args[0] === 'activate') await h.run('deactivate', 'paywall', 'live-one', '--yes')
     const { questions } = h.terminal('n')
-    const out = await h.run(...args, '--yes')
+    const out = await h.run(...args, '--yes', '--operator', 'alice')
     expect(out.code).toBe(0)
     expect(questions).toEqual([])
     expect(out.stderr).toBe('')
@@ -107,7 +107,7 @@ describe('no terminal and no --yes', () => {
   )
 
   it.each(NEEDS_NO_YES)('%s needs no yes and goes ahead', async (...args) => {
-    const out = await h.run(...args)
+    const out = await h.run(...args, '--operator', 'alice')
     expect(out.code).toBe(0)
     expect(out.stderr).toBe('')
   })
