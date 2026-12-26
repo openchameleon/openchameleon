@@ -12,7 +12,7 @@ import { parse } from 'yaml'
 
 const DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows')
 const workflows = readdirSync(DIR)
-  .filter((file) => file.endsWith('.yml'))
+  .filter((file) => /\.ya?ml$/.test(file))
   .map((file) => {
     const raw = readFileSync(join(DIR, file), 'utf8')
     return { file, raw, wf: parse(raw) }

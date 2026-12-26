@@ -209,8 +209,7 @@ Every key is a list of strings and every key is optional. An unknown key, a valu
 non-empty strings, a bad regular expression, invalid JSON, two tracked files of that name, or a file of that name
 on disk that is not tracked (the search skips `node_modules`, `.git`, `.worktrees`, `dist`, `coverage` and
 `.scratch`) is an error and the check that read it fails (`FAILED`), never a silent default.
-`python3 scripts/checks/docscope.py --dump` prints the validated scope as JSON. The key `release_docs` is accepted and
-validated like the others, and no check reads it. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
+`python3 scripts/checks/docscope.py --dump` prints the validated scope as JSON. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
 every README under `notes/` from the opening rule; the same path with no scope file is judged like any README.
 The scope file must be tracked: `git add` it, or an untracked copy is reported as an error.
 

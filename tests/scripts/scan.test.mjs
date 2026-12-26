@@ -2,7 +2,7 @@
  * The scan rules, proven both ways: each fires on its plant and not on the look-alikes (a needle's substring
  * inside an unrelated word, a public repository URL, an example email address). Of the leak scan itself: it
  * finds a needle in a text file, in a binary file and in an old blob a later commit deleted, and its command line
- * refuses to run without private needles. The needles here are made up; the real ones are never read
+ * never prints a needle and refuses to run without private ones. The needles here are made up; the real ones are never read
  * (`LEAK_NEEDLES_FILE=/dev/null`).
  */
 import { test, describe, before, after } from 'node:test'
@@ -155,6 +155,20 @@ describe('snapshot scan', () => {
   test('finds a planted needle in a text file and in a binary file', () => {
     assert.deepEqual(hitsFor('text.md'), ['private needle #1'])
     assert.deepEqual(hitsFor('binary.bin'), ['private needle #2'])
+  })
+
+  test('the CLI exits 1 on a hit and 0 on a clean folder, and never prints the needle', () => {
+    const run = (target) =>
+      spawnSync('node', [join(SCRIPTS, 'scan/leak-scan.mjs'), '--snapshot', target], {
+        env: CHILD_ENV,
+        encoding: 'utf8',
+      })
+    const dirty = run(dir)
+    assert.equal(dirty.status, 1)
+    assert.doesNotMatch(dirty.stdout + dirty.stderr, /zzacme|zz-hidden/)
+    const clean = tmp('snap-clean')
+    writeFileSync(join(clean, 'a.md'), 'nothing to see\n')
+    assert.equal(run(clean).status, 0)
   })
 
   test('the CLI refuses to run without private needles', () => {
