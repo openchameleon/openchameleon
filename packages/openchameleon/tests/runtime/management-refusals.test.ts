@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { serializeDocument } from '@/core/document.js'
 import { ConflictError, NotFoundError, StorageError, ValidationError } from '@/core/errors.js'
 import type { ErrorCode, ChameleonError } from '@/core/errors.js'
+import { openManagement } from '@/runtime/management.js'
 import type { ManagementHandle } from '@/runtime/types.js'
 import { storageFailure } from '@/storage/adapter-kit.js'
 import { arm, bytesOf, doc, startHarness, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
@@ -218,6 +219,27 @@ describe('every error a management call can raise, one test each', () => {
     expect(error.message).toContain('delete archived experiments')
   })
 
+  it('DOCUMENT_TOO_LARGE: when not even archiving fits, the message gives the way out, which works', async () => {
+    const full = serializeDocument(doc({ state: 'stopped' })).byteLength
+    const h = await withDoc({ state: 'stopped' }, { maxDocumentBytes: full })
+    const ref = { name: 'paywall-2026' }
+    const error = await refused(
+      h,
+      () => admin(h).archiveExperiment(ref),
+      'DOCUMENT_TOO_LARGE',
+      ValidationError,
+    )
+    expect(error.message).toContain('management handle in code with a larger maxDocumentBytes')
+    expect(error.message).toContain('openchameleon command is capped at 1 MiB')
+    const wide = await openManagement('paywall', {
+      storage: h.adapter,
+      maxDocumentBytes: 2 * full,
+    })
+    await wide.archiveExperiment(ref)
+    await wide.deleteExperiment(ref)
+    await expect(admin(h).readExperiments()).resolves.toMatchObject({ experiments: [] })
+  })
+
   it('DOCUMENT_TOO_LARGE: a stored document already over the limit refuses every call, and the message offers only a higher limit', async () => {
     const h = await startHarness(undefined, { maxDocumentBytes: 3000 })
     await h.adapter.put(
@@ -231,6 +253,7 @@ describe('every error a management call can raise, one test each', () => {
     ]) {
       const error = await refused(h, call, 'DOCUMENT_TOO_LARGE', ValidationError)
       expect(error.message).toContain('raise maxDocumentBytes')
+      expect(error.message).toContain('openchameleon command is capped at 1 MiB')
       expect(error.message).not.toContain('delete')
     }
   })

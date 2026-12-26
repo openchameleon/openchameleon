@@ -303,7 +303,7 @@ export class Management<T> implements ManagementHandle<T> {
           // Every call reads first, so deleting cannot help: only a higher limit lets calls through.
           throw new ValidationError(
             'DOCUMENT_TOO_LARGE',
-            `the stored document is already over the limit of ${maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes`,
+            `the stored document is already over the limit of ${maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes in code (the openchameleon command is capped at 1 MiB)`,
           )
         }
         throw storageFailed(

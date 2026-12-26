@@ -517,7 +517,7 @@ export function serializeDocument(
   if (bytes.byteLength > limit) {
     throw new ValidationError(
       'DOCUMENT_TOO_LARGE',
-      `the document would be ${bytes.byteLength} bytes, over the limit of ${limit}: delete archived experiments to free space, or raise maxDocumentBytes`,
+      `the document would be ${bytes.byteLength} bytes, over the limit of ${limit}: delete archived experiments to free space. Where not even archiving one fits, archive and delete it with a management handle in code with a larger maxDocumentBytes (the openchameleon command is capped at 1 MiB)`,
     )
   }
   return bytes

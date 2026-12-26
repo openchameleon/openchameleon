@@ -1311,7 +1311,7 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
-`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads; else delete archived experiments, or raise `maxDocumentBytes` on every server and
-writer; when the store itself refused the write, raise the store's limit instead) and the other
+`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads; else delete archived experiments, or raise `maxDocumentBytes` in code on every server and
+writer: the CLI is capped at 1 MiB. Where not even archiving fits, archive and delete with a `manage` handle with a larger one, one call right after the other. When the store itself refused the write, raise the store's limit instead) and the other
 typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
 exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.
