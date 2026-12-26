@@ -232,7 +232,11 @@ function checkArm(raw: JsonValue | undefined, path: string): StoredArm {
     for (const tag of Object.keys(locales)) {
       const canonical = canonicalLocale(tag)
       if (canonical === null) {
-        refuse('locale', `${path}.locales`, 'a locale tag is not well-formed')
+        refuse(
+          'locale',
+          `${path}.locales`,
+          'a locale tag is not well-formed or has more than 35 characters',
+        )
       }
       if (seen.has(canonical)) {
         refuse(

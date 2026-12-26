@@ -208,6 +208,23 @@ describe('every error a management call can raise, one test each', () => {
     )
   })
 
+  it('INVALID_NAME: a written locale tag may have at most 35 characters', async () => {
+    const h = await withDoc()
+    const locales = { 'abc-Latn-x-aaaaaaaa-bbbbbbbb-ccccccc': {} }
+    await refused(
+      h,
+      () =>
+        admin(h).createExperiment(
+          { name: 'a' },
+          { ...control, locales },
+          [{ ...slideshow, locales }],
+          [50, 50],
+        ),
+      'INVALID_NAME',
+      ValidationError,
+    )
+  })
+
   it('DOCUMENT_TOO_LARGE: a change that would make the document bigger than maxDocumentBytes', async () => {
     const h = await withDoc({}, { maxDocumentBytes: serializeDocument(doc()).byteLength + 100 })
     const error = await refused(

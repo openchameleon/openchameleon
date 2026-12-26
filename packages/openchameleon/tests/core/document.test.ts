@@ -558,6 +558,11 @@ describe('locale tags', () => {
     expect(parseDocument(encode(JSON.stringify(raw))).ok).toBe(true)
   })
 
+  it('refuses a stored tag of more than 35 characters, which may have at most 35 characters', () => {
+    const tag = 'abc-Latn-x-aaaaaaaa-bbbbbbbb-ccccccc'
+    expectRefused(withLocales({ [tag]: {} }), 'locale', 'experiments[0].control.locales')
+  })
+
   it('refuses locales that is not an object, and an arm with no data', () => {
     expectRefused(withLocales([] as unknown as Raw), 'structure', 'experiments[0].control.locales')
     expectRefused(
