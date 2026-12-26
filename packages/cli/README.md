@@ -541,14 +541,14 @@ has never been written.
 2. **Import into a fresh prefix.** Never the rehearsal's, or one from an attempt you gave up.
 
    ```sh
-   openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
+   openchameleon list --env production --prefix live-2026-01-15/
    openchameleon init --env production --prefix live-2026-01-15/
    openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt
    openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ --defaults defaults.json --check-ids ids.txt --map migration --apply
    openchameleon list --env production --prefix live-2026-01-15/
    ```
 
-   The first `import` writes nothing and lists every instance that still needs a default in
+   The first command must show no instance. The first `import` writes nothing and lists every instance that still needs a default in
    [`defaults.json`](#the-defaults-file). Run it until it exits 0, doing what each `do:` line of its `SUMMARY` says and
    adding the flags it gives (`--custom-validate`, `--skip`) to every later run. **`--skip` on a live experiment gives
    its users the default**: check the name against the old library's own list before you paste one.

@@ -72,8 +72,8 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 
 1. **Wire the new store.** A bucket, a read-only server role and a management role
    ([section 1](#1-install-and-setup), [section 13](#13-operations)), and `openchameleon.config.json` for the command
-   ([configuration](../packages/cli/README.md#configuration)). **Choose the day's prefix now**, such as `live-2026-01-15/`: give both roles that prefix, and the
-   management role the rehearsal's too, and write the day's prefix in the config file; `--prefix` overrides it for the rehearsal. Keep the old bucket, its
+   ([configuration](../packages/cli/README.md#configuration)). **Choose the day's prefix now**, such as `live-2026-01-15/`: give both roles that prefix and a spare
+   one for a second attempt, and the management role the rehearsal's too, and write the day's prefix in the config file; `--prefix` overrides it for the rehearsal. Keep the old bucket, its
    permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them.
 2. **Port the code** on a branch and do not deploy it: install and startup
    ([sections 1](#1-install-and-setup) and [2](#2-handles-created-at-module-load-in-commonjs)), each instance's
@@ -130,7 +130,7 @@ is already there, so leftovers make the real run stop or report `exists` once th
 in a new bucket, not the old one. The release you deploy in step 4 reads this same prefix (the examples in this guide write `prod/`).
 
 ```sh
-npx openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
+npx openchameleon list --env production --prefix live-2026-01-15/
 npx openchameleon init --env production --prefix live-2026-01-15/
 npx openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
   --defaults defaults.json --check-ids ids.txt
@@ -138,7 +138,7 @@ npx openchameleon import --from-bucket old-experiments --env production --prefix
   --defaults defaults.json --check-ids ids.txt --map migration --apply
 ```
 
-`ids.txt` is real ids, one per line. The first `import` is a dry run. Run the second only when the first exits 0,
+The first command must show no instance. `ids.txt` is real ids, one per line. The first `import` is a dry run. Run the second only when the first exits 0,
 and go on only when the second exits 0 too. Read the `SUMMARY` at its end and do what each `do:` line says, adding
 the flags it gives (`--custom-validate`, `--skip`) to every later run. A run that got as far as its report has
 written the map even when it failed, and the map never overwrites, so give a rerun a new `--map` name. The old library has no prefix of its own: it
@@ -152,18 +152,19 @@ Then compare what arrived with what the old library has. **Exit 0 alone does not
 longer lists**, for example one whose files were removed while running servers still hold it in memory.
 
 ```sh
-aws s3 cp s3://old-experiments/index.json -                      # activeInstances: can miss a live one
-aws s3 cp s3://old-experiments/paywall/index.json -              # activeExperiment: which one, per instance
-npx openchameleon list --env production --prefix live-2026-01-15/    # what the new store holds
+aws s3 cp s3://old-experiments/index.json -
+aws s3 cp s3://old-experiments/paywall/index.json -
+npx openchameleon list --env production --prefix live-2026-01-15/
 ```
 
-Compare both ways, using the new names in the map. Every instance whose own `index.json` names an `activeExperiment` is live in the new list with
+The first file is the old root list (`activeInstances`), the second names an instance's live experiment (`activeExperiment`), and `list` shows what the
+new store holds. Compare both ways, using the new names in the map. Every instance whose own `index.json` names an `activeExperiment` is live in the new list with
 that experiment, and nothing else is live there. Check every name in `activeInstances` and every name your code passes to the old `getInstance`: the
 root list can miss a live one. An instance that never had an experiment is not listed.
 
 **Run the first `import` again just before step 4, and again before step 7.** It writes nothing. It must exit 0 **and say
 `to be written: 0 experiments in 0 instances`** under `SUMMARY`. Something to write at exit 0 is an experiment added to the old store since, perhaps
-a live one, whose users would get the default. No server logs such an edit. Look at `list` again too: it shows an instance that somebody
+a live one, whose users would get the default: undo it, or run the second `import` again with a new `--map` name and ship that map. No server logs such an edit. Look at `list` again too: it shows an instance that somebody
 added to the new store, which the import does not.
 
 **3. Check real ids with your own code.** `--check-ids` cannot see your `validate`, and it reads the old bucket,
@@ -172,7 +173,7 @@ experiment and logs `INVALID_PAYLOAD`. So run the ported code's own `getInstance
 `validate`, against the fresh prefix, for real ids in the locales your app really sends.
 
 Compare with the answers you saved, one run per instance. Give your `startExperiments` a switch that passes `onExposure: () => {}` and use
-it here, so the check is not counted as traffic. Save it as `.mts`, so it runs in a CommonJS application too:
+it here, so the check is not counted as traffic. Save the script below as `.mts`: Node 22.18 or later runs it as it is, in a CommonJS application too.
 
 ```ts
 import { readFileSync } from 'node:fs'
@@ -363,7 +364,7 @@ any numeric id column before you create the first one. The mapping can go when t
 | the import exits 64: the map file exists         | an earlier run, or the rehearsal, wrote it                                                                                              | give another `--map` name, and deploy the day's map                     |
 | the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                                                                        | do what each `do:` line says; you are still on the old library          |
 | `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                                                                         | take a new prefix                                                       |
-| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                                                                  | find its files or its default, then run again before deploying          |
+| an instance is missing from `openchameleon list` | the old store no longer lists it, it has no default, or it never had an experiment                                                      | find its files or its default, then run again before deploying          |
 | step 3 prints an arm that differs                | numeric ids, a wrong prefix, an edit since you saved the answers, a `--skip`, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
 | everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
 | events carry new names                           | the mapping is missing or reads another file                                                                                            | deploy the fix; rename the events already recorded with `migration.csv` |
