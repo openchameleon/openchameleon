@@ -234,22 +234,22 @@ it costs is in [limits and scale](https://github.com/openchameleon/openchameleon
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-26 at commit `239d333`, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-26 at commit `c1a8b2b`, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,117,763 |     2,862,589 |
-| with a locale                   |    450,769 |       419,858 |
-| an id that is not ASCII         |  1,145,611 |       973,475 |
-| no `onExposure`                 |  6,326,756 |     4,236,872 |
-| no live experiment              |  2,599,826 |     2,306,949 |
-| an invalid id                   |  4,351,005 |     2,893,544 |
-| a forced view                   | 12,987,669 |     5,470,156 |
+| a live experiment               |  3,083,644 |     2,214,181 |
+| with a locale                   |    451,781 |       411,872 |
+| an id that is not ASCII         |  1,120,903 |       962,362 |
+| no `onExposure`                 |  6,329,459 |     4,318,880 |
+| no live experiment              |  2,554,658 |     2,313,039 |
+| an invalid id                   |  4,499,072 |     2,951,893 |
+| a forced view                   | 12,859,439 |     5,621,258 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    72 ms |
-| One refresh with nothing changed      |  37.1 ms |
+| Start: `create()` over a local folder |    81 ms |
+| One refresh with nothing changed      | 110.1 ms |
 | Heap held per instance                |    41 KB |
 
 <!-- bench:end -->
