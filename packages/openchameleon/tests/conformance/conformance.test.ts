@@ -1,9 +1,12 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ALGORITHM_VERSION as CORE_ALGORITHM_VERSION, assign } from '@/core/assign.js'
-import { normalizeId } from '@/core/bucket.js'
-import { murmur3_32 } from '@/core/hash.js'
+import { normalizeId, placeId } from '@/core/bucket.js'
+import { murmur3_32, murmur3_32Ascii } from '@/core/hash.js'
 import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
+import { serve } from '@/runtime/serve.js'
+import { compileInstance } from '@/runtime/snapshot.js'
+import type { SnapshotEntry } from '@/runtime/snapshot.js'
 import { armCounts, goodnessOfFit, independence } from '../helpers/chi-square.js'
 import { ALGORITHM_VERSION, SPEC_VERSION, generateVectorsText } from './generate.js'
 import { runVectors } from './runner.js'
@@ -31,7 +34,7 @@ interface Variant {
 }
 
 /**
- * The shipped path: `assign()` decides the bucket and the arm, exactly as a request does. The digest
+ * The public `assign()`, which decides the bucket and the arm by the same rule as a request. The digest
  * is not part of its result, so it is computed from the same bytes to compare with the file.
  */
 function library(): Implementation {
@@ -47,6 +50,45 @@ function library(): Implementation {
     const digest = murmur3_32(encoder.encode(normalized.id), seed)
     const variation = result.kind === 'assigned' ? result.variation : 'unassigned'
     return { digest, bucket: result.bucket, variation }
+  }
+}
+
+/**
+ * What `getVariation` runs: an instance prepared by `compileInstance`, served by `serve`. The bucket
+ * and the digest are not in its result, so they come from the two functions it places an id with.
+ */
+function served(): Implementation {
+  return (id, seed, arms, splits) => {
+    const [control, ...variations] = arms.map((name) => ({ name, data: {} }))
+    const experiment = {
+      name: 'vectors',
+      unit: 'user',
+      algorithmVersion: CORE_ALGORITHM_VERSION,
+      seed,
+      splits,
+      control,
+      variations,
+    }
+    const entry = {
+      name: 'vectors',
+      version: '1',
+      configVersion: 'vectors',
+      experiments: [{ experiment, view: { state: 'live', revision: 1 } }],
+    } as unknown as SnapshotEntry
+    const { view } = compileInstance('vectors', entry, () => true)
+    let refused = false
+    const result = serve(
+      { name: 'vectors', default: {}, report: () => void (refused = true) },
+      view,
+      id,
+      undefined,
+    )
+    if (refused) return 'invalid'
+    const placed = placeId(seed, id)
+    if (!placed.ok) throw new Error('getVariation served an id placeId refuses')
+    const onePass = murmur3_32Ascii(placed.id, seed)
+    const digest = onePass < 0 ? murmur3_32(encoder.encode(placed.id), seed) : onePass
+    return { digest, bucket: placed.bucket, variation: result.variation ?? 'unassigned' }
   }
 }
 
@@ -163,8 +205,12 @@ describe('the conformance vectors file', () => {
 })
 
 describe('our implementation against the vectors', () => {
-  it('assign(), the path a request takes, passes every case and refuses every invalid id', () => {
+  it('assign(), the public function, passes every case and refuses every invalid id', () => {
     expect(runVectors(file, library())).toEqual([])
+  })
+
+  it('getVariation, the path a request takes, passes every case and refuses every invalid id', () => {
+    expect(runVectors(file, served())).toEqual([])
   })
 
   it('the reference the mutants change passes too, so each mutant differs in one place only', () => {
