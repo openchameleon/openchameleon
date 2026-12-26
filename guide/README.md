@@ -4,7 +4,7 @@ The index of the guides: how to use OpenChameleon, how to move to it from `aws-c
 
 **Scope:** the documents in this folder. The [API reference](api-reference.md) indexes every export, option, command, exit code,
 error code and log code; the call-by-call record is each package's README, linked below.
-**Status:** release 0.2.0 is the latest. These are the guides on `main`, which can describe changes not released yet;
+**Status:** release 0.2.0 is the latest. These are the guides on `main`, which can be ahead of that release;
 [the guides as released in 0.2.0](https://github.com/openchameleon/openchameleon/tree/v0.2.0/guide) describe the
 packages on npm. Their public surfaces may still change in a minor release before 1.0. Every `ts` block in these guides is compiled against the code in this repository
 (`pnpm check:examples`); shell blocks are not run by any check.
