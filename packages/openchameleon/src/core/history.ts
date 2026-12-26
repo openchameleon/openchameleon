@@ -107,10 +107,7 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
 export function applyChange(state: ExperimentState, change: Change): ExperimentState | 'gone' {
   const transition = TRANSITIONS[state][change]
   if ('refuse' in transition) {
-    throw new ValidationError(
-      transition.refuse,
-      `a ${change} is not allowed on an experiment that is ${state}`,
-    )
+    throw new ValidationError(transition.refuse, `cannot ${change} an experiment that is ${state}`)
   }
   return transition.next
 }

@@ -97,6 +97,12 @@ describe('the transition table: every (state, change) pair', () => {
     for (const state of STATES) expect(Object.keys(TRANSITIONS[state])).toEqual([...CHANGES])
   })
 
+  it('a refusal says what cannot be done to an experiment in which state', () => {
+    expect(() => applyChange('live', 'activate')).toThrow(
+      'cannot activate an experiment that is live',
+    )
+  })
+
   it.each(pairs)('applyChange from %s with %s', (state, change) => {
     const want = EXPECTED[state][change]
     if (want === 'gone' || (STATES as readonly string[]).includes(want)) {
