@@ -44,27 +44,27 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,139,373 |     2,883,960 |
-| with a locale                   |    456,865 |       426,986 |
-| an id that is not ASCII         |    786,948 |       989,503 |
-| no `onExposure`                 |  6,296,067 |     4,285,204 |
-| no live experiment              |  2,561,969 |     2,318,540 |
-| an invalid id                   |  4,332,469 |     1,924,595 |
-| a forced view                   | 10,026,082 |     5,258,265 |
+| a live experiment               |  4,270,437 |     2,883,979 |
+| with a locale                   |    468,792 |       435,660 |
+| an id that is not ASCII         |  1,161,349 |       997,478 |
+| no `onExposure`                 |  6,537,977 |     4,280,552 |
+| no live experiment              |  2,578,565 |     2,326,812 |
+| an invalid id                   |  4,543,917 |     2,947,463 |
+| a forced view                   | 13,452,940 |     5,841,880 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    79 ms |
-| One refresh with nothing changed      |  36.4 ms |
+| Start: `create()` over a local folder |    82 ms |
+| One refresh with nothing changed      |  36.3 ms |
 | Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
 
 ## Derived
 
-- **CPU.** At the table's 2,883,960 calls a second (a live experiment, 250 instances), a server that
-  calls `getVariation` 1,000 times a second spends about 0.03 % of one core in it; with a locale on
-  every call, at 426,986 a second, about 0.23 %.
+- **CPU.** At the table's rates over 250 instances, a server that calls `getVariation` 1,000 times a
+  second for a live experiment spends about 0.03 % of one core in it, and about 0.23 % with a locale on
+  every call.
 - **Exposures.** One event for a 36-character id is about 400 bytes as JSON, so a billion assigned
   calls is about 400 GB sent to your analytics, before any compression or your own dropping of
   repeats by `exposureKey`.
