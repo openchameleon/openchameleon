@@ -10,13 +10,13 @@
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
 > **Status:** release 0.2.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **This
-> guide describes `main`, which is ahead of release 0.2.0, and the one-day move needs a release newer than it:**
-> the 0.2.0 import does not bring a live experiment over live. Check `openchameleon --version` before you plan the
+> guide describes `main`, which is ahead of release 0.2.0, and the one-day move needs 0.3.0 or
+> later:** the 0.2.0 import does not bring a live experiment over live. Check `npx openchameleon --version` before you plan the
 > day.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
 > `@openchameleon/s3` or `@openchameleon/cli` on `main`; where it says "run", it was also executed
 > against the built packages with the file adapter. What `aws-chameleon` does is read in the source of
-> its published 2.0.4 package and was not executed. A figure is labelled measured, derived (arithmetic
+> its published 2.0.4 package, and was executed only in the rehearsal under [What was run](#what-was-run). A figure is labelled measured, derived (arithmetic
 > on a formula in the code) or expected. Every `ts` block here is compiled against this repository by
 > `pnpm check:examples`; `js`, shell, SQL and JSON blocks are illustrative and are not checked.
 
@@ -71,7 +71,8 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 ### Before the day
 
 1. **Wire the new store.** A bucket, a read-only server role and a management role
-   ([section 1](#1-install-and-setup), [section 13](#13-operations)). Keep the old bucket, its
+   ([section 1](#1-install-and-setup), [section 13](#13-operations)), and `openchameleon.config.json` for the command
+   ([configuration](../packages/cli/README.md#configuration)): `--env` reads it. Keep the old bucket, its
    permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them.
 2. **Port the code** on a branch and do not deploy it: install and startup
    ([sections 1](#1-install-and-setup) and [2](#2-handles-created-at-module-load-in-commonjs)), each instance's
@@ -83,8 +84,9 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
    [14](#14-runbooks-and-scripts)) and tests ([section 10](#10-tests)). Include the
    [name mapping](#keep-the-old-names-in-events-and-comparisons).
 3. **Find numeric ids.** The old library gave every number the same arm; the new one hashes its digits, so those
-   users are spread over the arms and no import can prevent it. List the call sites, then check the type of the
-   first argument at each one:
+   users are spread over the arms and no import can prevent it. **If a live experiment is fed numbers, end it in the old library before
+   the freeze and start a new one after step 7:** it never split those users, and moving it would mix two assignments. List the call
+   sites, follow each wrapper back to its callers, and check the type of the first argument:
 
    ```sh
    grep -rn "getVariation(" --include='*.js' --include='*.ts' --exclude-dir=node_modules .
@@ -95,8 +97,26 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 
 4. **Write `defaults.json`**: for each old instance name, the value your code served when `getVariation`
    returned `null` ([section 1](#1-install-and-setup)).
-5. **Rehearse** the whole of step 2 into a throwaway prefix, such as `rehearsal-2026-01-08/`, and run step 3
-   against it. Fix what it reports.
+5. **Save what the old library answers**, for real ids in the locales your app really sends. Deploy this logging to the
+   running release some days before, one file per instance, or take the arms your analytics recorded and leave `data` out. Pass no
+   `locale` key when there is none: `{ locale: undefined }` makes the old library answer `null`. Keep the
+   template and options as they are: the old library saves its index when it starts, and options change the stored seed.
+
+   ```js
+   // in the old release, where `paywall` is your old handle and it has finished loading
+   const r = paywall.getVariation(id, locale ? { locale } : {})
+   const answer = {
+     id,
+     locale,
+     variation_name: r ? r.variation_name : null,
+     data: r ? r.data : undefined,
+   }
+   fs.appendFileSync('old-answers-paywall.jsonl', `${JSON.stringify(answer)}\n`)
+   ```
+
+6. **Rehearse** steps 2 and 3 with a throwaway prefix, such as `rehearsal-2026-01-08/`, and its own map name,
+   `--map rehearsal`: the map file never overwrites, and the release must not ship the rehearsal's (for step 3 of the rehearsal,
+   point the mapping module at `rehearsal.json`). Fix what it reports.
 
 ### The day
 
@@ -109,11 +129,11 @@ is already there, so leftovers make the real run stop or report `exists` once th
 in a new bucket, not the old one. The release you deploy in step 4 reads this same prefix (the examples in this guide write `prod/`).
 
 ```sh
-openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
-openchameleon init --env production --prefix live-2026-01-15/
-openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
+npx openchameleon list --env production --prefix live-2026-01-15/    # must show no instance
+npx openchameleon init --env production --prefix live-2026-01-15/
+npx openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
   --defaults defaults.json --check-ids ids.txt
-openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
+npx openchameleon import --from-bucket old-experiments --env production --prefix live-2026-01-15/ \
   --defaults defaults.json --check-ids ids.txt --map migration --apply
 ```
 
@@ -133,35 +153,22 @@ longer lists**, for example one whose files were removed while running servers s
 ```sh
 aws s3 cp s3://old-experiments/index.json -                      # activeInstances: what the old library lists as live
 aws s3 cp s3://old-experiments/paywall/index.json -              # activeExperiment: which one, per instance
-openchameleon list --env production --prefix live-2026-01-15/    # what the new store holds
+npx openchameleon list --env production --prefix live-2026-01-15/    # what the new store holds
 ```
 
-Every name in `activeInstances`, and every name your code passes to the old `getInstance`, must be in the new
-list, each with the same live experiment.
+The two must match both ways: every name in `activeInstances`, and every name your code passes to the old `getInstance`, is in
+the new list with the same live experiment, and nothing else is live there.
+
+**Run the first `import` again just before step 4, and again before step 7.** It writes nothing and must exit 0. It finds an edit that somebody made in
+either store during the freeze, which no server logs.
 
 **3. Check real ids with your own code.** `--check-ids` cannot see your `validate`, and it reads the old bucket,
 not your running servers. A server whose `validate` refuses a payload serves the default to everyone in that
 experiment and logs `INVALID_PAYLOAD`. So run the ported code's own `getInstance`, with its real default and
 `validate`, against the fresh prefix, for real ids in the locales your app really sends.
 
-First save what the old library answers, from the running release (or take the arms your analytics recorded and
-leave `data` out). Pass no `locale` key when there is none: `{ locale: undefined }` makes the old library answer
-`null`. Use the same template and options as your app: the old library saves its index when it starts, and
-options change the stored seed.
-
-```js
-// in the old release, where `paywall` is your old handle and it has finished loading
-const r = paywall.getVariation(id, locale ? { locale } : {})
-const answer = {
-  id,
-  locale,
-  variation_name: r ? r.variation_name : null,
-  data: r ? r.data : undefined,
-}
-fs.appendFileSync('old-answers.jsonl', `${JSON.stringify(answer)}\n`)
-```
-
-Then compare. Turn exposure recording off for this run, so the check is not counted as traffic:
+Compare with the answers you saved, one run per instance. Give your `startExperiments` a switch that passes `onExposure: () => {}` and use
+it here, so the check is not counted as traffic:
 
 ```ts
 import { readFileSync } from 'node:fs'
@@ -169,7 +176,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Instance } from 'openchameleon'
 
 // Your ported code (section 2) and the mapping module below.
-declare function startExperiments(): Promise<void>
+declare function startExperiments(options: { recordExposures: boolean }): Promise<void>
 declare function stopExperiments(): Promise<void>
 declare function paywallInstance(): Instance<{ layout: string; trialDays: number }>
 declare function oldNames(
@@ -185,9 +192,9 @@ interface OldAnswer {
   data?: unknown
 }
 
-await startExperiments()
+await startExperiments({ recordExposures: false })
 const paywall = paywallInstance()
-const lines = readFileSync('old-answers.jsonl', 'utf8').split('\n').filter(Boolean)
+const lines = readFileSync('old-answers-paywall.jsonl', 'utf8').split('\n').filter(Boolean)
 let differ = 0
 for (const [index, line] of lines.entries()) {
   const old = JSON.parse(line) as OldAnswer
@@ -203,7 +210,9 @@ for (const [index, line] of lines.entries()) {
     !isDeepStrictEqual(structuredClone(v.data), old.data)
   if (armDiffers || payloadDiffers) {
     differ += 1
-    console.log(`line ${index + 1}: the ${armDiffers ? 'arm' : 'payload'} differs`)
+    console.log(
+      `line ${index + 1}, ${old.locale ?? 'no locale'}: the ${armDiffers ? 'arm' : 'payload'} differs`,
+    )
   }
 }
 console.log(`${lines.length} answers, ${differ} differ`)
@@ -211,14 +220,15 @@ process.exitCode = differ === 0 && lines.length > 0 ? 0 : 1
 await stopExperiments()
 ```
 
-The one difference to expect is a locale. **This is a visible change:** the old library matched a tag exactly, so
+The one difference to expect is a locale, which each line names. **This is a visible change:** the old library matched a tag exactly, so
 `es-MX` with only `es` stored got the base payload; the new one falls back to the `es` overlay. The import's report
 names, per instance, the stored tags affected. Find the users by listing the distinct locales your app sends and
 looking for one whose language is stored but whose exact tag is not (`es-MX` or `ES` against `es`, `es_MX`
 against `es`). Accept it, or do not send the region for that instance until after the unfreeze.
 
-**4. Deploy the release without `aws-chameleon`**, with the fresh prefix and the `migration.json` written in step 2. A rolling deploy runs old and new servers together for some minutes. Both give a user the same arm, so nobody
-moves. The names in events differ, which the mapping handles.
+**4. Deploy the release without `aws-chameleon`**, with the day's prefix and the day's `migration.json`, not the
+rehearsal's: neither mistake logs anything. A rolling deploy runs old and new servers together for some minutes. Both give a text id the same arm, so nobody
+moves; a user whose locale is affected, above, can see either payload until the deploy ends. The names in events differ, which the mapping handles.
 
 **5. Watch.** Alert on `STORE_EMPTY` (a wrong bucket or prefix: everyone gets the default), `INVALID_PAYLOAD`,
 `DOCUMENT_REFUSED`, `REFRESH_FAILED`, `CONFIG_STALE`, `INVALID_ID` and `ON_EXPOSURE_FAILED`
@@ -230,14 +240,14 @@ traffic.
 
 **7. Unfreeze. This is the point of no return:** a rollback after it loses the edits made in the new store. Then
 remove the `CHAMELEON_*` variables and the old permissions (`s3:CreateBucket`, and write access on serving
-roles), and keep the old bucket as the record of the old experiments. From now on payloads and experiments change
-as usual: `continueFrom`, deactivating, archiving and deleting imported experiments work as for any other.
+roles), and keep the old bucket as the record of the old experiments. From now on payloads and experiments change as usual: `continueFrom`, deactivating, archiving and deleting imported experiments work as for any other.
+A new split needs a new experiment without `continueFrom`, which draws its users afresh.
 Imported experiments of one instance share a seed until they end.
 
 ### Rolling back
 
 While edits are frozen, redeploy the previous release. The import only read the old bucket, so the previous
-release finds it as it was, and users keep their arms. Exposures your analytics received from the new release
+release finds it as it was, and users with text ids keep their arms. Exposures your analytics received from the new release
 stay. If you wrote new names into your own data ([section 5](#5-ids-stored-outside-the-library)), the old release
 needs the old ones again.
 
@@ -319,6 +329,7 @@ export function withOldNames(event: ExposureEvent) {
   const old = oldNames(event.instance, event.experiment, event.variation)
   return {
     ...event,
+    userId: event.unitId, // the field your analytics counts users by
     instance: old.instance,
     experiment: old.experiment_name,
     experimentId: old.experiment_id,
@@ -338,19 +349,22 @@ export function withOldNames(event: ExposureEvent) {
 So `onExposure: (event) => analytics.track('exposure', withOldNames(event))`, and a comparison such as
 `r.variation_name === 'Big Button'` becomes
 `v.variation !== null && oldNames(paywall.name, v.experiment, v.variation).variation_name === 'Big Button'`.
-The old ids are text in the map: convert them if your analytics holds numbers. The mapping can go when the last
-imported experiment has ended.
+The old ids are text in the map: convert them if your analytics holds numbers.
+
+An experiment created after the move, one with `continueFrom` included, reports its new names, and its name as its id. Change the comparisons and
+any numeric id column before you create the first one. The mapping can go when the last imported experiment has ended.
 
 ### What can go wrong
 
-| What you see                                     | Why                                                                                        | What to do                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                           | do what each `do:` line says; you are still on the old library          |
-| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                            | take a new prefix                                                       |
-| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                     | find its files or its default, then run again before deploying          |
-| step 3 prints an arm that differs                | numeric ids, a wrong prefix, or an edit during the freeze                                  | do not deploy until you know which                                      |
-| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`) | roll back                                                               |
-| events carry new names                           | the mapping is missing or reads another file                                               | deploy the fix; rename the events already recorded with `migration.csv` |
+| What you see                                     | Why                                                                                                               | What to do                                                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| the import exits 64: the map file exists         | an earlier run, or the rehearsal, wrote it                                                                        | give another `--map` name, and deploy the day's map                     |
+| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                                                  | do what each `do:` line says; you are still on the old library          |
+| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                                                   | take a new prefix                                                       |
+| an instance is missing from `openchameleon list` | the old store no longer lists it, or it has no default                                                            | find its files or its default, then run again before deploying          |
+| step 3 prints an arm that differs                | numeric ids, a wrong prefix, an edit during the freeze, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
+| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                        | roll back                                                               |
+| events carry new names                           | the mapping is missing or reads another file                                                                      | deploy the fix; rename the events already recorded with `migration.csv` |
 
 ## What changes at a glance
 
@@ -508,8 +522,10 @@ has no top-level `await`. There are two patterns that are correct; pick one per 
 server listens, and let the rest of the code ask for the instance:
 
 ```ts
-import { OpenChameleon, type Chameleon, type Instance } from 'openchameleon'
+import { OpenChameleon, type Chameleon, type ExposureEvent, type Instance } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
+
+declare function sendExposure(event: ExposureEvent): void // to your analytics (section 11)
 
 export interface PaywallPage {
   layout: string
@@ -521,10 +537,10 @@ let chameleon: Chameleon | undefined
 let paywall: Instance<PaywallPage> | undefined
 
 /** Call once, awaited, before the application takes requests. */
-export async function startExperiments(): Promise<void> {
+export async function startExperiments({ recordExposures = true } = {}): Promise<void> {
   chameleon = await OpenChameleon.create({
     storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-    onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
+    onExposure: recordExposures ? sendExposure : () => {},
   })
   paywall = chameleon.getInstance('paywall', { default: PAYWALL_DEFAULT })
 }
@@ -792,10 +808,7 @@ Keep the map under version control until the last row that needs it is gone.
 Some applications compute the payload from the request (a price for the user's country, a list for their
 plan) and used that as the template. The default in OpenChameleon is fixed when `getInstance` is called
 (there is no default function), and it does two jobs: it is what users get when no experiment is live, and
-it fixes the shape every stored payload must have. Both recipes below keep the computed default applying
-whenever no arm is served.
-
-**Recipe 1: branch on `variation`.** `variation` is `null` whenever the user is in no experiment: nothing live,
+it fixes the shape every stored payload must have. So branch on `variation`: it is `null` whenever the user is in no experiment: nothing live,
 an invalid id, a user outside every range. Use the computed default exactly then, and keep a
 representative default for the shape, built by the same function so the two cannot drift:
 
@@ -820,46 +833,9 @@ const view = paywall.getVariation(user.id)
 const page = view.variation === null ? buildDefault(user.country) : view.data
 ```
 
-**Recipe 2: arms hold only what they change.** When the arms should vary the computed default rather than
-replace it, give `getInstance` a `validate` guard (it replaces the shape check) and make the arms partial
-payloads; the request's default is the base that the arm is laid over, so it applies in every case, forced
-views included:
-
-```ts
-import type { Chameleon } from 'openchameleon'
-
-declare const chameleon: Chameleon
-declare const user: { id: string; country: string }
-
-interface Page {
-  layout: string
-  trialDays: number
-}
-
-function buildDefault(country: string): Page {
-  return { layout: country === 'US' ? 'classic' : 'compact', trialDays: 7 }
-}
-
-function isOverride(payload: unknown): payload is Partial<Page> {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return false
-  const { layout, trialDays } = payload as Record<string, unknown>
-  return (
-    (layout === undefined || typeof layout === 'string') &&
-    (trialDays === undefined || typeof trialDays === 'number')
-  )
-}
-
-const paywall = chameleon.getInstance<Partial<Page>>('paywall', {
-  default: {},
-  validate: isOverride,
-})
-
-const page: Page = { ...buildDefault(user.country), ...paywall.getVariation(user.id).data }
-```
-
-In recipe 2 the stored experiment is `control: { name: 'control', data: {} }` and a variation such as
-`{ name: 'slideshow', data: { layout: 'slideshow' } }`. One thing to remember: assignment does not read the
-payload, so changing what a computed default returns never moves anybody between arms.
+When the arms should change only part of the computed default, store partial payloads, pass a `validate` that accepts them, and lay the arm over the
+default: `{ ...buildDefault(user.country), ...paywall.getVariation(user.id).data }`. Assignment does not read the payload, so a change to what a
+computed default returns moves nobody.
 
 ## 7. Writes and errors
 
@@ -1077,89 +1053,10 @@ their `locales` ([the update command](../packages/cli/README.md#update)).
 
 ## 10. Tests
 
-Applications tested against `aws-chameleon` by mocking the module globally (a test framework's module mock
-that replaced `getInstance`) or by spying on it, because the real one talked to S3 and started a timer on
-`require`. OpenChameleon has no import side effects, so there is nothing to mock out, and **there is no
-in-memory adapter**. Two patterns replace the mock:
-
-**The real library on the file adapter in a temporary folder.** The file adapter behaves like the bucket,
-conditional writes included, so a test can create and activate real experiments and read real exposures.
-It is for one machine only, which a test is:
-
-```ts
-import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
-import { OpenChameleon, file, type ExposureEvent } from 'openchameleon'
-
-test('a user in the live experiment gets the arm and one exposure', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'experiments-'))
-  const exposures: ExposureEvent[] = []
-  const chameleon = await OpenChameleon.create({
-    storage: file({ dir }),
-    onExposure: (event) => exposures.push(event),
-  })
-  try {
-    const paywall = chameleon.getInstance('paywall', {
-      default: { layout: 'classic', trialDays: 7 },
-    })
-    await paywall.createExperiment(
-      { name: 'paywall-2026' },
-      { name: 'control', data: { layout: 'classic', trialDays: 7 } },
-      [{ name: 'slideshow', data: { layout: 'slideshow', trialDays: 7 } }],
-      [0, 100], // control gets nobody, so the arm is certain
-    )
-    await paywall.activateExperiment({ name: 'paywall-2026' })
-
-    const view = paywall.getVariation('user-1')
-    assert.equal(view.variation, 'slideshow')
-    assert.equal(view.data.layout, 'slideshow')
-    assert.equal(exposures.length, 1) // onExposure runs while getVariation runs
-  } finally {
-    await chameleon.close()
-    await rm(dir, { recursive: true })
-  }
-})
-```
-
-A change made through a handle is visible to that handle at once; another handle on the same folder sees it at its
-next refresh, so give a second handle a small `refreshIntervalMs`. The folder must exist before the library
-starts (`mkdtemp` makes it).
-
-**A fake for code that only calls `getVariation`.** When the code under test takes the instance, type its
-parameter as the small part it uses and pass a plain object:
-
-```ts
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import type { Instance } from 'openchameleon'
-
-interface Page {
-  layout: string
-  trialDays: number
-}
-
-function trialDays(paywall: Pick<Instance<Page>, 'getVariation'>, userId: string): number {
-  return paywall.getVariation(userId).data.trialDays
-}
-
-test('the trial length comes from the variation', () => {
-  const fake: Pick<Instance<Page>, 'getVariation'> = {
-    getVariation: () => ({
-      data: { layout: 'slideshow', trialDays: 14 },
-      variation: 'slideshow',
-      experiment: 'paywall-2026',
-    }),
-  }
-  assert.equal(trialDays(fake, 'user-1'), 14)
-})
-```
-
-`openchameleon/testing`, the package's testing entry point, is **not** an application test helper: it is the
-conformance suite for storage adapters (`conformanceChecks`, `probeStaleWrite`). You need it only if you write
-an adapter of your own; applications use the two patterns above.
+Applications mocked the `aws-chameleon` module, because the real one talked to S3 and started a timer on `require`. OpenChameleon does nothing when it is
+imported, so there is nothing to mock. Test with the real library on the file adapter in a temporary folder
+([the recipe](usage.md#test-on-a-temporary-folder)). Code that only calls `getVariation` can take a plain object typed as
+`Pick<Instance<Page>, 'getVariation'>`. `openchameleon/testing` is for people who write a storage adapter, not for application tests.
 
 ## 11. Exposure
 
@@ -1237,14 +1134,9 @@ cadence and request cost, set `refreshIntervalMs: 300_000`.
 per call) and reads **every** instance document under it, eight at a time, including instances this process never
 asks for; the old library loaded only the instances the code had registered. A refresh makes one listing and
 reads only the documents whose version changed, so a refresh where nothing changed is one listing call and no
-reads (verified in code; the S3 adapter's `ETag` is the version). A document holds one instance's experiments,
-payloads and history inline; archived experiments stay in the document but are not held in memory. Derived
-arithmetic, not measured: at the default interval a server makes 86,400 / 30 = 2,880 listing calls a day, and at the
-old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **Startup and
-refresh are measured only over a local folder**, not against a bucket
-([limits and scale](limits-and-scale.md)). If you have many instances, measure `create()`
-against your own bucket before the day. Give the documents a dedicated prefix or bucket, because the
-listing walks every key under the prefix.
+reads (verified in code; the S3 adapter's `ETag` is the version). [Limits and scale](limits-and-scale.md#what-the-bucket-requests-cost) has the arithmetic. Startup is measured only over a local folder: with many
+instances, measure `create()` against your own bucket before the day. Give the documents a dedicated prefix or bucket, because the listing walks every
+key under the prefix.
 
 **IAM.** The library never creates a bucket.
 
@@ -1399,7 +1291,6 @@ live experiment is refused with `LOCALES_INCOMPLETE` and to every arm in one cal
 that `swapExperiment` writes a `swap` entry with `with` on both experiments, and `deactivatedAt` and `activatedAt`
 come out equal. Also run, on a made-up old store in a folder, with the file adapter in place of S3: the `list`,
 `init` and `import` commands of [the one-day move](#the-one-day-move) (with `--from-dir`), the name mapping and
-the step 3 comparison, and the old library's own bucketing function, to make the old answers. Not run:
-`aws-chameleon` itself (otherwise read in its source only), any call against a real S3 bucket, and the refresh
-timing ([section 13](#13-operations)). **The one-day move has not been rehearsed end to end, and the import has
-not met a real AWS bucket.**
+the step 3 comparison, and the old library's own bucketing function, to make the old answers. **The one-day move was rehearsed once**, by an engineer following this page, on a made-up application with four instances and 5,000 users,
+with `aws-chameleon` 2.0.4 itself as the old side and folders in place of both buckets: every user with a text id kept their arm through a rolling deploy and a rollback.
+**Not run:** any call against a real S3 bucket, and the refresh timing ([section 13](#13-operations)).
