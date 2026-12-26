@@ -38,7 +38,7 @@ npm install openchameleon
 mkdir -p ./experiments
 ```
 
-The `mkdir` makes the folder the file adapter below reads and writes: `file({ dir })` never
+The `mkdir` makes the folder that the examples naming `./experiments` read and write: `file({ dir })` never
 creates `dir`, so it must exist before the library starts.
 
 The package ships ESM and CommonJS builds with types, and three entry points: `openchameleon`,
@@ -70,28 +70,57 @@ only `OpenChameleon.create` reads the store.
 - The library sends nothing anywhere except to the store you configured and to the functions you pass
   in.
 
+**A first run.** This needs no bucket and no server: save it as `example.mjs` and run `node example.mjs`. It puts the
+documents in a new temporary folder with the file adapter, and removes the folder at the end.
+
 ```ts
-import { mkdirSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { OpenChameleon, file } from 'openchameleon'
 
-declare const analytics: { track(name: string, event: unknown): void }
-declare const user: { id: string }
+const dir = await mkdtemp(join(tmpdir(), 'openchameleon-')) // a new, empty folder for the documents
+const storage = file({ dir })
 
-mkdirSync('./experiments', { recursive: true }) // the file adapter never creates its folder
+// One experiment: create it (a draft), then activate it (live).
+const admin = await OpenChameleon.manage('paywall', { storage })
+await admin.createExperiment(
+  { name: 'slideshow-test' },
+  { name: 'control', data: { layout: 'classic' } },
+  [{ name: 'slideshow', data: { layout: 'slideshow' } }],
+  [0, 100], // everyone gets the new arm, so your output matches the one below; a real test is [50, 50]
+)
+await admin.activateExperiment({ name: 'slideshow-test' })
 
+// Your server: load the folder, then serve from memory.
 const chameleon = await OpenChameleon.create({
-  storage: file({ dir: './experiments' }),
-  onExposure: (event) => analytics.track('exposure', event),
+  storage,
+  onExposure: (e) => console.log('exposure', e.variation, e.unitId, e.exposureKey),
 })
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic' } })
 
-const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
-
-const view = paywall.getVariation(user.id)
-view.data.layout // typed from the default; deep-frozen
-view.variation // 'slideshow', or null when the user is in no experiment
+for (const userId of ['user-1', 'user-2']) {
+  const view = paywall.getVariation(userId)
+  console.log('served', userId, view.variation, view.data.layout)
+}
 
 await chameleon.close()
+await rm(dir, { recursive: true })
 ```
+
+It prints this (measured: `pnpm smoke` runs the block above from the built package and fails when its output differs).
+Each exposure comes first, because `onExposure` is called before `getVariation` returns:
+
+```text
+exposure slideshow user-1 ["paywall","slideshow-test","slideshow","user-1"]
+served user-1 slideshow slideshow
+exposure slideshow user-2 ["paywall","slideshow-test","slideshow","user-2"]
+served user-2 slideshow slideshow
+```
+
+In a server, `create()` runs once at startup, `onExposure` sends each event to your analytics, and the experiments are
+managed from the [command line](https://github.com/openchameleon/openchameleon/tree/main/packages/cli) or your own admin
+code, not by the server itself.
 
 ## Start the library: `OpenChameleon.create`
 

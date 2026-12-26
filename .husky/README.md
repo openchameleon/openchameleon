@@ -22,7 +22,7 @@ Figure — the hooks (from the files in this folder and package.json)
   git commit ──► pre-commit ──► lint-staged: Prettier on the staged files
                             └─► pnpm check:docs: every link and anchor resolves; every module and
                                 scripts folder has a README; onExposure is described the agreed way; every list of
-                                the gates matches scripts.check
+                                the gates matches scripts.check; the code map lists every source file
   git push ────► pre-push ───► only branch or tag deletions? ── yes ──► nothing to check, push goes on
                                         │ no
                                         ▼
