@@ -160,7 +160,7 @@ describe('what every lifecycle command says when it cannot find its target', () 
     const out = await h.run('activate', 'nothing-here', 'x', '--yes')
     expect(out.code).toBe(3)
     expect(out.stderr).toBe(
-      "error: the instance 'nothing-here' has no experiment named 'x' (NOT_FOUND)\n",
+      "error: the instance 'nothing-here' has no experiment named 'x': run openchameleon list (NOT_FOUND)\n",
     )
   })
 

@@ -29,7 +29,10 @@ export async function openDocument(
   const pinned = await pin(await storage(), key)
   const handle = await OpenChameleon.manage(name, { storage: pinned.adapter })
   if (pinned.bytes === undefined) {
-    throw new NotFoundError('NOT_FOUND', `the instance '${name}' has no document in this store`)
+    throw new NotFoundError(
+      'NOT_FOUND',
+      `the instance '${name}' has no document in this store: run openchameleon list`,
+    )
   }
   return { handle, key, bytes: pinned.bytes }
 }

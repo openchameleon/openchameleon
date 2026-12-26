@@ -11,7 +11,7 @@ export type StoreFailure = 'accessDenied' | 'unreachable' | 'failed'
 
 /** What `create` and `manage` say for a store that cannot be reached. It names no location. */
 export const UNREACHABLE_MESSAGE =
-  'the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder)'
+  'the store could not be reached or read: check the bucket name and region, or that the folder exists (the file adapter never creates its folder)'
 
 /** What reading one instance's document came to. */
 export type Loaded =

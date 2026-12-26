@@ -87,7 +87,7 @@ lives:
 | `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                      |
 | `openchameleon list`                                  | the instances in the store, each with its live experiment, split, since when, who by and label                       |
 | `openchameleon show <instance> [experiment]`          | the experiments of one instance, live first and archived last, or one by name; `--state` and `--search` filter       |
-| `openchameleon explain <instance> <id>`               | which arm an id gets and why, recording nothing                                                                      |
+| `openchameleon explain <instance> <id>`               | which arm an id gets, recording nothing                                                                              |
 | `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                 |
 | `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                   |
 | `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label alone (`--label <text>`, no file) |
@@ -268,7 +268,7 @@ check your payloads.
 
 ### explain
 
-Which arm does this id get, and why? `explain` answers with the library's own `getVariation` on a copy of the
+Which arm does this id get? `explain` answers with the library's own `getVariation` on a copy of the
 document in memory, with no `onExposure` (your server's function, called when a user is put in a variation and
 shown it): nothing is recorded and nothing is written.
 
@@ -968,7 +968,7 @@ its result, or on failure an error:
 {
   "error": {
     "code": "NOT_FOUND",
-    "message": "the instance 'paywall' has no document in this store",
+    "message": "the instance 'paywall' has no document in this store: run openchameleon list",
     "exitCode": 3
   }
 }

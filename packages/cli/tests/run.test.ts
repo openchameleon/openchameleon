@@ -181,7 +181,7 @@ describe('the config and the flags reach the store', () => {
     expect(out.stderr).toBe(
       "warning: the endpoint 'http://minio.example.com' is not HTTPS: use https:// for any store that is not on this machine\n",
     )
-    expect(out.stdout).toBe('no instances\n')
+    expect(out.stdout).toBe('no instances under this bucket and prefix\n')
   })
 
   it('--operator is accepted by every command and changes nothing on a read', async () => {

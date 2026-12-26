@@ -31,7 +31,7 @@ describe('create() rejects with a StartupError when the store cannot be used', (
   it('STORE_UNREACHABLE says a folder may be missing, without naming any location', async () => {
     const start = startHarness(async (a) => void (a.listFault = 'unreachable'))
     await expect(start).rejects.toThrow(
-      'the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder)',
+      'the store could not be reached or read: check the bucket name and region, or that the folder exists (the file adapter never creates its folder)',
     )
   })
 

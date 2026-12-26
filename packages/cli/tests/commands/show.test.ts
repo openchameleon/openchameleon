@@ -192,7 +192,7 @@ describe('show fails with the documented exit code', () => {
     const out = await h.run('show', 'nothing-here')
     expect(out).toMatchObject({ code: 3, stdout: '' })
     expect(out.stderr).toBe(
-      "error: the instance 'nothing-here' has no document in this store (NOT_FOUND)\n",
+      "error: the instance 'nothing-here' has no document in this store: run openchameleon list (NOT_FOUND)\n",
     )
   })
 
@@ -202,7 +202,8 @@ describe('show fails with the documented exit code', () => {
     expect(out.json()).toEqual({
       error: {
         code: 'NOT_FOUND',
-        message: "the instance 'nothing-here' has no document in this store",
+        message:
+          "the instance 'nothing-here' has no document in this store: run openchameleon list",
         exitCode: 3,
       },
     })
@@ -242,7 +243,7 @@ describe('show fails with the documented exit code', () => {
     const out = await h.run('show', 'paywall')
     expect(out.code).toBe(4)
     expect(out.stderr).toBe(
-      'error: the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder) (STORE_UNREACHABLE)\n',
+      'error: the store could not be reached or read: check the bucket name and region, or that the folder exists (the file adapter never creates its folder) (STORE_UNREACHABLE)\n',
     )
   })
 

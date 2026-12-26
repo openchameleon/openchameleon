@@ -100,7 +100,7 @@ function explanation(
 export const explain: Command = {
   name: 'explain',
   usage: '<instance> <id>',
-  summary: 'which arm an id gets and why, recording nothing',
+  summary: 'which arm an id gets, recording nothing',
   arguments: { min: 2, max: 2 },
   async run({ args, flags, io, storage }) {
     const [instance, id] = args as [string, string]

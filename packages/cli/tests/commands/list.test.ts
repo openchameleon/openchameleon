@@ -51,7 +51,10 @@ describe('list, for a person', () => {
   })
 
   it('says so when there are no instances', async () => {
-    expect(await h.run('list')).toMatchObject({ code: 0, stdout: 'no instances\n' })
+    expect(await h.run('list')).toMatchObject({
+      code: 0,
+      stdout: 'no instances under this bucket and prefix\n',
+    })
   })
 
   it('lists with one listing and one read per instance, writing nothing', async () => {
@@ -175,7 +178,12 @@ describe('list fails with the documented exit code', () => {
     await h.config({ dev: { bucket: 'no-such-bucket' } })
     const out = await h.run('list', '--json')
     expect(out.code).toBe(4)
-    expect(out.json()).toMatchObject({ error: { code: 'STORE_UNREACHABLE' } })
+    expect(out.json()).toMatchObject({
+      error: {
+        code: 'STORE_UNREACHABLE',
+        message: 'the store could not be reached: check the bucket name and region',
+      },
+    })
   })
 
   it('4, after printing every instance, when one document cannot be used', async () => {

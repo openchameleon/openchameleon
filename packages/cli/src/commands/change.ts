@@ -232,7 +232,7 @@ export function locate(experiments: readonly Listed[], instance: string, name: s
   if (found === undefined) {
     throw new NotFoundError(
       'NOT_FOUND',
-      `the instance '${instance}' has no experiment named '${name}'${namesText(experiments)}`,
+      `the instance '${instance}' has no experiment named '${name}'${namesText(experiments)}${experiments.length === 0 ? ': run openchameleon list' : ''}`,
     )
   }
   return found
