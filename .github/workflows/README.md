@@ -149,8 +149,7 @@ read or written. A failure names the package and the entry; the messages are in
 
 ## adapters.yml
 
-The two storage adapters where they really run. It runs only on a pull request that changes a package (Markdown aside),
-the lockfile or the workflow, and by hand (`workflow_dispatch`): both jobs need something from outside, a Windows machine or an image from
+The two storage adapters where they really run. It runs only on a pull request that changes a package, a script, the lockfile or a build setting (Markdown aside), and by hand (`workflow_dispatch`): both jobs need something from outside, a Windows machine or an image from
 another registry, and a failure there must not hold up a change that cannot affect them. Neither is a required check, because a required
 check that does not run blocks the merge.
 
