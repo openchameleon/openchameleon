@@ -113,7 +113,7 @@ instance with that default on a `scratchStore`, and the library accepts or refus
 ```
 
 The library's refusal carries no place, so `shape-mismatch.ts` finds it for the message only. A payload is
-written without a check when no `--default` is given; `create` and `update` with a file then say so once on
+written without a check when no `--default` is given; `create`, and an `update` that changes a payload, then say so once on
 standard error (`noteUnchecked`). `explain` asks for no locale, so it does not report a dropped locale. Code
 with its own `validate` cannot be checked from the command line.
 
@@ -222,7 +222,7 @@ wrong shape, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--j
 `DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
 produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
 or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a
-wrong argument count, `--label`, `--state`, `--search`, `--default` or a flag of `import` on a command other than the one that takes it, `--default` with `update --label`, `update` with neither a file nor
+wrong argument count, `--label`, `--state`, `--search`, `--default` or a flag of `import` on a command other than the one that takes it, `--default` on an `update` that changes no payload, `update` with neither a file nor
 `--label` or with both, an unreadable file or config). In `--json` an error is
 `{ "error": { code, message, exitCode, change? } }`; `change` is present only for a refused
 confirmation.

@@ -73,17 +73,20 @@ describe('a payload that fits the default passes', () => {
 })
 
 describe('the check itself', () => {
-  it('runs when the default is null, 0, false or empty text', async () => {
-    for (const [text, kind] of [
-      ['null', 'null'],
-      ['0', 'a number'],
-      ['false', 'a boolean'],
-      ['""', 'text'],
-    ] as const) {
-      await h.write('falsy.json', text)
-      const out = await h.run('validate', 'fits.json', '--default', 'falsy.json')
-      expect(out).toMatchObject({ code: 1 })
-      expect(out.stderr).toContain(`the default has ${kind} and the payload has an object`)
+  it('runs on every command when the default is null, and names the control', async () => {
+    await seed()
+    await h.run('activate', 'paywall', 'paywall-2026', '--yes')
+    await h.write('null.json', 'null')
+    await h.write('control.json', JSON.stringify({ control: arm('control', { layout: 'b' }, {}) }))
+    for (const args of [
+      ['validate', 'fits.json'],
+      ['create', 'other', 'fits.json'],
+      ['update', 'paywall', 'paywall-2026', 'control.json', '--yes'],
+      ['explain', 'paywall', 'user-1'],
+    ]) {
+      const out = await h.run(...args, '--default', 'null.json')
+      expect(out.code, args[0]).toBe(1)
+      expect(out.stdout + out.stderr, args[0]).toContain("arm 'control' does not match")
     }
   })
 

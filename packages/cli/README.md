@@ -257,8 +257,8 @@ error: arm 'slideshow' locale es does not match the shape of the default: at 'la
 
 `validate`, `create` and `update` with a file exit 1 and write nothing. The library's own check decides,
 on a copy in memory; the message names the arm, the locale if any, the path and the two kinds, never a value.
-`update` checks the arms its file holds, not the ones it leaves as they are. Without the flag, `create` and
-`update` with a file write as asked and say on standard error
+`update` checks the arms its file holds, not the ones it leaves as they are. Without the flag, `create`, and an `update` that
+changes a payload, write as asked and say on standard error
 `note: the payload was not checked against your code's default: give --default <file.json>`.
 If your code passes its own `validate` function to `getInstance`, the command line cannot run it, so it cannot
 check your payloads.
