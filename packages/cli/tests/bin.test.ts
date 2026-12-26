@@ -122,7 +122,9 @@ describe('the executable, as a user runs it', () => {
   it('exit 0: list and show read through the real S3 client', async () => {
     const list = await openchameleon('list', ...store())
     expect(list.code).toBe(0)
-    expect(list.stdout).toMatch(/paywall\s+paywall-2026\s+Paywall test, 2026/)
+    expect(list.stdout).toMatch(
+      /paywall\s+paywall-2026\s+control 50 %, slideshow 50 %\s+2026-11-02 10:00 UTC\s+alice\s+Paywall test, 2026/,
+    )
     const show = await openchameleon('show', 'paywall', ...store())
     expect(show.code).toBe(0)
     expect(show.stdout).toContain('paywall-2026  [live]  Paywall test, 2026')
@@ -142,7 +144,18 @@ describe('the executable, as a user runs it', () => {
     const out = await openchameleon('list', '--json')
     expect(out.code).toBe(0)
     expect(JSON.parse(out.stdout)).toEqual({
-      instances: [{ name: 'shop', live: { name: 'paywall-2026', label: 'Paywall test, 2026' } }],
+      instances: [
+        {
+          name: 'shop',
+          live: {
+            name: 'paywall-2026',
+            label: 'Paywall test, 2026',
+            splits: [50, 50],
+            since: '2026-11-02T10:00:00.000Z',
+            by: 'alice',
+          },
+        },
+      ],
     })
     await rm(join(dir, 'openchameleon.config.json'))
   })

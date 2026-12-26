@@ -15,6 +15,9 @@ afterEach(() => h.cleanup())
 
 const arm = (name: string) => ({ name, data: { n: 1 } })
 
+/** The minute the library recorded for an activation made just now, as the table shows it. */
+const MINUTE = /\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/g
+
 async function seed(
   instance: string,
   live: { name: string; label?: string } | null,
@@ -37,12 +40,12 @@ describe('list, for a person', () => {
     await seed('checkout', null)
     const out = await h.run('list')
     expect(out).toMatchObject({ code: 0, stderr: '' })
-    expect(out.stdout).toBe(
+    expect(out.stdout.replace(MINUTE, 'YYYY-MM-DD HH:MM UTC')).toBe(
       [
-        'instance    live experiment  label',
+        'instance    live experiment  split                 live since            by  label',
         'checkout    -',
-        'onboarding  steps',
-        'paywall     paywall-2026     Paywall test, 2026',
+        'onboarding  steps            control 50 %, b 50 %  YYYY-MM-DD HH:MM UTC  -',
+        'paywall     paywall-2026     control 50 %, b 50 %  YYYY-MM-DD HH:MM UTC  -   Paywall test, 2026',
       ].join('\n') + '\n',
     )
   })
@@ -88,6 +91,50 @@ describe('list, for a person', () => {
   })
 })
 
+describe('list says since when a live experiment is live, and who made it so', () => {
+  const liveOf = async (): Promise<Record<string, unknown>> => {
+    const json = (await h.run('list', '--json')).json() as {
+      instances: { live: Record<string, unknown> }[]
+    }
+    return json.instances[0]?.live as Record<string, unknown>
+  }
+
+  it('takes both from the last activation, not from an earlier one or a later change', async () => {
+    const handle = await h.manage('paywall')
+    await handle.createExperiment({ name: 'one' }, arm('control'), [arm('b')], [90, 10])
+    await handle.activateExperiment({ name: 'one' }, { operator: 'first' })
+    await handle.deactivateExperiment({ name: 'one' }, { operator: 'stopper' })
+    await handle.activateExperiment({ name: 'one' }, { operator: 'alice' })
+    const labelled = await handle.updateExperiment(
+      { name: 'one' },
+      { label: 'L' },
+      { operator: 'editor' },
+    )
+    expect(await liveOf()).toEqual({
+      name: 'one',
+      label: 'L',
+      splits: [90, 10],
+      since: labelled.activatedAt,
+      by: 'alice',
+    })
+    expect((await h.run('list')).stdout).toContain('control 90 %, b 10 %')
+  })
+
+  it('counts a swap that made it live as its activation', async () => {
+    const handle = await h.manage('paywall')
+    await handle.createExperiment({ name: 'one' }, arm('control'), [arm('b')], [50, 50])
+    await handle.createExperiment({ name: 'two' }, arm('control'), [arm('b')], [50, 50])
+    await handle.activateExperiment({ name: 'one' }, { operator: 'alice' })
+    const { to } = await handle.swapExperiment({ name: 'one' }, { name: 'two' }, { operator: 'bo' })
+    expect(await liveOf()).toMatchObject({ name: 'two', since: to.activatedAt, by: 'bo' })
+  })
+
+  it('leaves by out when nobody was recorded', async () => {
+    await seed('paywall', { name: 'paywall-2026' })
+    expect(await liveOf()).not.toHaveProperty('by')
+  })
+})
+
 describe('list --json', () => {
   it('prints the instances with their live experiment', async () => {
     await seed('paywall', { name: 'paywall-2026', label: 'Paywall test, 2026' })
@@ -95,7 +142,15 @@ describe('list --json', () => {
     expect((await h.run('list', '--json')).json()).toEqual({
       instances: [
         { name: 'checkout', live: null },
-        { name: 'paywall', live: { name: 'paywall-2026', label: 'Paywall test, 2026' } },
+        {
+          name: 'paywall',
+          live: {
+            name: 'paywall-2026',
+            label: 'Paywall test, 2026',
+            splits: [50, 50],
+            since: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
+          },
+        },
       ],
     })
   })
@@ -143,10 +198,20 @@ describe('list prints a stored label and a failing row without raw controls', ()
     expect(out.stdout).not.toMatch(/[\u2029\u202e]/)
   })
 
-  it('every cell of a row: instance name, live name and label', () => {
-    expect(cellsOf({ name: 'a\u202eb', live: { name: 'c\u009bd', label: 'e\u2029f' } })).toEqual([
+  it('every cell of a row: instance name, live name, split, operator and label', () => {
+    const live = {
+      name: 'c\u009bd',
+      label: 'e\u2029f',
+      splits: [50.01, 49.99],
+      since: '2026-12-20T14:03:59.999Z',
+      by: 'j\u202ek',
+    }
+    expect(cellsOf({ name: 'a\u202eb', live }, ['g\u202eh', 'i'])).toEqual([
       'a?b',
       'c?d',
+      'g?h 50.01 %, i 49.99 %',
+      '2026-12-20 14:03 UTC',
+      'j?k',
       'e?f',
     ])
     expect(cellsOf({ name: 'a\u202eb', live: null })).toEqual(['a?b', '-'])
@@ -192,7 +257,7 @@ describe('list keeps its table to its columns when a row fails', () => {
     expect(messageAt).toBeGreaterThan(0)
     // Every table line is as wide as the header's columns plus one code, not a message.
     for (const line of [header, ...rows.slice(0, messageAt - 1)]) {
-      expect((line ?? '').length).toBeLessThan(70)
+      expect((line ?? '').length).toBeLessThan(120)
     }
     expect(rows.slice(messageAt + 1).filter((line) => line.startsWith('  bad: '))).toHaveLength(1)
     expect(rows.slice(messageAt + 1).filter((line) => line.startsWith('  worse: '))).toHaveLength(1)

@@ -1,14 +1,10 @@
-import { NotFoundError, OpenChameleon, StorageError, ValidationError } from 'openchameleon'
 import type { Experiment, JsonValue } from 'openchameleon'
-import { instanceKey, isValidName } from 'openchameleon/adapter-kit'
 import { UsageError } from '../errors.js'
-import { pin } from '../pinned-store.js'
 import { safe } from '../text.js'
 import { locate } from './change.js'
+import { armNames } from './live.js'
 import type { Command } from './command.js'
-
-/** The most bytes `show --json` reads back; the library has already refused a document over its own limit. */
-const RAW_LIMIT_BYTES = 8 * 1024 * 1024
+import { openDocument } from './document.js'
 
 type Listed = Experiment<JsonValue>
 
@@ -51,8 +47,9 @@ export function inShowOrder(held: readonly Listed[], archived: readonly Listed[]
 }
 
 function splitsOf(experiment: Listed): string {
-  const names = [experiment.control.name, ...experiment.variations.map((arm) => arm.name)]
-  return names.map((name, i) => `${safe(name)} ${experiment.splits[i]}%`).join(' · ')
+  return armNames(experiment)
+    .map((name, i) => `${safe(name)} ${experiment.splits[i]}%`)
+    .join(' · ')
 }
 
 /** One experiment as the lines `show` prints; exported so a test can feed it fields the library would refuse. */
@@ -96,26 +93,8 @@ export const show: Command = {
     if (only !== undefined && (state !== undefined || flags.search !== undefined)) {
       throw new UsageError('an experiment name cannot be combined with --state or --search')
     }
-    if (!isValidName(name)) {
-      throw new ValidationError(
-        'INVALID_NAME',
-        "an instance name must be 1 to 64 characters, start with a lowercase letter or digit, and use only lowercase letters, digits, '_' and '-'",
-      )
-    }
-    const key = instanceKey(name) as string
     // One read of the document: the handle, the stored text and the archived list all answer from it.
-    const pinned = await pin(await storage(), key)
-    const handle = await OpenChameleon.manage(name, { storage: pinned.adapter })
-    const raw = await pinned.adapter.read(key, { maxBytes: RAW_LIMIT_BYTES })
-    if (!raw.ok) {
-      if (raw.kind === 'notFound') {
-        throw new NotFoundError('NOT_FOUND', `the instance '${name}' has no document in this store`)
-      }
-      throw new StorageError('STORAGE_FAILED', `the store could not be read (${raw.kind})`)
-    }
-    if (raw.status !== 'found') {
-      throw new StorageError('STORAGE_FAILED', 'the store did not return the document')
-    }
+    const { handle, bytes } = await openDocument(storage, name)
     const experiments = inShowOrder(
       handle.getAllExperiments() as readonly Listed[],
       (await handle.getAllArchivedExperiments()) as readonly Listed[],
@@ -126,7 +105,7 @@ export const show: Command = {
         ? filtered(experiments, state, flags.search)
         : [locate(experiments, name, only)]
     if (json) {
-      const document = JSON.parse(new TextDecoder().decode(raw.bytes)) as {
+      const document = JSON.parse(new TextDecoder().decode(bytes)) as {
         experiments?: { name: string }[]
       }
       // Narrowed output keeps the document's shape, with its experiments list cut to the matches.
