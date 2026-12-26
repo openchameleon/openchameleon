@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { instanceKey, type IStorageAdapter } from '@/storage/adapter-kit.js'
 import { conformanceChecks } from '@/testing/index.js'
+import { tsBlocksUnder } from '../helpers/ts-blocks.js'
 
 // The two adapter sketches in the storage README are what adapter authors copy. This test extracts
 // them by heading, runs them, and holds them to the conformance suite and to the behaviours the
@@ -16,18 +17,11 @@ const ADAPTER_KIT = pathToFileURL(
   fileURLToPath(new URL('../../src/storage/adapter-kit.ts', import.meta.url)),
 ).href
 
-/** The first `ts` fence under the given `###` heading, up to the next heading. */
+/** The first `ts` block under the given heading: the adapter itself. */
 function sketchUnder(readme: string, heading: string): string {
-  const lines = readme.split('\n')
-  const start = lines.findIndex((line) => line.trim() === `### ${heading}`)
-  if (start < 0) throw new Error(`the storage README has no "### ${heading}" heading`)
-  const end = lines.findIndex((line, index) => index > start && /^#{1,6} /.test(line))
-  const section = lines.slice(start + 1, end < 0 ? lines.length : end)
-  const open = section.findIndex((line) => /^```ts\s*$/.test(line))
-  if (open < 0) throw new Error(`no \`\`\`ts fence under the heading "${heading}"`)
-  const close = section.findIndex((line, index) => index > open && /^```\s*$/.test(line))
-  if (close < 0) throw new Error(`the \`\`\`ts fence under "${heading}" is never closed`)
-  return section.slice(open + 1, close).join('\n') + '\n'
+  const [sketch] = tsBlocksUnder(readme, heading)
+  if (sketch === undefined) throw new Error(`no \`\`\`ts fence under the heading "${heading}"`)
+  return sketch
 }
 
 interface Stored {
