@@ -46,6 +46,28 @@ describe('results built with the snapshot', () => {
     expect(spanish.data).toBe(held?.locales.get('es'))
   })
 
+  it('returns the object served with no locale when the overlay changes nothing', async () => {
+    const unchanged = { es: {} }
+    const same = activateExperiment(
+      createExperiment(
+        EMPTY_DOCUMENT,
+        {
+          name: 'exp-one',
+          seed: 17,
+          control: arm('control', defaults, unchanged),
+          variations: [arm('slideshow', { layout: 'slideshow' }, unchanged)],
+          splits: [50, 50],
+        },
+        { at },
+      ),
+      'exp-one',
+      { at },
+    )
+    const h = await startHarness((a) => a.put('paywall', same))
+    const paywall = h.runtime.getInstance('paywall', { default: defaults })
+    expect(paywall.getVariation('alice', { locale: 'es' })).toBe(paywall.getVariation('alice'))
+  })
+
   it('records an exposure per call, each with the key of its own id', async () => {
     const { events, paywall } = await start()
     const ids = ['alice', 'a "quoted" id', 'back\\slash', 'é🦎', 'line\u2028end', 'tab\t']
