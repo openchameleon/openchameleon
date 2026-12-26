@@ -17,7 +17,7 @@ import {
 import type * as RealFsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { probeKey } from '@/storage/adapter-kit.js'
 import { file } from '@/storage/file-adapter.js'
@@ -130,6 +130,11 @@ async function stale(path: string, size: number, like: string = path): Promise<v
 const encoder = new TextEncoder()
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+// Windows has no POSIX permission bits, and making a symbolic link there can need a privilege. A test
+// that depends on either is declared with one of these, so it is skipped there and counted as skipped.
+// Root reads a file whatever its bits say.
+const itWithLinks = it.skipIf(process.platform === 'win32')
+const itWithPermissions = it.skipIf(process.platform === 'win32' || isRoot)
 
 const folders: string[] = []
 async function tempDir(): Promise<string> {
@@ -221,21 +226,24 @@ describe('what a listing drops (musts the suite cannot reach)', () => {
 })
 
 describe('a listing names the instance documents it skips because they are not regular files', () => {
-  it('lists a symbolic link in skipped, never in entries, and never reads its target', async () => {
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), '{"secret":true}')
-    await symlink(join(outside, 'secret.json'), join(dir, 'paywall.json'))
-    const adapter = file({ dir })
-    await adapter.write('onboarding.json', encoder.encode('{}'))
-    expect(await adapter.list('')).toEqual({
-      ok: true,
-      entries: [{ key: 'onboarding.json', version: sha256('{}') }],
-      skipped: ['paywall.json'],
-    })
-  })
+  itWithLinks(
+    'lists a symbolic link in skipped, never in entries, and never reads its target',
+    async () => {
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), '{"secret":true}')
+      await symlink(join(outside, 'secret.json'), join(dir, 'paywall.json'))
+      const adapter = file({ dir })
+      await adapter.write('onboarding.json', encoder.encode('{}'))
+      expect(await adapter.list('')).toEqual({
+        ok: true,
+        entries: [{ key: 'onboarding.json', version: sha256('{}') }],
+        skipped: ['paywall.json'],
+      })
+    },
+  )
 
-  it('lists a link to a missing target too', async () => {
+  itWithLinks('lists a link to a missing target too', async () => {
     const dir = await tempDir()
     await symlink(join(dir, 'nowhere.json'), join(dir, 'paywall.json'))
     expect(await file({ dir }).list('')).toEqual({
@@ -258,7 +266,7 @@ describe('a listing names the instance documents it skips because they are not r
     expect('skipped' in listing).toBe(false)
   })
 
-  it('does not name a link whose name is not an instance key', async () => {
+  itWithLinks('does not name a link whose name is not an instance key', async () => {
     const dir = await tempDir()
     await symlink(join(dir, 'x'), join(dir, 'Upper.json'))
     await symlink(join(dir, 'x'), join(dir, 'notes.txt'))
@@ -404,20 +412,26 @@ describe('a file that changes after the listing looked at it', () => {
     ).toEqual({ ok: false, kind: 'tooLarge' })
   })
 
-  it('does not follow a file swapped for a symbolic link after the check, in a listing or a read', async () => {
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), 'secret')
-    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
-    await stale(join(dir, 'x.json'), 6, join(outside, 'secret.json'))
-    const adapter = file({ dir })
-    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
-      ok: true,
-      entries: [],
-      skipped: ['x.json'],
-    })
-    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
-  })
+  itWithLinks(
+    'does not follow a file swapped for a symbolic link after the check, in a listing or a read',
+    async () => {
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), 'secret')
+      await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+      await stale(join(dir, 'x.json'), 6, join(outside, 'secret.json'))
+      const adapter = file({ dir })
+      expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+        ok: true,
+        entries: [],
+        skipped: ['x.json'],
+      })
+      expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+    },
+  )
 
   it('does not hash or serve a file swapped for a folder after the check', async () => {
     const dir = await tempDir()
@@ -433,23 +447,29 @@ describe('a file that changes after the listing looked at it', () => {
     expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
   })
 
-  it('refuses a file swapped for a link after the check where the platform has no O_NOFOLLOW', async () => {
-    staleLstat.noFollowOff = true
-    const dir = await tempDir()
-    const outside = await tempDir()
-    await writeFile(join(outside, 'secret.json'), 'secret')
-    await writeFile(join(outside, 'original.json'), 'orig')
-    await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
-    await stale(join(dir, 'x.json'), 6, join(outside, 'original.json'))
-    const adapter = file({ dir })
-    expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
-      ok: true,
-      entries: [],
-      skipped: ['x.json'],
-    })
-    expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
-  })
-  it('does not hash or serve a file swapped for a device after the check', async () => {
+  itWithLinks(
+    'refuses a file swapped for a link after the check where the platform has no O_NOFOLLOW',
+    async () => {
+      staleLstat.noFollowOff = true
+      const dir = await tempDir()
+      const outside = await tempDir()
+      await writeFile(join(outside, 'secret.json'), 'secret')
+      await writeFile(join(outside, 'original.json'), 'orig')
+      await symlink(join(outside, 'secret.json'), join(dir, 'x.json'))
+      await stale(join(dir, 'x.json'), 6, join(outside, 'original.json'))
+      const adapter = file({ dir })
+      expect(await adapter.list('', { maxBytes: 1024 })).toEqual({
+        ok: true,
+        entries: [],
+        skipped: ['x.json'],
+      })
+      expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({
+        ok: false,
+        kind: 'failed',
+      })
+    },
+  )
+  itWithLinks('does not hash or serve a file swapped for a device after the check', async () => {
     staleLstat.noFollowOff = true
     staleLstat.direntFiles.add('x.json')
     const dir = await tempDir()
@@ -890,8 +910,7 @@ describe('a size limit that is not a positive integer', () => {
 })
 
 describe('reading', () => {
-  it('answers tooLarge from the size alone, without reading the file', async () => {
-    if (isRoot) return
+  itWithPermissions('answers tooLarge from the size alone, without reading the file', async () => {
     const dir = await tempDir()
     const adapter = file({ dir })
     await adapter.write('big.json', encoder.encode('0123456789'))
@@ -945,30 +964,27 @@ describe('failure kinds', () => {
     expect(await adapter.list('')).toEqual({ ok: false, kind: 'unreachable' })
   })
 
-  it.skipIf(isRoot)(
-    'permission denied is accessDenied (skipped when running as root)',
-    async () => {
-      const dir = await tempDir()
-      const adapter = file({ dir })
-      await adapter.write('a.json', encoder.encode('x'))
-      await chmod(join(dir, 'a.json'), 0o000)
-      expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
-        ok: false,
-        kind: 'accessDenied',
-      })
-      await chmod(join(dir, 'a.json'), 0o644)
-      await chmod(dir, 0o555)
-      expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
-        ok: false,
-        kind: 'accessDenied',
-      })
-      expect(await readdir(dir)).toEqual(['a.json'])
-      await chmod(dir, 0o000)
-      expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
-    },
-  )
+  itWithPermissions('permission denied is accessDenied', async () => {
+    const dir = await tempDir()
+    const adapter = file({ dir })
+    await adapter.write('a.json', encoder.encode('x'))
+    await chmod(join(dir, 'a.json'), 0o000)
+    expect(await adapter.read('a.json', { maxBytes: 10 })).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    await chmod(join(dir, 'a.json'), 0o644)
+    await chmod(dir, 0o555)
+    expect(await adapter.write('b.json', encoder.encode('x'))).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    expect(await readdir(dir)).toEqual(['a.json'])
+    await chmod(dir, 0o000)
+    expect(await adapter.list('')).toEqual({ ok: false, kind: 'accessDenied' })
+  })
 
-  it.skipIf(isRoot)('an unreadable document makes the listing answer accessDenied', async () => {
+  itWithPermissions('an unreadable document makes the listing answer accessDenied', async () => {
     const dir = await tempDir()
     const adapter = file({ dir })
     await adapter.write('a.json', encoder.encode('x'))
@@ -978,7 +994,7 @@ describe('failure kinds', () => {
 })
 
 describe('read refuses what is not a regular file', () => {
-  it('a symbolic link is refused and its target is never read', async () => {
+  itWithLinks('a symbolic link is refused and its target is never read', async () => {
     const dir = await tempDir()
     const outside = await tempDir()
     await writeFile(join(outside, 'secret.json'), 'secret')
@@ -1040,7 +1056,13 @@ describe('two concurrent writers lose no update', () => {
       const reports = await Promise.all(
         Array.from({ length: writers }, () => {
           const child = fork(script, [dir, 'counter', String(increments)], {
-            execArgv: ['--experimental-strip-types', '--no-warnings', '--import', hooks],
+            execArgv: [
+              '--experimental-strip-types',
+              '--no-warnings',
+              '--import',
+              // A URL, not a path: `--import` would read `C:...` as a URL with the scheme `c:`.
+              pathToFileURL(hooks).href,
+            ],
             stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
           })
           children.push(child)
