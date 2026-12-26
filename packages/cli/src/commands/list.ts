@@ -4,7 +4,7 @@ import { instanceNameFromKey, type IStorageAdapter } from 'openchameleon/adapter
 import { failureOf, type Failure } from '../errors.js'
 import { columns, safe } from '../text.js'
 import type { Command } from './command.js'
-import { activatedBy, armNames, minuteText, splitText } from './live.js'
+import { activatedBy, armsOf, minuteText, splitText, type Arm } from './live.js'
 
 /** How many instance documents are read at once. */
 const PARALLEL_READS = 8
@@ -13,12 +13,12 @@ const PARALLEL_READS = 8
 export interface Live {
   readonly name: string
   readonly label?: string
-  /** Each arm's share in percent, control first. */
-  readonly splits: readonly number[]
+  /** Each arm with its share in percent, control first. */
+  readonly arms: readonly Arm[]
   /** When it last became live (ISO 8601, UTC). */
-  readonly since: string
+  readonly activatedAt: string
   /** Who made it live; absent when no operator was recorded. */
-  readonly by?: string
+  readonly activatedBy?: string
 }
 
 export interface Row {
@@ -27,10 +27,8 @@ export interface Row {
   readonly error?: Pick<Failure, 'code' | 'message'>
 }
 
-/** A row and what the table shows beyond it: the live experiment's arm names, in split order. */
 interface Read {
   readonly row: Row
-  readonly arms: readonly string[]
   readonly exitCode: number
 }
 
@@ -39,9 +37,9 @@ function liveOf(experiment: Experiment<JsonValue>): Live {
   return {
     name: experiment.name,
     ...(experiment.label === undefined ? {} : { label: experiment.label }),
-    splits: experiment.splits,
-    since: experiment.activatedAt as string,
-    ...(by === undefined ? {} : { by }),
+    arms: armsOf(experiment),
+    activatedAt: experiment.activatedAt as string,
+    ...(by === undefined ? {} : { activatedBy: by }),
   }
 }
 
@@ -71,14 +69,12 @@ async function rowOf(name: string, adapter: IStorageAdapter): Promise<Read> {
     const live = handle.getActiveExperiment()
     return {
       exitCode: 0,
-      arms: live === null ? [] : armNames(live),
       row: { name, live: live === null ? null : liveOf(live) },
     }
   } catch (error) {
     const failure = failureOf(error)
     return {
       exitCode: failure.exitCode,
-      arms: [],
       row: { name, live: null, error: { code: failure.code, message: failure.message } },
     }
   }
@@ -100,15 +96,15 @@ async function inBatches<T, R>(
 const MAX_MESSAGE = 320
 
 /** The columns of a row. An error row shows its code in the second column; the message goes beneath. */
-export function cellsOf(row: Row, arms: readonly string[] = []): string[] {
+export function cellsOf(row: Row): string[] {
   if (row.error !== undefined) return [safe(row.name), `! ${safe(row.error.code)}`]
   if (row.live === null) return [safe(row.name), '-']
-  const { name, splits, since, by, label } = row.live
+  const { name, arms, activatedAt, activatedBy: by, label } = row.live
   return [
     safe(row.name),
     safe(name),
-    splitText(arms, splits),
-    minuteText(since),
+    splitText(arms),
+    minuteText(activatedAt),
     by === undefined ? '-' : safe(by),
     ...(label === undefined ? [] : [safe(label)]),
   ]
@@ -129,7 +125,8 @@ export function mostSevere(results: readonly { exitCode: number }[]): number {
 export const list: Command = {
   name: 'list',
   usage: '',
-  summary: 'the instances in the store, each with its live experiment, split, since when and label',
+  summary:
+    'the instances in the store, each with its live experiment, split, since when, who by and label',
   arguments: { min: 0, max: 0 },
   async run({ storage }) {
     const adapter = await storage()
@@ -146,7 +143,7 @@ export const list: Command = {
           : [
               ...columns([
                 ['instance', 'live experiment', 'split', 'live since', 'by', 'label'],
-                ...results.map(({ row, arms }) => cellsOf(row, arms)),
+                ...rows.map(cellsOf),
               ]),
               ...(problems.length === 0
                 ? []

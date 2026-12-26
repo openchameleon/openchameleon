@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpenChameleon } from 'openchameleon'
 import { createStorage } from '@/storage.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
@@ -81,9 +81,34 @@ describe('explain says which arm an id gets', () => {
     const json = await h.run('explain', 'paywall', 'user-42', '--json')
     expect(json.json()).toEqual({
       instance: 'paywall',
-      experiment: { name: 'summer-price', since, splits: [34, 33, 33] },
+      experiment: {
+        name: 'summer-price',
+        activatedAt: since,
+        arms: [
+          { name: 'control', split: 34 },
+          { name: 'short', split: 33 },
+          { name: 'long', split: 33 },
+        ],
+      },
       variation,
-      reason: 'assigned',
+      reason: 'ASSIGNED',
+    })
+  })
+
+  it('gives the time the experiment was made live, not the time it was created', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-03-01T08:00:00.000Z'))
+      const handle = await seed(false)
+      vi.setSystemTime(new Date('2026-04-02T09:30:00.000Z'))
+      await handle.activateExperiment({ name: 'summer-price' })
+    } finally {
+      vi.useRealTimers()
+    }
+    const out = await h.run('explain', 'paywall', 'user-1')
+    expect(out.stdout).toContain('live since 2026-04-02 09:30 UTC')
+    expect((await h.run('explain', 'paywall', 'user-1', '--json')).json()).toMatchObject({
+      experiment: { activatedAt: '2026-04-02T09:30:00.000Z' },
     })
   })
 
@@ -102,14 +127,12 @@ describe('explain says which arm an id gets', () => {
     await seed(false)
     const out = await h.run('explain', 'paywall', 'user-1')
     expect(out.code).toBe(0)
-    expect(out.stdout).toBe(
-      ['experiment   none is live: the user gets the default', NOT_CHECKED].join('\n') + '\n',
-    )
+    expect(out.stdout).toBe('experiment   none is live: the user gets the default\n')
     expect((await h.run('explain', 'paywall', 'user-1', '--json')).json()).toEqual({
       instance: 'paywall',
       experiment: null,
       variation: null,
-      reason: 'no-live-experiment',
+      reason: 'NO_LIVE_EXPERIMENT',
     })
   })
 
@@ -125,10 +148,10 @@ describe('explain says which arm an id gets', () => {
         expect(out.stdout).toContain(
           'the library refuses this id (empty, over 256 bytes or not well-formed text), so the user gets the default',
         )
-        expect(out.stdout).toContain(NOT_CHECKED)
+        expect(out.stdout).not.toContain('not checked')
         const json = await h.run('explain', 'paywall', id, '--json')
         expect(json.code).toBe(1)
-        expect(json.json()).toMatchObject({ variation: null, reason: 'invalid-id' })
+        expect(json.json()).toMatchObject({ variation: null, reason: 'INVALID_ID' })
       }
     }
   })
@@ -136,7 +159,37 @@ describe('explain says which arm an id gets', () => {
   it('takes an id that starts with a hyphen after --', async () => {
     await seed()
     const out = await h.run('explain', 'paywall', '--json', '--', '-user')
-    expect(out.json()).toMatchObject({ reason: 'assigned' })
+    expect(out.json()).toMatchObject({ reason: 'ASSIGNED' })
+  })
+
+  it('never prints an id given without -- that is read as an unknown option', async () => {
+    await seed()
+    const message =
+      "unknown option, not shown in case it is the id: an id that starts with '-' goes after '--'"
+    for (const args of [
+      ['explain', 'paywall', '--Zk9id'],
+      ['explain', 'paywall', '--Zk9id=Zk9'],
+      ['explain', 'paywall', '-Zk9id'],
+      ['--Zk9id', 'explain', 'paywall'],
+      ['--env', 'dev', 'explain', '--Zk9id'],
+    ]) {
+      const out = await h.run(...args)
+      expect(out, args.join(' ')).toMatchObject({
+        code: 64,
+        stdout: '',
+        stderr: `error: ${message} (USAGE)\n`,
+      })
+      const json = await h.run(...args, '--json')
+      expect(json.json(), args.join(' ')).toEqual({
+        error: { code: 'USAGE', message, exitCode: 64 },
+      })
+    }
+  })
+
+  it('leaves the name of an unknown option in the message of any other command', async () => {
+    expect((await h.run('show', 'explain', '--Zk9id')).stderr).toBe(
+      "error: unknown option '--Zk9id' (USAGE)\n",
+    )
   })
 
   it('exits 3 for an instance with no document, as show does', async () => {

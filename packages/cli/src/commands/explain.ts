@@ -4,7 +4,7 @@ import { scratchStore } from '../scratch-store.js'
 import { safe } from '../text.js'
 import type { Command } from './command.js'
 import { openDocument, type OpenDocument } from './document.js'
-import { armNames, minuteText, splitText } from './live.js'
+import { armsOf, minuteText, splitText } from './live.js'
 
 const NOT_CHECKED =
   "not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)"
@@ -58,14 +58,14 @@ function explanation(live: Experiment<JsonValue> | null, { variation, refusedId 
       ? ['experiment   none is live: the user gets the default']
       : [
           `experiment   ${safe(live.name)}, live since ${minuteText(live.activatedAt as string)}`,
-          `split        ${splitText(armNames(live), live.splits)}`,
+          `split        ${splitText(armsOf(live))}`,
         ]
   const arm = refusedId
     ? [REFUSED_ID]
     : live === null
       ? []
-      : [`arm          ${safe(variation ?? '')}`]
-  return [...experiment, ...arm, NOT_CHECKED].join('\n')
+      : [`arm          ${safe(variation ?? '')}`, NOT_CHECKED]
+  return [...experiment, ...arm].join('\n')
 }
 
 export const explain: Command = {
@@ -79,15 +79,17 @@ export const explain: Command = {
     const live = document.handle.getActiveExperiment()
     const assignment = await assign(document, instance, id)
     const reason = assignment.refusedId
-      ? 'invalid-id'
+      ? 'INVALID_ID'
       : live === null
-        ? 'no-live-experiment'
-        : 'assigned'
+        ? 'NO_LIVE_EXPERIMENT'
+        : 'ASSIGNED'
     return {
       json: {
         instance,
         experiment:
-          live === null ? null : { name: live.name, since: live.activatedAt, splits: live.splits },
+          live === null
+            ? null
+            : { name: live.name, activatedAt: live.activatedAt, arms: armsOf(live) },
         variation: assignment.variation,
         reason,
       },

@@ -77,10 +77,22 @@ const NEEDS_VALUE = [
   'map',
 ] as const
 
-function usageOf(error: unknown): UsageError {
+/** The command word of a line the strict parser refused. */
+function commandOf(argv: readonly string[]): string | undefined {
+  return parseArgs({ args: [...argv], options: OPTIONS, strict: false }).positionals[0]
+}
+
+function usageOf(error: unknown, argv: readonly string[]): UsageError {
   const message = error instanceof Error ? error.message : String(error)
   const unknown = /Unknown option '([^']+)'/.exec(message)
-  if (unknown !== null) return new UsageError(`unknown option '${unknown[1]}'`)
+  if (unknown !== null) {
+    // `explain` takes a user's id, which is never printed: one that starts with '-' reads as an option.
+    return new UsageError(
+      commandOf(argv) === 'explain'
+        ? "unknown option, not shown in case it is the id: an id that starts with '-' goes after '--'"
+        : `unknown option '${unknown[1]}'`,
+    )
+  }
   const missing = /Option '(--[a-z-]+)(?: <value>)?' argument missing/.exec(message)
   if (missing !== null) return new UsageError(`option '${missing[1]}' needs a value`)
   return new UsageError(message.split('. ')[0] ?? message)
@@ -92,7 +104,7 @@ export function parseArguments(argv: readonly string[]): Parsed {
   try {
     parsed = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true, strict: true })
   } catch (error) {
-    throw usageOf(error)
+    throw usageOf(error, argv)
   }
   const { values, positionals } = parsed
   for (const name of NEEDS_VALUE) {

@@ -1,14 +1,23 @@
 import type { Experiment, JsonValue } from 'openchameleon'
 import { safe } from '../text.js'
 
-/** The arm names, control first: the order of the splits. */
-export function armNames(experiment: Experiment<JsonValue>): string[] {
-  return [experiment.control.name, ...experiment.variations.map((arm) => arm.name)]
+/** An arm and its share in percent. */
+export interface Arm {
+  readonly name: string
+  readonly split: number
+}
+
+/** Each arm with its share, control first: the order of the stored splits. */
+export function armsOf(experiment: Experiment<JsonValue>): Arm[] {
+  return [experiment.control, ...experiment.variations].map(({ name }, i) => ({
+    name,
+    split: experiment.splits[i] as number,
+  }))
 }
 
 /** Each arm's share, such as `control 50 %, short 50 %`. */
-export function splitText(arms: readonly string[], splits: readonly number[]): string {
-  return arms.map((name, i) => `${safe(name)} ${splits[i]} %`).join(', ')
+export function splitText(arms: readonly Arm[]): string {
+  return arms.map(({ name, split }) => `${safe(name)} ${split} %`).join(', ')
 }
 
 /** A stored time (ISO 8601 in UTC) to the minute, such as `2026-12-20 14:03 UTC`. */

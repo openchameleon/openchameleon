@@ -156,9 +156,12 @@ describe('the executable, as a user runs it', () => {
           live: {
             name: 'paywall-2026',
             label: 'Paywall test, 2026',
-            splits: [50, 50],
-            since: '2026-11-02T10:00:00.000Z',
-            by: 'alice',
+            arms: [
+              { name: 'control', split: 50 },
+              { name: 'slideshow', split: 50 },
+            ],
+            activatedAt: '2026-11-02T10:00:00.000Z',
+            activatedBy: 'alice',
           },
         },
       ],

@@ -113,9 +113,12 @@ describe('list says since when a live experiment is live, and who made it so', (
     expect(await liveOf()).toEqual({
       name: 'one',
       label: 'L',
-      splits: [90, 10],
-      since: labelled.activatedAt,
-      by: 'alice',
+      arms: [
+        { name: 'control', split: 90 },
+        { name: 'b', split: 10 },
+      ],
+      activatedAt: labelled.activatedAt,
+      activatedBy: 'alice',
     })
     expect((await h.run('list')).stdout).toContain('control 90 %, b 10 %')
   })
@@ -126,12 +129,16 @@ describe('list says since when a live experiment is live, and who made it so', (
     await handle.createExperiment({ name: 'two' }, arm('control'), [arm('b')], [50, 50])
     await handle.activateExperiment({ name: 'one' }, { operator: 'alice' })
     const { to } = await handle.swapExperiment({ name: 'one' }, { name: 'two' }, { operator: 'bo' })
-    expect(await liveOf()).toMatchObject({ name: 'two', since: to.activatedAt, by: 'bo' })
+    expect(await liveOf()).toMatchObject({
+      name: 'two',
+      activatedAt: to.activatedAt,
+      activatedBy: 'bo',
+    })
   })
 
-  it('leaves by out when nobody was recorded', async () => {
+  it('leaves activatedBy out when nobody was recorded', async () => {
     await seed('paywall', { name: 'paywall-2026' })
-    expect(await liveOf()).not.toHaveProperty('by')
+    expect(await liveOf()).not.toHaveProperty('activatedBy')
   })
 })
 
@@ -147,8 +154,11 @@ describe('list --json', () => {
           live: {
             name: 'paywall-2026',
             label: 'Paywall test, 2026',
-            splits: [50, 50],
-            since: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
+            arms: [
+              { name: 'control', split: 50 },
+              { name: 'b', split: 50 },
+            ],
+            activatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
           },
         },
       ],
@@ -202,11 +212,14 @@ describe('list prints a stored label and a failing row without raw controls', ()
     const live = {
       name: 'c\u009bd',
       label: 'e\u2029f',
-      splits: [50.01, 49.99],
-      since: '2026-12-20T14:03:59.999Z',
-      by: 'j\u202ek',
+      arms: [
+        { name: 'g\u202eh', split: 50.01 },
+        { name: 'i', split: 49.99 },
+      ],
+      activatedAt: '2026-12-20T14:03:59.999Z',
+      activatedBy: 'j\u202ek',
     }
-    expect(cellsOf({ name: 'a\u202eb', live }, ['g\u202eh', 'i'])).toEqual([
+    expect(cellsOf({ name: 'a\u202eb', live })).toEqual([
       'a?b',
       'c?d',
       'g?h 50.01 %, i 49.99 %',

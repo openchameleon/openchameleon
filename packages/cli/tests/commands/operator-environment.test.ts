@@ -79,6 +79,17 @@ describe('a write that names nobody goes ahead and says so once', () => {
     }
   })
 
+  it('after a change that was confirmed at the prompt too', async () => {
+    const terminal = h.terminal('y')
+    const out = await h.run('deactivate', 'paywall', 'live-one')
+    expect(terminal.questions).toHaveLength(1)
+    expect(out.code).toBe(0)
+    // The diff of the change is on standard error too: the note is its last line, once.
+    expect(out.stderr.endsWith(NOTE)).toBe(true)
+    expect(out.stderr.split(NOTE)).toHaveLength(2)
+    expect(await lastOperator('live-one')).toBeUndefined()
+  })
+
   it('says nothing when nothing was written, or when no history keeps a name', async () => {
     const quiet = [
       ['list'],

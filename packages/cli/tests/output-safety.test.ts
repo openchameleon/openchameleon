@@ -73,9 +73,12 @@ describe('--json prints stored text as escapes, so the JSON is the same and driv
           live: {
             name: 'exp',
             label: LABEL,
-            splits: [50, 50],
-            since: expect.any(String),
-            by: OPERATOR,
+            arms: [
+              { name: 'control', split: 50 },
+              { name: 'b', split: 50 },
+            ],
+            activatedAt: expect.any(String),
+            activatedBy: OPERATOR,
           },
         },
       ],

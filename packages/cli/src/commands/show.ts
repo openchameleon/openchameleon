@@ -2,7 +2,7 @@ import type { Experiment, JsonValue } from 'openchameleon'
 import { UsageError } from '../errors.js'
 import { safe } from '../text.js'
 import { locate } from './change.js'
-import { armNames } from './live.js'
+import { armsOf } from './live.js'
 import type { Command } from './command.js'
 import { openDocument } from './document.js'
 
@@ -47,8 +47,8 @@ export function inShowOrder(held: readonly Listed[], archived: readonly Listed[]
 }
 
 function splitsOf(experiment: Listed): string {
-  return armNames(experiment)
-    .map((name, i) => `${safe(name)} ${experiment.splits[i]}%`)
+  return armsOf(experiment)
+    .map(({ name, split }) => `${safe(name)} ${split}%`)
     .join(' · ')
 }
 
