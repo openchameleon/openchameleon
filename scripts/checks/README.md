@@ -2,12 +2,12 @@
 
 Status: implemented; living.
 
-Eight checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading anchor
+Nine checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading anchor
 resolves, every module
-and folder of scripts has a README beside it and every README opens with a status line and a table of contents, `onExposure` is described the agreed way, every written-out list of the repository's gates matches `scripts.check`, the TypeScript
+and folder of scripts has a README beside it and every README opens with a status line and a table of contents, `onExposure` is described the agreed way, every written-out list of the repository's gates matches `scripts.check`, the code map lists every source file, the TypeScript
 examples in the public READMEs compile, each package's tarball holds only its own files, no packed file holds a credential, and a pull request that changes what a package ships
-adds a changeset note. The first four are plain Python 3 and read only documents (`changesets.py` is Python 3 too and reads git); the last two are Node scripts that need the built packages, so
-they run after `pnpm build`. None has a dependency, they run before every push and in CI (the first four also
+adds a changeset note. The first five are plain Python 3 (the code map check also reads git's list of files) (`changesets.py` is Python 3 too and reads git); the last two are Node scripts that need the built packages, so
+they run after `pnpm build`. None has a dependency, they run before every push and in CI (the first five also
 before every commit), and each one fails closed: when it cannot read what it expects, it fails rather than
 passing on nothing. A private tree may carry a scope file and checks of its own.
 
@@ -19,6 +19,7 @@ passing on nothing. A private tree may carry a scope file and checks of its own.
 - [onexposure.py](#onexposurepy)
 - [docscope.py](#docscopepy)
 - [gates.py](#gatespy)
+- [codemap.py](#codemappy)
 - [changesets.py](#changesetspy)
 - [tarballs.mjs](#tarballsmjs)
 - [leaks.py](#leakspy)
@@ -40,6 +41,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
 
   pnpm check:docs = python3 scripts/checks/links.py && python3 scripts/checks/readmes.py
                     && python3 scripts/checks/onexposure.py && python3 scripts/checks/gates.py
+                    && python3 scripts/checks/codemap.py
                     && node scripts/bench.mjs --check   (the speed tables; see scripts/README.md)
   pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests only; see below)
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
@@ -299,6 +301,35 @@ non-blank line without an arrow ends it; only those lists are read; a gate named
 words around a list may change but its anchors may not; a `run: |` block holding several commands is not read as
 gate steps. When a new gate is added, edit the lists the failing lines name.
 
+## codemap.py
+
+[`guide/code-map.md`](../../guide/code-map.md) says what each source file is for. A file added without a row, or a row
+left behind by a removed one, makes the page quietly wrong, so the check compares the page with the tracked files.
+
+```text
+Figure — what codemap.py compares (expected)
+
+  git ls-files packages/*/src/**  (not .md, still on disk)         guide/code-map.md
+                │                                                    heading  ## `packages/s3/src`
+                │                  folder + file name                rows     | `failure.ts` | ... |
+                └──────────────────────────── both ways ─────────────────────┘
+  packages/cli/src/import: one entry (its README lists its files); it needs its heading, no rows
+```
+
+A folder's section runs from its heading to the next heading, and only rows whose first cell is one name in backticks
+count. Output, one line per problem, then a summary (`OK`, exit 0, or `FAILED`, exit 1):
+
+| Message                                        | Meaning                                      | What to do                            |
+| ---------------------------------------------- | -------------------------------------------- | ------------------------------------- |
+| `missing from the page: <file>`                | a source file has no row                     | add its row to its folder's table     |
+| `listed but not there: <file>`                 | a row names a file that is gone or renamed   | remove or rename the row              |
+| `no heading for the folder <folder>`           | a folder with source has no section          | add `## ` and the folder in backticks |
+| `the folder of a heading holds no source file` | a section for a folder that is gone          | remove the section                    |
+| `scope error` / `probe misread`                | no source or no page read; or the rule broke | restore the page or fix the script    |
+
+Run it with `pnpm check:docs` or `python3 scripts/checks/codemap.py`. Known limits: only the names are compared, not what
+a row says or who it says imports the file; a new file is seen once it is added to git.
+
 ## changesets.py
 
 Changesets writes the version bumps from small note files in `.changeset/` (the changelog is the curated root `CHANGELOG.md`). The check
@@ -443,9 +474,9 @@ Example: `python3 scripts/checks/leaks.py ./release` over the three tarballs pri
 
 An example that does not compile is worse than none. The check takes every fenced `ts`, `tsx`,
 `mts`, `cts` or `typescript` block from the documents listed at the top of the script (today the
-root `README.md`, each `packages/<pkg>/README.md`, and the three entries of `EXTRA_DOCS`:
-`guide/usage.md`, `guide/migrating-from-aws-chameleon.md` and the storage README, `packages/openchameleon/src/storage/README.md`) and
-type-checks each as a consumer would. The other `src/**` READMEs are outside its list. The storage
+root `README.md`, each `packages/<pkg>/README.md`, and the four entries of `EXTRA_DOCS`:
+`guide/usage.md`, `guide/migrating-from-aws-chameleon.md`, the storage README, `packages/openchameleon/src/storage/README.md`, and
+`packages/s3/src/README.md`) and type-checks each as a consumer would. The other `src/**` READMEs are outside its list. The storage
 README's `ts` blocks are type-checked here, and its two adapter sketches are also run against the
 conformance suite by a vitest test (`packages/openchameleon/tests/storage/readme-sketches.test.ts`),
 part of `pnpm test`; the test strips types, so only this check catches a type error in them.
