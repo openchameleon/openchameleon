@@ -58,11 +58,6 @@ export function localized<T>(base: T, byTag: ReadonlyMap<string, T>, locale: unk
   return base
 }
 
-function armNamed(experiment: ServedExperiment, name: string): ServedArm | undefined {
-  if (experiment.control.name === name) return experiment.control
-  return experiment.variations.find((arm) => arm.name === name)
-}
-
 function unresolved(message: string): ValidationError {
   return new ValidationError('FORCE_UNRESOLVED', message)
 }
@@ -92,16 +87,12 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
       'the forced experiment has a payload that fails the instance check on this server, so it cannot be served',
     )
   }
-  const arm = armNamed(experiment, variationName)
+  const arm = experiment.arms.find((held) => held.name === variationName)
   if (arm === undefined) {
     throw unresolved('the force option names no variation of that experiment')
   }
-  return Object.freeze({
-    data: localized(arm.data, arm.locales, locale),
-    variation: arm.name,
-    experiment: experiment.experiment.name,
-    forced: true as const,
-  })
+  const prepared = localized(arm.served, arm.servedLocales, locale)
+  return Object.freeze({ ...prepared, forced: true as const })
 }
 
 /**

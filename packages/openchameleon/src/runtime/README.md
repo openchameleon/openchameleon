@@ -261,14 +261,13 @@ What depends only on the document is made here, once, so a request does not make
  per arm (control first)
    end             the bucket the arm's range ends before
    served          frozen { data, variation, experiment } with the base payload
-   locales         canonical tag ─► merged payload
    servedLocales   canonical tag ─► frozen result with that payload (the base result when the
                                     overlay changes nothing)
    keyPrefix       '["instance","experiment","variation",'
 ```
 
-A result says nothing about an id, so every call that serves an arm in a language returns the same
-frozen object. Results and locale maps point at the payloads and copy none, and nothing is kept per
+A result says nothing about an id, so it is shared per arm and language until the next refresh; a
+forced view makes a new object. Results point at the payloads and copy none, and nothing is kept per
 id. The number of results is the number of arms times their locales, which the document's limits
 bound. `RuntimeInstance.view()` returns
 the current view; an instance with no document returns a view with no experiments, and the default is
@@ -487,31 +486,21 @@ from the refresh path stay synchronous.
 
 ### What a call costs
 
-The same path, before and after it was prepared ahead. The parts are **modelled** outside the library
-(each part timed on its own, Apple M3 Pro, in nanoseconds), so they show where the time went and do
-not add up to the measured totals:
+`getVariation` reads memory only. What depends on the document alone is prepared when it is loaded,
+so a call does only what depends on the id and the options:
 
 ```
-                                      before                          after
- check the id                   314, and again for the exposure  ┐
- encode and hash                265                              ┘ 79, one pass for an ASCII id
- pick the arm, build the result  35                                7, prepared
- build the exposure event       155, mostly the key's JSON        57, prepared key prefix
+ at load, per arm                          per call
+ check the payloads, merge the overlays    place the id: check, hash and bucket it
+ the bucket the arm's range ends before    take the first arm whose end is above the bucket
+ the frozen result, one per language       canonicalize a requested locale, look its result up
+ the exposure key's prefix                 add the id to the prefix, build the event, call onExposure
 ```
 
-**Measured** on the library, one core, 250 instances of one live experiment, 36-character ids and an
-`onExposure` that only counts (Apple M3 Pro, Node 24.22.3, 2026-12-25; best of three runs of the best
-of three rounds), each step added to the one before:
+An ASCII id is checked, hashed and bucketed in one pass. Any other id is checked, then encoded and
+hashed; a long id whose non-ASCII character comes late is read twice.
 
-| Step                                                   | Calls per second | Nanoseconds per call (derived) |
-| ------------------------------------------------------ | ---------------: | -----------------------------: |
-| before                                                 |          715,000 |                          1,399 |
-| id checked once, long ids refused before the scan      |          908,000 |                          1,101 |
-| ASCII id checked, hashed and bucketed in one pass      |        1,777,000 |                            563 |
-| arm ends and frozen results prepared with the snapshot |        1,929,000 |                            519 |
-| exposure key prefix prepared                           |        2,457,000 |                            407 |
-
-The other kinds of call, on 1 and 250 instances, are in the
+The measured rate of each kind of call, on 1 and 250 instances, is in the bench table in the
 [package README](../../README.md#how-fast-it-is), which `pnpm bench` writes. A locale is the slowest
 case: canonicalizing the requested tag costs more than the rest of the call (likely
 `Intl.getCanonicalLocales`, not profiled).
@@ -748,8 +737,8 @@ refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVER
   in the stored document, servable or not.
 - **`validate` differing between two `getInstance` calls** is not a mismatch: the first one stays.
 - **After `close`**, `getInstance`, `getVariation` and the listings keep working on the last snapshot.
-- **`getVariation` result**: a frozen object, shared between calls that get the same answer from an arm, `{ data, variation, experiment }`, plus `forced: true` only
-  on a forced view (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
+- **`getVariation` result**: a frozen object `{ data, variation, experiment }`, shared per arm and language until the next
+  refresh. A forced view makes a new one, with `forced: true` (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
 - **A request-path line is delivered in a microtask**, with the rate limit decided at once, so a muted line is dropped before the microtask is scheduled.
 - **A force ignores the id**; a locale still applies to it.
 - **What cannot be forced**: an experiment not on the instance (archived ones are not held), one that

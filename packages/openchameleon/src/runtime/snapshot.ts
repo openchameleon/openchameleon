@@ -32,20 +32,17 @@ export interface Served {
 }
 
 /**
- * One arm ready to serve: its payloads and the results made from them. A result is frozen, says
- * nothing about any id and is built once, so every call that serves the arm in a language returns
- * the same object. Results point at the payloads and copy none.
+ * One arm ready to serve: the results made from its payloads. A result is frozen, says nothing
+ * about any id and is shared per arm and language until the next refresh; a forced view makes a new
+ * object from it. Results point at the payloads and copy none.
  */
 export interface ServedArm {
   readonly name: string
-  readonly data: JsonValue
-  /** Canonical locale tag to the overlay merged over this arm's base payload. */
-  readonly locales: ReadonlyMap<string, JsonValue>
   /** The bucket this arm's range ends before. The arms are in order and their ranges adjoin. */
   readonly end: number
   /** The result with the base payload. */
   readonly served: Served
-  /** The same tags as `locales`, each to the result with that payload. */
+  /** Canonical locale tag to the result with that locale's overlay merged over the base. */
   readonly servedLocales: ReadonlyMap<string, Served>
   /** What every exposure key of this arm starts with. */
   readonly keyPrefix: string
@@ -57,8 +54,6 @@ export interface ServedExperiment extends HeldExperiment {
   readonly servable: boolean
   /** The control first, then each variation in the declared order. */
   readonly arms: readonly ServedArm[]
-  readonly control: ServedArm
-  readonly variations: readonly ServedArm[]
 }
 
 /** Everything the request path reads about one instance. Immutable. */
@@ -134,26 +129,15 @@ export function compileInstance(
       const result = (data: JsonValue): Served =>
         Object.freeze({ data, variation: arm.name, experiment: experiment.name })
       const base = result(arm.data)
-      const locales = new Map(merged[i])
-      for (const tag of dropped) locales.delete(tag)
       const servedLocales = new Map<string, Served>()
-      for (const [tag, data] of locales) {
-        servedLocales.set(tag, data === arm.data ? base : result(data))
+      for (const [tag, data] of merged[i] as Map<string, JsonValue>) {
+        if (!dropped.has(tag)) servedLocales.set(tag, data === arm.data ? base : result(data))
       }
       const { end } = table[i] as SplitRange
       const keyPrefix = exposureKeyPrefix(name, experiment.name, arm.name)
-      return {
-        name: arm.name,
-        data: arm.data,
-        locales,
-        end,
-        served: base,
-        servedLocales,
-        keyPrefix,
-      }
+      return { name: arm.name, end, served: base, servedLocales, keyPrefix }
     })
-    const [control, ...variations] = served as [ServedArm, ...ServedArm[]]
-    return { ...held, servable: bad.length === 0, arms: served, control, variations }
+    return { ...held, servable: bad.length === 0, arms: served }
   })
   const view: InstanceView = {
     name,

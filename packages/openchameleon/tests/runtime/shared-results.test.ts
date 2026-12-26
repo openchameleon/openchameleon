@@ -31,7 +31,7 @@ async function start() {
 }
 
 describe('results built with the snapshot', () => {
-  it('serves one frozen object per arm and language, over the payloads held once', async () => {
+  it('serves one frozen object per arm and language, the one built with the snapshot', async () => {
     const { paywall } = await start()
     // Under seed 17, `alice` is in the second arm and `dave` in the control.
     const first = paywall.getVariation('alice')
@@ -41,9 +41,9 @@ describe('results built with the snapshot', () => {
     expect(paywall.getVariation('erin', { locale: 'es' })).toBe(spanish)
     expect(spanish).not.toBe(first)
     expect(Object.isFrozen(first) && Object.isFrozen(spanish)).toBe(true)
-    const held = paywall.view().active?.variations[0]
-    expect(first.data).toBe(held?.data)
-    expect(spanish.data).toBe(held?.locales.get('es'))
+    const held = paywall.view().active?.arms[1]
+    expect(first).toBe(held?.served)
+    expect(spanish).toBe(held?.servedLocales.get('es'))
   })
 
   it('returns the object served with no locale when the overlay changes nothing', async () => {
