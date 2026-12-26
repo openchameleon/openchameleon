@@ -61,7 +61,7 @@ document nor the probe file, or a read with a `maxBytes` that is not a positive 
 `bucket`; an empty `region`, `endpoint` or `expectedBucketOwner`; `client` together with `region` or `endpoint`. The
 program fails where it builds the adapter. No method throws.
 
-**Returned.** Every method answers `{ ok: false, kind }`. `failureOf` in the order it tests:
+**Returned.** Every method answers `{ ok: false, kind }`. `failureKindOf`, in the order it tests:
 
 | Kind           | The SDK error                                                                                                                                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
