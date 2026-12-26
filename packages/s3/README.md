@@ -253,12 +253,12 @@ const read = await reader.read('paywall/index.json', 1024 * 1024) // { ok: true,
 import { S3Client } from '@aws-sdk/client-s3'
 import { s3 } from '@openchameleon/s3'
 
-// A private bucket in eu-west-1 whose owner must be account 123456789012.
+// A private bucket in eu-west-1 whose owner must be account 111122223333.
 const storage = s3({
   bucket: 'acme-experiments',
   prefix: 'prod',
   region: 'eu-west-1',
-  expectedBucketOwner: '123456789012',
+  expectedBucketOwner: '111122223333',
 })
 
 // The same against MinIO on your own machine.

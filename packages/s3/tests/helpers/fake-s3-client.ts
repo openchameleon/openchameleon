@@ -43,7 +43,7 @@ export interface FakeS3 {
 }
 
 const BUCKET = 'the-bucket'
-const OWNER = '123456789012'
+const OWNER = '111122223333'
 const CHUNK = 4
 
 /** An error shaped like the SDK's: a `name` and `$metadata.httpStatusCode`. */
@@ -58,7 +58,7 @@ const etagOf = (bytes: Uint8Array): string => `"${createHash('md5').update(bytes
  * `ListObjectsV2` the way S3 does: it refuses a write whose `IfMatch` is not the stored ETag
  * (412), one whose `IfMatch` names a missing key (404), and `IfNoneMatch: *` on an existing key
  * (412); it answers 304 when a read's `IfNoneMatch` equals the ETag; it pages listings with
- * continuation tokens. The bucket name is `the-bucket` and the owner `123456789012`.
+ * continuation tokens. The bucket name is `the-bucket` and the owner `111122223333`.
  */
 export function fakeS3(flaws: FakeS3Flaws = {}): FakeS3 {
   const objects = new Map<string, Uint8Array>()
