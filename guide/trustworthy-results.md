@@ -254,8 +254,8 @@ What it costs:
   9,020, when your code asks the groups once per id. Keep them: they say who is in the holdout.
 - **The holdout says nothing while the experiments run.** Everyone else is in one experiment only, and half of them get its
   control, so two new versions worth 2 points each show as about 1 point and not 4 (derived). Compare once the winners are shipped to
-  everyone outside the holdout. Until then keep the old payload for the holdout in your own code: the code above gives it
-  `paywall.default`, so a winner that you make the default would reach the holdout too.
+  everyone outside the holdout. From the moment you ship one until you have compared,
+  give the holdout the old payload in your own code: the code above gives it `paywall.default`, so a winner that you make the default would reach the holdout too.
 - **Nothing enforces it.** A new experiment that your code asks about directly ignores the groups.
 - **If the groups experiment is not live,** `variation` is `null`, and with the code above every experiment behind it goes dark.
 - To run one of those experiments for everyone later, remove the condition only between experiments: doing it midway adds a
@@ -335,7 +335,7 @@ arm. In a two-week experiment 33 seconds is 0.003 % of the time (derived), so th
 
 A server that cannot reach the store keeps its old copy for as long as that lasts. It logs `REFRESH_FAILED` at the first failed
 refresh and `CONFIG_STALE` after ten in a row (about 5 minutes). If you have either line around a change, leave out the time until
-`CONFIG_RECOVERED`; [Watch it run](usage.md#9-watch-it-run) shows how to be told.
+`CONFIG_RECOVERED` (after a refused document there is no such line: use the time the file was repaired); [Watch it run](usage.md#9-watch-it-run) shows how to be told.
 
 ## When to stop
 

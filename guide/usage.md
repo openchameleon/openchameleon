@@ -729,8 +729,8 @@ two requests that arrive while the first send is under way both send, which coun
 The request does not wait for the returned promise.
 
 `send` must resolve only when the analytics service has the event. If you queue events, as
-[step 6](#6-send-exposures-to-your-analytics) advises, mark the keys of a batch after its `sendBatch` resolves: a key marked
-when its event is queued is lost if the batch fails. Each send in progress is held in memory, so limit how many run at once. To tell users of a fixed payload from the others, put
+[step 6](#6-send-exposures-to-your-analytics) advises, mark the keys of a batch after its `sendBatch` resolves: an event whose key is marked
+when it is queued is lost if the batch fails. Each send in progress is held in memory, so limit how many run at once. To tell users of a fixed payload from the others, put
 `event.revision` in the key too.
 
 **In the process.** A set of keys sent so far; bound it, because it grows with the number of users:
@@ -1206,7 +1206,8 @@ What a restore brings back and what it does not:
 - Exposures already sent stay in your analytics. Note the times of the bad change and the restore, and
   [leave that period out](trustworthy-results.md#the-minutes-around-a-change).
 - `revision` goes back too, so the next payload change reuses a number that the bad change already had. Tell the two apart
-  by `configVersion` or by time.
+  by `configVersion` or by time. If your duplicate check has `revision` in its key, clear its keys after a restore; otherwise the
+  next change is dropped as a repeat for users who had the bad one.
 - An experiment created after that version is gone. Create it again **under a new name**: it draws a new seed, and one name
   would then hold two different draws.
 - A version written in an earlier format than your release reads is refused (`UNKNOWN_FORMAT_VERSION`).
