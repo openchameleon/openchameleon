@@ -517,7 +517,7 @@ describe('import: what users were served', () => {
 
   it.each<[string, unknown, Record<string, unknown>, unknown]>([
     [
-      'a dotted translate key, which the old library nested',
+      'a translation that put keys beside those of the payload',
       { 'button.label': 'Go' },
       { 'button.label': 'Ir' },
       { 'button.label': 'Go', button: { label: 'Ir' } },
