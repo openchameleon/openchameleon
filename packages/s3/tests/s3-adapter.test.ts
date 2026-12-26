@@ -338,6 +338,12 @@ describe('reading', () => {
     expect(await adapter.read('nolen.json', { maxBytes: 10 })).toMatchObject({ ok: true })
   })
 
+  it('a body shorter than its Content-Length is a failed read, not a shorter document', async () => {
+    const { fake, adapter } = setup({}, { declaredLength: 11 })
+    fake.seed('docs/cut.json', bytes('0123456789'))
+    expect(await adapter.read('cut.json', { maxBytes: MAX })).toEqual({ ok: false, kind: 'failed' })
+  })
+
   it('returns the ETag as the version and sends IfNoneMatch when given', async () => {
     const { fake, adapter } = setup()
     const etag = fake.seed('docs/a.json', bytes('a'))

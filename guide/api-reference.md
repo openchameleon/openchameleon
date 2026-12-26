@@ -78,7 +78,7 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 | `logger`            | `Logger`                            | the console       | an object with `info`, `warn` and `error` methods, each called with a message and one fields object                                                |
 | `refreshIntervalMs` | `number`                            | `30000`           | how often the store is re-read, in milliseconds; a positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError` |
 | `maxDocumentBytes`  | `number`                            | `1048576` (1 MiB) | the largest document read or written, in bytes; a positive integer, or `create` rejects with a `RangeError`                                        |
-| `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store cannot be read at startup: reject, or resolve and serve every default until a refresh reads the store            |
+| `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store or a document cannot be read at startup: reject, or resolve and serve what it could read                         |
 | `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once after the first complete load                                                                                                    |
 | `onRefresh`         | `(info: RefreshInfo) => unknown`    | none              | hook: called after a refresh that read the store, with the instances that changed or went                                                          |
 | `onError`           | `(info: ErrorInfo) => unknown`      | none              | hook: called for a `warn` or `error` line the library logs, except as [Log codes](#log-codes) says                                                 |
@@ -452,9 +452,12 @@ No line carries a payload, a user's id, a stored key or document text. Detail:
 | ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `EXPOSURES_NOT_RECORDED` | `warn`  | at startup, when there is no `onExposure`                                                                                           | none                                                                                    |
 | `REFRESH_FAILED`         | `warn`  | the first store failure of a streak of refreshes; the last good copy keeps serving                                                  | `error`                                                                                 |
-| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then every hour while the streak lasts                                       | `ageMs`: milliseconds since the last success                                            |
-| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure                                                                                    | `staleMs`: how long the streak lasted                                                   |
+| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then every hour while the streak lasts                                       | `ageMs` since the last success; `instances` when only some are refused or unread        |
+| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                | `staleMs`: how long the streak lasted                                                   |
 | `DOCUMENT_REFUSED`       | `error` | a refresh refused a stored document, or the listing skipped a name that is not a regular file                                       | `instance`, `check`, and for `size` also `maxDocumentBytes` and, when read, `sizeBytes` |
+| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held (the last copies keep serving); `warn` at a startup that finds none                | none                                                                                    |
+| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain                                                                                           | `instance`                                                                              |
+| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                          | `instance`                                                                              |
 | `INVALID_PAYLOAD`        | `error` | a stored payload fails the instance's check (its experiment is not served), or a stored locale overlay does (the locale is ignored) | `instance`, `experiment`, `variation`                                                   |
 | `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket; the default was served                                                                   | `instance`, `idType`: the id's type name, never its value                               |
 | `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                      | `instance`, `errorName`, and `errorCode` when the error has one                         |
@@ -462,40 +465,40 @@ No line carries a payload, a user's id, a stored key or document text. Detail:
 
 The `check` field of `DOCUMENT_REFUSED` is the rule the document broke: `size`, `encoding`, `json`, `forbiddenKey`,
 `formatVersion`, `structure`, `name`, `label`, `unit`, `operator`, `locale`, `duplicateExperiment`, `duplicateArm`, `seed`,
-`algorithmVersion`, `splits`, `history`, `liveExperiments` or `liveLocales`; or `not-a-regular-file` for a skipped name.
+`algorithmVersion`, `splits`, `history`, `liveExperiments`, `liveLocales` or `mergedSize`; or `not-a-regular-file` for a skipped name.
 
 ## Error codes
 
 Every error the library raises is a `ChameleonError` with one of these stable codes. Detail:
 [Errors](../packages/openchameleon/README.md#errors).
 
-| Code                             | Class             | Raised when                                                                                                                      |
-| -------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                            |
-| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                            |
-| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                          |
-| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                             |
-| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                          |
-| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                      |
-| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes`, a write would make it so, or the store refuses the body for its size                      |
-| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                     |
-| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                         |
-| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                     |
-| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                   |
-| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                   |
-| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                               |
-| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                        |
-| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                |
-| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                   |
-| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                         |
-| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                          |
-| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named |
-| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                       |
-| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                       |
-| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                      |
+| Code                             | Class             | Raised when                                                                                                                              |
+| -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                                    |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                                    |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                  |
+| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                                     |
+| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                                  |
+| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                              |
+| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass 500,000 payload values across locales, or the store refuses it |
+| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                             |
+| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                 |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                             |
+| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                           |
+| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                           |
+| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                       |
+| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                                |
+| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                        |
+| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                           |
+| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                                 |
+| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                                  |
+| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named         |
+| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                               |
+| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                               |
+| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                              |
 
 Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes` or `startup` out of range is a
-`RangeError`, and `s3()` and `s3Reader()` throw a `TypeError` for options that cannot work.
+`RangeError`, a management call given a name on its own where `{ name }` is expected is a `TypeError`, and `s3()` and `s3Reader()` throw a `TypeError` for options that cannot work.
 
 ## Environment variables
 

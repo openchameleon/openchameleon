@@ -109,6 +109,12 @@ describe('reading', () => {
     expect(fake.bodies.at(-1)?.destroyed).toBe(true)
   })
 
+  it('answers failed for a body shorter than its Content-Length', async () => {
+    const { fake, reader } = setup('old', { declaredLength: 11 })
+    fake.seed('old/cut.json', bytes('0123456789'))
+    expect(await reader.read('cut.json', MAX)).toEqual({ ok: false, kind: 'failed' })
+  })
+
   it('answers failed for a limit that is not a positive whole number', async () => {
     const { fake, reader } = setup()
     fake.seed('old/a.json', bytes('{}'))

@@ -134,7 +134,9 @@ at `prod/prod/paywall.json`, and is a nested key), answers `failed` without send
   before the body is read: a declared
   `ContentLength` above `maxBytes` answers `tooLarge` and the body stream is destroyed unread. While
   reading, the bytes are counted too, and reading stops past `maxBytes`, in case the length was
-  absent or wrong. A `maxBytes` that is not a positive whole number (`NaN`, zero, a negative, a
+  absent or wrong. A body that ends before its declared `ContentLength` was cut short in transit: the
+  read answers `failed` and is tried again at the next refresh, instead of being judged as a
+  document. A `maxBytes` that is not a positive whole number (`NaN`, zero, a negative, a
   fraction, `Infinity`) answers `failed` before any request is sent, since it would leave the read
   unbounded.
 - **write.** Every write carries a condition, the probe file's included. A refused condition (412) or
@@ -238,7 +240,8 @@ const read = await reader.read('paywall/index.json', 1024 * 1024) // { ok: true,
 - **`list()`** returns every key under the prefix, nested ones included and relative to it, from a
   complete listing (every page is followed; a page that is not a listing answers `failed`).
 - **`read(key, maxBytes)`** returns the object's bytes. A declared length over `maxBytes`, or bytes that
-  outgrow it, answer `tooLarge` and the body is destroyed; a `maxBytes` that is not a positive whole
+  outgrow it, answer `tooLarge` and the body is destroyed; bytes that end before the declared length
+  answer `failed`; a `maxBytes` that is not a positive whole
   number answers `failed` before any request.
 - Every outcome is a result, never a throw, with the failure kinds of [Failures](#failures)
   (`notFound`, `tooLarge`, `accessDenied`, `unreachable`, `failed`), decided the same way and holding

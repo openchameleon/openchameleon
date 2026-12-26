@@ -227,6 +227,8 @@ export async function startHarness(
   options: { [K in keyof CreateOptions]?: CreateOptions[K] | undefined } = {},
   flaws: MemoryAdapterFlaws = {},
   random: () => number = () => 0.5,
+  /** Runs while `create` is waiting, so a test can move the clock past a bound. */
+  whileStarting?: (clock: FakeClock) => Promise<void>,
 ): Promise<Harness> {
   const adapter = controlledAdapter(flaws)
   await setup(adapter)
@@ -237,7 +239,7 @@ export async function startHarness(
     (message: string, fields: LogFields): void => {
       recorded.logs.push({ level, message, fields })
     }
-  const runtime = await Runtime.start(
+  const starting = Runtime.start(
     {
       storage: adapter,
       onExposure: () => undefined,
@@ -249,6 +251,8 @@ export async function startHarness(
     } as CreateOptions,
     { clock, random },
   )
+  await whileStarting?.(clock)
+  const runtime = await starting
   return {
     ...recorded,
     adapter,
