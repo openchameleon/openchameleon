@@ -1,4 +1,4 @@
-import { normalizeId, bucketFor } from './bucket.js'
+import { placeId } from './bucket.js'
 import type { InvalidIdReason } from './bucket.js'
 import { resolveVariation } from './splits.js'
 import type { SplitTable, VariationKey } from './types.js'
@@ -31,7 +31,7 @@ export type Assignment =
  * Put an id in an arm of an experiment. Pure: the same id and experiment give the same result in
  * every process, with no I/O, clock, randomness or ambient state.
  *
- * Every id is normalized first. A bad id returns `{ kind: 'invalid' }` and never throws.
+ * Every id is checked by the rule of `normalizeId` first. A bad id returns `{ kind: 'invalid' }` and never throws.
  *
  * Throws a `RangeError` for an `algorithmVersion` other than {@link ALGORITHM_VERSION}, and (from
  * the hash) for a bad seed. A stored document with either is refused when it is read, so
@@ -43,9 +43,9 @@ export function assign(id: unknown, experiment: AssignableExperiment): Assignmen
       `Unknown assignment algorithm version ${String(experiment.algorithmVersion)}.`,
     )
   }
-  const normalized = normalizeId(id)
-  if (!normalized.ok) return { kind: 'invalid', reason: normalized.reason }
-  const bucket = bucketFor(experiment.seed, normalized.id)
+  const placed = placeId(experiment.seed, id)
+  if (!placed.ok) return { kind: 'invalid', reason: placed.reason }
+  const { bucket } = placed
   const variation = resolveVariation(experiment.table, bucket)
   return variation === null
     ? { kind: 'unassigned', bucket }

@@ -1,8 +1,8 @@
-import { assign } from '../core/assign.js'
-import { normalizeId } from '../core/bucket.js'
+import { normalizeId, placeId } from '../core/bucket.js'
 import { ValidationError } from '../core/errors.js'
 import type { JsonValue } from '../core/json.js'
 import { canonicalLocale } from '../core/names.js'
+import { resolveVariation } from '../core/splits.js'
 import type { Expose } from './exposure.js'
 import type { Line } from './reporter.js'
 import type { InstanceView, ServedArm, ServedExperiment } from './snapshot.js'
@@ -115,7 +115,7 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
 }
 
 /**
- * The one place an id is put in an arm: the arm `assign` chose for this id, ready to serve. It is
+ * The one place an id is put in an arm: the arm chosen for this id, ready to serve. It is
  * also the only place an exposure is recorded, after the result is built, so the default, a forced
  * view and an invalid id can never produce one.
  */
@@ -123,7 +123,7 @@ function serveAssigned(
   context: ServeContext,
   view: InstanceView,
   experiment: ServedExperiment,
-  id: unknown,
+  unitId: string,
   variation: string,
   locale: unknown,
 ): Served {
@@ -134,16 +134,13 @@ function serveAssigned(
     experiment: experiment.experiment.name,
   })
   if (context.expose !== undefined && view.configVersion !== null) {
-    const normalized = normalizeId(id)
-    if (normalized.ok) {
-      context.expose({
-        instance: context.name,
-        experiment,
-        variation: arm.name,
-        unitId: normalized.id,
-        configVersion: view.configVersion,
-      })
-    }
+    context.expose({
+      instance: context.name,
+      experiment,
+      variation: arm.name,
+      unitId,
+      configVersion: view.configVersion,
+    })
   }
   return served
 }
@@ -166,18 +163,12 @@ export function serve(
     if (!normalizeId(id).ok) reportInvalidId(context, id)
     return unassigned(context)
   }
-  const result = assign(id, {
-    seed: live.experiment.seed,
-    algorithmVersion: live.experiment.algorithmVersion,
-    table: live.table,
-  })
-  switch (result.kind) {
-    case 'invalid':
-      reportInvalidId(context, id)
-      return unassigned(context)
-    case 'unassigned':
-      return unassigned(context)
-    case 'assigned':
-      return serveAssigned(context, view, live, id, result.variation, given.locale)
+  const placed = placeId(live.experiment.seed, id)
+  if (!placed.ok) {
+    reportInvalidId(context, id)
+    return unassigned(context)
   }
+  const variation = resolveVariation(live.table, placed.bucket)
+  if (variation === null) return unassigned(context)
+  return serveAssigned(context, view, live, placed.id, variation, given.locale)
 }

@@ -50,6 +50,8 @@ export function normalizeId(id: unknown): IdResult {
     return { ok: false, reason: 'NOT_A_STRING_OR_NUMBER' }
   }
   if (text.length === 0) return { ok: false, reason: 'EMPTY' }
+  // Every UTF-16 unit is at least one byte, so this many units need no scan to be too long.
+  if (text.length > MAX_ID_BYTES) return { ok: false, reason: 'TOO_LONG' }
   if (!isWellFormed(text)) return { ok: false, reason: 'NOT_WELL_FORMED' }
   if (encoder.encode(text).length > MAX_ID_BYTES) return { ok: false, reason: 'TOO_LONG' }
   return { ok: true, id: text }
@@ -86,4 +88,16 @@ export function bucketFor(seed: number, id: string): number {
     throw new RangeError(`A seed must be a whole number from 0 to ${MAX_SEED}.`)
   }
   return Math.floor((murmur3_32(encoder.encode(id), seed) * N_BUCKETS) / HASH_VALUES)
+}
+
+/** A usable id as the string that was hashed, with its bucket, or the reason it was refused. */
+export type Placement =
+  | { readonly ok: true; readonly id: string; readonly bucket: number }
+  | Extract<IdResult, { readonly ok: false }>
+
+/** {@link normalizeId} then {@link bucketFor}, so that a caller checks an id once. */
+export function placeId(seed: number, id: unknown): Placement {
+  const normalized = normalizeId(id)
+  if (!normalized.ok) return normalized
+  return { ok: true, id: normalized.id, bucket: bucketFor(seed, normalized.id) }
 }
