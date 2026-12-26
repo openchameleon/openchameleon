@@ -109,6 +109,12 @@ export interface Planned {
   readonly needsValidate: boolean
 }
 
+/** An instance and its plan. */
+export interface PlannedInstance {
+  readonly entry: Entry
+  readonly plan: Planned
+}
+
 /** What every instance is planned with. */
 export interface Planning {
   readonly target: IStorageAdapter

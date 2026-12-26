@@ -11,8 +11,11 @@ The library itself never reads old data, and nothing here is reachable from it.
 ## Table of contents
 
 - [How the pieces connect](#how-the-pieces-connect)
+- [How the old library assigned](#how-the-old-library-assigned)
 - [The old layout, as read from the published 2.0.4 code](#the-old-layout-as-read-from-the-published-204-code)
 - [The files](#the-files)
+- [The proof](#the-proof)
+- [Every blocker](#every-blocker)
 - [Key rules and conversion rules](#key-rules-and-conversion-rules)
 - [How a document is built](#how-a-document-is-built)
 - [What it stores and where](#what-it-stores-and-where)

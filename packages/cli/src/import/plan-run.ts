@@ -6,15 +6,18 @@ import { blockerOf } from './advice.js'
 import { convertInstance } from './convert.js'
 import { uniqueKey } from './keys.js'
 import type { Expected } from './old-live.js'
-import { notBuilt, ON_PURPOSE, plan, type Entry, type Planned, type Planning } from './plan.js'
+import {
+  notBuilt,
+  ON_PURPOSE,
+  plan,
+  type Entry,
+  type Planned,
+  type PlannedInstance,
+  type Planning,
+} from './plan.js'
 import type { OldStore } from './read-old.js'
 import type { Blocker, Report, ReportInstance } from './report.js'
 import { failureOfError, NOT_ATTEMPTED, type WriteFailure } from './write.js'
-
-export interface PlannedInstance {
-  readonly entry: Entry
-  readonly plan: Planned
-}
 
 export interface RunPlan {
   /** Folders that could not be read, as the report lists them. */

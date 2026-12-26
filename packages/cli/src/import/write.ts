@@ -2,8 +2,14 @@
 import { StartupError, StorageError } from 'openchameleon'
 import { instanceKey, type IStorageAdapter } from 'openchameleon/adapter-kit'
 import { EXIT } from '../errors.js'
-import { plan, reasonOf, type Entry, type Planned, type Planning } from './plan.js'
-import type { PlannedInstance } from './plan-run.js'
+import {
+  plan,
+  reasonOf,
+  type Entry,
+  type Planned,
+  type PlannedInstance,
+  type Planning,
+} from './plan.js'
 import type { Reason, ReportInstance, Status } from './report.js'
 import { readExisting } from './target.js'
 import { checkIds, type Check, type Checkable } from './verify.js'
