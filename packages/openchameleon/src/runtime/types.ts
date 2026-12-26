@@ -355,13 +355,16 @@ export interface ManageOptions {
 
 /** What this server holds and how old it is, for a readiness probe or an alert. */
 export interface RuntimeStatus {
-  /** A listing of the store has answered: what is served comes from it, not only your defaults. */
+  /**
+   * A listing of the store has answered, and at least one of the documents it showed is served, or it
+   * showed none. It says nothing about one particular instance: look for that one in `instances`.
+   */
   readonly ready: boolean
   /**
    * When the last refresh that fully succeeded started (ISO 8601, UTC): the data is at least that
    * new. `null` when none has yet.
    */
-  readonly lastRefreshAt: string | null
+  readonly lastGoodRefreshAt: string | null
   /** Each instance served from a document, in alphabetical order, with the SHA-256 of its bytes. */
   readonly instances: StartInfo['instances']
 }

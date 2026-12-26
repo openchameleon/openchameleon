@@ -33,7 +33,7 @@ describe('status before the first listing answers', () => {
       await a.put('paywall', first)
       a.listFault = 'unreachable'
     }, SERVE_DEFAULTS)
-    const nothing = { ready: false, lastRefreshAt: null, instances: [] }
+    const nothing = { ready: false, lastGoodRefreshAt: null, instances: [] }
     expect(h.chameleon.status()).toEqual(nothing)
     await h.chameleon
       .manage('checkout')
@@ -42,7 +42,7 @@ describe('status before the first listing answers', () => {
     h.adapter.listFault = undefined
     await h.clock.advance(INTERVAL)
     const status = h.chameleon.status()
-    expect(status).toMatchObject({ ready: true, lastRefreshAt: at(INTERVAL) })
+    expect(status).toMatchObject({ ready: true, lastGoodRefreshAt: at(INTERVAL) })
     expect(status.instances.map((i) => i.name)).toEqual(['checkout', 'paywall'])
   })
 })
@@ -50,10 +50,10 @@ describe('status before the first listing answers', () => {
 describe('status after a good start and good refreshes', () => {
   it('lists every document alphabetically with the hash of its bytes, timed by the start of the pass', async () => {
     const h = await two()
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: both })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
     expect(h.starts[0]?.instances).toEqual(both)
     await h.clock.advance(2 * INTERVAL)
-    expect(h.chameleon.status().lastRefreshAt).toBe(at(2 * INTERVAL))
+    expect(h.chameleon.status().lastGoodRefreshAt).toBe(at(2 * INTERVAL))
   })
 
   it('says when the pass started, not when it ended: a slow listing makes nothing look newer', async () => {
@@ -69,12 +69,91 @@ describe('status after a good start and good refreshes', () => {
     await h.clock.advance(20_000)
     release()
     await h.clock.advance(0)
-    expect(h.chameleon.status().lastRefreshAt).toBe(at(INTERVAL))
+    expect(h.chameleon.status().lastGoodRefreshAt).toBe(at(INTERVAL))
+  })
+
+  it('a slow first load is timed by its start, not by its end', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const h = await startHarness(
+      async (a) => {
+        await a.put('paywall', first)
+        const list = a.list.bind(a)
+        a.list = async (prefix) => {
+          await gate
+          return list(prefix)
+        }
+      },
+      {},
+      {},
+      undefined,
+      async (clock) => {
+        await clock.advance(20_000)
+        release()
+      },
+    )
+    expect(h.clock.now()).toBe(START + 20_000)
+    expect(h.chameleon.status().lastGoodRefreshAt).toBe(at(0))
   })
 
   it('a new store with no document is ready and lists nothing', async () => {
     const h = await startHarness()
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: [] })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: [] })
+  })
+})
+
+describe('ready says that the server is of use', () => {
+  const PAIR = async (a: Parameters<NonNullable<Parameters<typeof startHarness>[0]>>[0]) => {
+    await a.put('paywall', first)
+    await a.put('onboarding', other)
+  }
+
+  it('is false when the store lists documents and every read is denied', async () => {
+    const h = await startHarness(async (a) => {
+      await PAIR(a)
+      a.readFault = 'accessDenied'
+    }, SERVE_DEFAULTS)
+    expect(h.chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
+    h.adapter.readFault = undefined
+    await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status()).toMatchObject({ ready: true, instances: both })
+  })
+
+  it('is false when every document is refused', async () => {
+    const h = await startHarness(async (a) => {
+      await a.put('paywall', bytesOf('nonsense'))
+      await a.put('onboarding', bytesOf('nonsense'))
+    }, SERVE_DEFAULTS)
+    expect(h.chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
+  })
+
+  it('turns false when what is listed is replaced by documents none of which is served', async () => {
+    const h = await startHarness(async (a) => a.put('paywall', first))
+    h.adapter.remove('paywall')
+    await h.adapter.put('onboarding', bytesOf('nonsense'))
+    await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status()).toMatchObject({ ready: false, instances: [] })
+  })
+
+  it('stays true when reads start failing and the last good copies keep serving', async () => {
+    const h = await two()
+    await h.adapter.put('paywall', second)
+    await h.adapter.put('onboarding', doc({ name: 'steps-2' }))
+    h.adapter.readFault = 'accessDenied'
+    await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status()).toMatchObject({ ready: true, instances: both })
+  })
+
+  it('counts only documents the listing showed, not one this process wrote beside them', async () => {
+    const h = await startHarness(async (a) => {
+      await a.put('paywall', bytesOf('nonsense'))
+    }, SERVE_DEFAULTS)
+    await h.chameleon
+      .manage('checkout')
+      .createExperiment({ name: 'c' }, control, [slideshow], [50, 50])
+    expect(h.chameleon.status().ready).toBe(false)
+    await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status().ready).toBe(true)
   })
 })
 
@@ -87,7 +166,7 @@ describe('status never makes the data look fresher than it is', () => {
     }, SERVE_DEFAULTS)
     expect(h.chameleon.status()).toEqual({
       ready: true,
-      lastRefreshAt: null,
+      lastGoodRefreshAt: null,
       instances: [held('paywall')],
     })
   })
@@ -99,7 +178,7 @@ describe('status never makes the data look fresher than it is', () => {
     }, SERVE_DEFAULTS)
     expect(h.chameleon.status()).toEqual({
       ready: true,
-      lastRefreshAt: null,
+      lastGoodRefreshAt: null,
       instances: [held('paywall')],
     })
   })
@@ -109,7 +188,7 @@ describe('status never makes the data look fresher than it is', () => {
     h.adapter.listFault = 'unreachable'
     await h.clock.advance(12 * INTERVAL)
     expect(h.lines('CONFIG_STALE')).toHaveLength(1)
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: both })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
   })
 
   it('a refresh that read only some documents keeps the time and shows each version as served', async () => {
@@ -120,7 +199,7 @@ describe('status never makes the data look fresher than it is', () => {
     await h.clock.advance(INTERVAL)
     expect(h.chameleon.status()).toEqual({
       ready: true,
-      lastRefreshAt: at(0),
+      lastGoodRefreshAt: at(0),
       instances: [held('onboarding', other), held('paywall', second)],
     })
   })
@@ -130,7 +209,7 @@ describe('status never makes the data look fresher than it is', () => {
     await h.adapter.put('paywall', bytesOf('nonsense'))
     await h.clock.advance(INTERVAL)
     expect(h.lines('DOCUMENT_REFUSED')).toHaveLength(1)
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: both })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
   })
 
   it('a store that lists nothing while documents are held keeps the time and the versions', async () => {
@@ -139,7 +218,25 @@ describe('status never makes the data look fresher than it is', () => {
     h.adapter.remove('onboarding')
     await h.clock.advance(INTERVAL)
     expect(h.lines('STORE_EMPTY')).toHaveLength(1)
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: both })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
+  })
+
+  it('a skipped name is not listed, and that pass counts as good', async () => {
+    const h = await two()
+    const list = h.adapter.list.bind(h.adapter)
+    h.adapter.list = async (prefix) => {
+      const listed = await list(prefix)
+      if (!listed.ok) return listed
+      const entries = listed.entries.filter((entry) => entry.key !== 'onboarding.json')
+      return { ...listed, entries, skipped: ['onboarding.json'] }
+    }
+    await h.clock.advance(INTERVAL)
+    expect(h.lines('DOCUMENT_REFUSED')).toHaveLength(1)
+    expect(h.chameleon.status()).toEqual({
+      ready: true,
+      lastGoodRefreshAt: at(INTERVAL),
+      instances: [held('paywall')],
+    })
   })
 
   it('a removed document drops out, and that pass counts as good', async () => {
@@ -149,7 +246,7 @@ describe('status never makes the data look fresher than it is', () => {
     expect(h.lines('INSTANCE_REMOVED')).toHaveLength(1)
     expect(h.chameleon.status()).toEqual({
       ready: true,
-      lastRefreshAt: at(INTERVAL),
+      lastGoodRefreshAt: at(INTERVAL),
       instances: [held('paywall')],
     })
   })
@@ -161,7 +258,7 @@ describe('status after a write by this process and after close', () => {
     await h.clock.advance(10_000)
     await h.chameleon.manage('paywall').deactivateExperiment({ name: 'paywall-2026' })
     const status = h.chameleon.status()
-    expect(status.lastRefreshAt).toBe(at(0))
+    expect(status.lastGoodRefreshAt).toBe(at(0))
     expect(status.instances[1]?.configVersion).not.toBe(version(first))
     expect(status.instances[0]).toEqual(held('onboarding', other))
   })
@@ -170,7 +267,7 @@ describe('status after a write by this process and after close', () => {
     const h = await two()
     await h.chameleon.close()
     await h.clock.advance(100 * INTERVAL)
-    expect(h.chameleon.status()).toEqual({ ready: true, lastRefreshAt: at(0), instances: both })
+    expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
     await h.chameleon
       .manage('checkout')
       .createExperiment({ name: 'c' }, arm('control', 1), [arm('b', 2)], [50, 50])
