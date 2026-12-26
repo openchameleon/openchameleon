@@ -37,6 +37,9 @@
   - [Convert YAML experiment files to JSON](#convert-yaml-experiment-files-to-json)
   - [Ship a winner](#ship-a-winner)
   - [Keep one identity across login](#keep-one-identity-across-login)
+  - [Undo a change or restore a deleted file](#undo-a-change-or-restore-a-deleted-file)
+  - [Start and stop at a set time](#start-and-stop-at-a-set-time)
+  - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -320,9 +323,8 @@ serve the old configuration and some the new:
 
 The same user can flicker between the default and their arm after an activation or a deactivation,
 and can be exposed to both experiments around a swap. The assignment itself never differs between
-servers. In analysis, start the window a minute after a change, and leave out
-users whose first exposure falls inside that minute if seeing both would skew the result. After a
-deactivation or swap, exposures of the old experiment can still arrive for up to that long.
+servers. After a deactivation or swap, exposures of the old experiment can still arrive for up to that long.
+[What to leave out of the analysis](trustworthy-results.md#the-minutes-around-a-change).
 
 Each refresh makes one listing call per 1,000 keys under the prefix and downloads only files that changed.
 A bucket listing returns up to 1,000 keys per call and walks every key under the prefix, so give the
@@ -360,9 +362,10 @@ render(view.data)
 - `getVariation` is **synchronous and in memory**: no I/O, no `await`. It never returns `null` and
   never throws for anything about the data or the store.
 - **The id** is any stable string for what you are testing on, usually a user. Use a UUID. If all you
-  have is an email or other personal data, hash it in your own code first, because the id travels in
-  every exposure to your analytics:
-  `paywall.getVariation(createHash('sha256').update(email.trim().toLowerCase()).digest('hex'))`. An id
+  have is an email or other personal data, hash it in your own code first, with a secret key, because the
+  id travels in every exposure to your analytics:
+  `paywall.getVariation(createHmac('sha256', idKey).update(email.trim().toLowerCase()).digest('hex'))`
+  ([with what care](trustworthy-results.md#who-is-counted)). An id
   must be a non-empty string of at most 256 UTF-8 bytes (a safe integer is turned into its digits);
   anything else is not bucketed, the default is served and `INVALID_ID` is logged.
 - **Whoever controls the id controls the arm.** Pass an id from the authenticated session, never one the
@@ -416,7 +419,8 @@ What to know about it:
   and send it elsewhere:
 - If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
   request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
-- Delivery is at least once, not exactly once; `exposureKey` makes a duplicate harmless.
+- Nothing is retried: an event your code loses is gone, unless that user is served again. Repeats of one
+  exposure share an `exposureKey`.
 
 ```ts
 import { OpenChameleon, type ExposureEvent } from 'openchameleon'
@@ -604,13 +608,15 @@ sent in step 6 and the outcomes already in your analytics are joined on the user
 
 ```text
  onExposure events ──┐                                      per experiment, per variation:
-  (who saw which arm) ├──► your analytics, joined on id ──►  unique users exposed
+  (who got which arm) ├──► your analytics, joined on id ──►  unique users exposed
  outcome events ─────┘    (unitId = the id you passed)      unique users who then converted
  (signup, purchase, ...)
 ```
 
 Count unique users per `variation` within an `experiment`, from `unitId`, which makes repeated
-exposures harmless; `revision` says which payload version a user saw, so an analysis can start at a fix.
+exposures harmless; `revision` says which payload version a user was served, so an analysis can start at a fix.
+Before you believe the numbers, read [Results you can trust](trustworthy-results.md): check the split, and
+decide the length of the experiment before you start it.
 
 ### 9. Watch it run
 
@@ -717,23 +723,29 @@ The library stays light and keeps no per-user state, so these are left to your c
 same `exposureKey` (a JSON array of instance, experiment, variation and unit id, with no time or
 revision). Three ways to drop repeats, from the least to the most shared.
 
-**In the process.** A set of keys seen so far; bound it, because it grows with the number of users:
+**Mark a repeat after sending, not before.** The library retries nothing. A key marked before the send,
+with a send that then fails, is never sent again. Marked after, the next request of that user tries again;
+two requests that arrive while the first send is under way both send, which counting unique users absorbs.
+The request does not wait for the returned promise. To tell users of a fixed payload from the others, put
+`event.revision` in the key too.
+
+**In the process.** A set of keys sent so far; bound it, because it grows with the number of users:
 
 ```ts
-import { OpenChameleon } from 'openchameleon'
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
-declare const analytics: { track(event: string, properties: object): void }
+declare const analytics: { send(event: ExposureEvent): Promise<void> } // resolves once accepted
 
-const seen = new Set<string>()
+const sent = new Set<string>()
 
 export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
-  onExposure: (event) => {
-    if (seen.has(event.exposureKey)) return
-    if (seen.size >= 50_000) seen.clear()
-    seen.add(event.exposureKey)
-    analytics.track('exposure', event)
+  onExposure: async (event) => {
+    if (sent.has(event.exposureKey)) return
+    await analytics.send(event) // a rejection is logged as ON_EXPOSURE_FAILED, and nothing is marked
+    if (sent.size >= 50_000) sent.clear()
+    sent.add(event.exposureKey)
   },
 })
 ```
@@ -741,29 +753,32 @@ export const chameleon = await OpenChameleon.create({
 Each process records a user once, until the set is cleared, so a user served by two servers is
 recorded twice, and your analytics must count unique users anyway.
 
-**In a shared store.** `SET` only if absent, with a time to live, keyed by `exposureKey`. The first
-server to see a user records it; for the next 24 hours nobody else does:
+**In a shared store.** Look the key up, send, then store it with a time to live. Once one server has sent a
+user's event, the others do not send it again for 24 hours:
 
 ```ts
-import { OpenChameleon } from 'openchameleon'
+import { OpenChameleon, type ExposureEvent } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
-declare const analytics: { track(event: string, properties: object): void }
+declare const analytics: { send(event: ExposureEvent): Promise<void> }
 declare const redis: {
-  set(key: string, value: string, options: { NX: true; EX: number }): Promise<string | null>
+  get(key: string): Promise<string | null>
+  set(key: string, value: string, options: { EX: number }): Promise<unknown>
 }
 
 export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'acme-experiments', prefix: 'prod/' }),
   onExposure: async (event) => {
-    let first = true
+    const key = `exposure:${event.exposureKey}`
+    let done = false
     try {
-      first =
-        (await redis.set(`exposure:${event.exposureKey}`, '1', { NX: true, EX: 86_400 })) !== null
+      done = (await redis.get(key)) !== null
     } catch {
-      // the store is down: record anyway; a repeat is harmless, a lost exposure is not
+      // the store is down: send anyway; a repeat is harmless, a lost exposure is not
     }
-    if (first) analytics.track('exposure', event)
+    if (done) return
+    await analytics.send(event)
+    await redis.set(key, '1', { EX: 86_400 })
   },
 })
 ```
@@ -1104,6 +1119,160 @@ const view = paywall.getVariation(id)
 Accounts created before you adopted this, which only have an account id, keep using that id. Your
 analytics can still join the anonymous events and the account's by its own alias, but that does not
 move the arm: the arm follows the id you passed to `getVariation`.
+
+### Undo a change or restore a deleted file
+
+An instance is one file, so undoing a change means putting an earlier copy of the file back. This needs the
+bucket's [versioning](#1-create-the-bucket); without it, the only way back is a copy you took.
+
+**Before a risky change,** take that copy. The answer names the `VersionId` you would go back to:
+
+```sh
+aws s3api get-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json paywall.before.json
+```
+
+**Runbook.** `BUCKET` and `ACCOUNT_ID` are as in [step 1](#1-create-the-bucket). You need
+`s3:ListBucketVersions`, `s3:GetObjectVersion`, `s3:GetObject` and `s3:PutObject`, and no permission to delete.
+The `aws` commands here are **not run by us**: they are written from the AWS CLI's documentation, and the
+`--if-match` options need a recent AWS CLI version 2. Try them once on a test bucket before you need them.
+
+```text
+ 1 stop other changes ─► 2 list versions ─► 3 fetch one ─► 4 check it ─► 5 write it back ─► 6 confirm
+```
+
+1. **Stop other changes.** Tell the team and pause scheduled jobs. In a hurry to stop a bad experiment and the
+   file is sound? `openchameleon deactivate` is enough; you are done.
+2. **List the versions** of the file, newest first. A deleted file shows a delete marker as its latest entry:
+
+   ```sh
+   aws s3api list-object-versions --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix prod/paywall.json
+   ```
+
+3. **Fetch the last good one** into a folder of its own, with `GOOD` set to its `VersionId`:
+
+   ```sh
+   mkdir -p restore
+   aws s3api get-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --version-id "$GOOD" restore/paywall.json
+   ```
+
+4. **Check it** before anything reads it. This script opens the file as the library does, and prints what it
+   holds; a file it cannot use throws, with the reason. Run it from the folder that holds `restore/`:
+
+   ```ts
+   import { OpenChameleon, file } from 'openchameleon'
+
+   const handle = await OpenChameleon.manage('paywall', { storage: file({ dir: './restore' }) })
+   const { experiments } = await handle.readExperiments()
+   for (const experiment of experiments) {
+     console.log(experiment.name, experiment.state, experiment.splits)
+   }
+   ```
+
+   ```text
+   paywall-2026 live [ 50, 50 ]
+   ```
+
+5. **Write it back**, on the condition that nobody has written since you looked. For a file that exists:
+
+   ```sh
+   CURRENT=$(aws s3api head-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --query ETag --output text)
+   aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-match "$CURRENT"
+   ```
+
+   For a deleted file there is no ETag to name. Write it only if there is still no file:
+
+   ```sh
+   aws s3api put-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key prod/paywall.json --body restore/paywall.json --content-type application/json --if-none-match '*'
+   ```
+
+   A `PreconditionFailed` error means somebody else wrote in between: start again at step 2.
+
+6. **Confirm.** `npx openchameleon show paywall --env production` shows the experiments. Servers take the file at
+   their next refresh, within about 33 seconds by default. Each then reports, in `chameleon.status()`, a
+   `configVersion` for `paywall` equal to the SHA-256 of the file you wrote (`shasum -a 256 restore/paywall.json`).
+
+What a restore brings back and what it does not:
+
+- The whole file as it was: every experiment, its state, seed and history. Users get the arms they had then, and
+  an experiment that was live in that copy is live again at once.
+- Changes made after that version are gone from the file, history included. They remain as versions in the bucket.
+- Exposures already sent stay in your analytics. Note the times of the bad change and the restore, and
+  [leave that period out](trustworthy-results.md#the-minutes-around-a-change).
+- A version written in an earlier format than your release reads is refused (`UNKNOWN_FORMAT_VERSION`).
+
+**With the file adapter** there are no versions, so the copy is the way back:
+`cp experiments/paywall.json paywall.before.json`, and to restore, `cp paywall.before.json experiments/paywall.json`.
+We ran this against a running server: it took the restored file at its next refresh, both after a change and after
+the file had been removed, and reported the same `configVersion` as before.
+
+### Start and stop at a set time
+
+The library has no schedule of its own. Run the CLI from your scheduler. Save this as `start.sh` in the folder
+that holds `openchameleon.config.json` and the installed CLI:
+
+```sh
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+run() { npx --no-install openchameleon activate paywall paywall-2026 --env production --operator scheduler --yes; }
+run
+code=$?
+# 2 means someone else wrote at the same moment and nothing was applied: try once more
+[ "$code" -ne 2 ] || { sleep 5; run; code=$?; }
+exit "$code"
+```
+
+With cron, at 09:00 on 4 January in the machine's time zone:
+
+```text
+0 9 4 1 * /srv/experiments/start.sh >>/srv/experiments/schedule.log 2>&1
+```
+
+For the stop, make `stop.sh` the same with `deactivate` and give it its own line.
+
+- `--yes` is required: there is no terminal to ask on.
+- Create the experiment beforehand. The job only activates it.
+- The job needs the [management role](#1-create-the-bucket)'s credentials, and `npx` on its `PATH`, which is short under cron.
+- A cron line with a date runs again next year. Remove it afterwards.
+- A second run exits 1 (`INVALID_STATE`, the experiment is already live) and changes nothing. Any code but 0 should reach a person.
+- Servers follow at their next refresh, so the change is complete up to about 33 seconds later.
+
+We ran `start.sh` twice over a temporary folder standing in for the bucket (exit 0, then exit 1); we did not run it under cron.
+
+### Which arm for a list of ids
+
+For a support question, or to pick test accounts, ask `openchameleon explain` for each id. It records nothing.
+Save as `arms.sh`; it needs [`jq`](https://jqlang.org):
+
+```sh
+#!/bin/sh
+# usage: sh arms.sh <instance> <environment> < ids.txt
+# one line per id: the id, a tab, the arm ("-" when the user gets the default)
+while IFS= read -r id || [ -n "$id" ]; do
+  [ -n "$id" ] || continue
+  out=$(npx --no-install openchameleon explain "$1" --env "$2" --json -- "$id"); code=$?
+  # exit 1 is an id the library refuses; the JSON still says so
+  [ "$code" -le 1 ] || exit "$code"
+  printf '%s\t%s\n' "$id" "$(printf '%s' "$out" | jq -r '.variation // "-"')"
+done
+```
+
+```sh
+sh arms.sh paywall production < ids.txt
+```
+
+```text
+user-1	control
+user-2	control
+user-3	slideshow
+```
+
+Ids are used exactly as written, so strip Windows line endings from the file first. Each id starts a process
+that reads the instance's file again, and shows up in the machine's list of processes, so this is for tens or
+hundreds of ids. The answer is for the document as it is now, not as it was on an earlier day.
+
+For many ids, or outside Node, compute the assignment yourself from the experiment's seed and split
+(`show paywall --json`) with the [assignment specification](assignment.md), and check your code against its
+vectors. In Node, `getVariation` on a handle created without `onExposure` records nothing either.
 
 ## When something goes wrong
 

@@ -179,8 +179,8 @@ Scope, in one place:
 Out of scope, because they quote history or the wording itself: `AGENTS.md`, tests, and every document the scope
 file does not add. A mention counts
 only outside code fences (``` and ~~~), so a file tree or sample that names `onExposure` is not a description. A file that does not mention `onExposure` is never judged.
-The `EXTRA_DOCS` list at the top of the script holds documents beyond the globs; `guide/usage.md` and `guide/migrating-from-aws-chameleon.md` are listed
-there. A document or pattern the scope file names that is not tracked is a `scope error`.
+The `EXTRA_DOCS` list at the top of the script holds documents beyond the globs; `guide/usage.md`, `guide/trustworthy-results.md` and
+`guide/migrating-from-aws-chameleon.md` are listed there. A document or pattern the scope file names that is not tracked is a `scope error`.
 
 Output: `<file>: mentions onExposure without the agreed sentence` (or `the onExposure doc comment lacks the
 agreed sentence`) per failure, then a summary; `FAILED` and exit 1 on any, `OK` and exit 0 otherwise. Fewer
@@ -474,8 +474,8 @@ Example: `python3 scripts/checks/leaks.py ./release` over the three tarballs pri
 
 An example that does not compile is worse than none. The check takes every fenced `ts`, `tsx`,
 `mts`, `cts` or `typescript` block from the documents listed at the top of the script (today the
-root `README.md`, each `packages/<pkg>/README.md`, and the four entries of `EXTRA_DOCS`:
-`guide/usage.md`, `guide/migrating-from-aws-chameleon.md`, the storage README, `packages/openchameleon/src/storage/README.md`, and
+root `README.md`, each `packages/<pkg>/README.md`, and the five entries of `EXTRA_DOCS`:
+`guide/usage.md`, `guide/trustworthy-results.md`, `guide/migrating-from-aws-chameleon.md`, the storage README, `packages/openchameleon/src/storage/README.md`, and
 `packages/s3/src/README.md`) and type-checks each as a consumer would. The other `src/**` READMEs are outside its list. The storage
 README's `ts` blocks are type-checked here, and its two adapter sketches are also run against the
 conformance suite by a vitest test (`packages/openchameleon/tests/storage/readme-sketches.test.ts`),
