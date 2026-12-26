@@ -2,8 +2,7 @@
 
 What runs on every pull request and every push to `main`, where it runs, and how to change it.
 
-**Status:** `ci.yml` and `pr-text.yml` implemented (the `platforms`, `s3 conformance` and Node 22.0.0 checks have not
-run yet); `codeql.yml` and `release.yml` written and linted with actionlint;
+**Status:** `ci.yml` and `pr-text.yml` implemented; `codeql.yml` and `release.yml` written and linted with actionlint;
 Living. **Scope:** `.github/workflows/`, the runners it uses, the gates it runs, the pull request text check, the
 code-scanning workflow and the release workflow.
 
@@ -165,9 +164,9 @@ every text file out with LF, so a Windows checkout holds the same bytes.
 
 On Windows 12 tests are skipped by a condition stated in the two test files: those that make a symbolic link, which can
 need a privilege there, and those that take away a POSIX permission, which Windows does not have. The test runner prints
-the count. The file adapter is documented for POSIX file systems only
-([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)): a failure of its other tests on
-Windows is a fact about the library there, not a reason to skip the test quietly.
+the count. The file adapter is documented to work on Windows
+([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so a failure of its other tests there
+is a fault in the library, not a reason to skip the test quietly.
 
 | A failure in                | Meaning                                                                                  |
 | --------------------------- | ---------------------------------------------------------------------------------------- |

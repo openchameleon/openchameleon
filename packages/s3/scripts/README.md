@@ -1,6 +1,6 @@
 # packages/s3/scripts
 
-Status: implemented; not yet run against MinIO.
+Status: implemented; run against MinIO by CI on every pull request.
 
 The scripts someone runs for the S3 adapter. One lives here: `minio-conformance.mjs`, which runs the
 adapter conformance suite and the stale-write probe against a real S3-compatible store, a throwaway
@@ -56,7 +56,7 @@ cannot be pulled without a login. It is pinned by digest, which holds MinIO `REL
 pullable; if this one stops resolving, pin the current one in the script and run it again. To use another
 image, set `MINIO_IMAGE`.
 
-A sound run ends like this (expected, from the script; the release line is what the image reports):
+A sound run ends like this (measured in CI on 2026-12-26):
 
 ```text
 26 of 26 checks passed
@@ -100,7 +100,6 @@ behaves. Run it before relying on a change to the adapter or to the MinIO image.
 
 ### What has been run
 
-As of 2026-12-25 the script has been tried only against a stand-in for `docker` and an in-memory store,
-which shows its own logic: the retry, the report, and that both an adapter without its condition and a store
-that ignores it turn the run red. The pinned digest was resolved from the registry and its MinIO release read
-from the image's package list, without running the image.
+The first run against a real MinIO was on 2026-12-26, in CI on Linux, with the pinned image: all 26 checks passed, and
+the control's six checks failed as they must. The job took 27 seconds. The retry, and a store that ignores the
+condition, were tried against a stand-in for `docker` and an in-memory store.

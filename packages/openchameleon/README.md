@@ -383,8 +383,8 @@ live.state // 'live'
 ## The file adapter: `file()`
 
 `file({ dir })` is a storage adapter over one folder: each instance document is `<dir>/<name>.json`.
-It is for local development, tests and a document shipped with a deploy, on one machine on a POSIX
-file system. It is not for several servers: it relies on the operating system letting one process
+It is for local development, tests and a document shipped with a deploy, on one machine: Linux, macOS
+or Windows. It is not for several servers: it relies on the operating system letting one process
 create a file exclusively, which is not reliable on network file systems such as NFS. For anything
 shared between machines use a bucket.
 

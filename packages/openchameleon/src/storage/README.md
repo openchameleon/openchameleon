@@ -342,9 +342,10 @@ a method. A body the store refuses for its size is `tooLarge`, as the rule for `
 
 `file({ dir })`, exported from the main `openchameleon` entry, is an adapter over one folder: each
 instance document is `<dir>/<name>.json`. It is for local development, tests, and a document shipped
-with a deploy. It is **one machine only**, on POSIX file systems (Windows is not claimed): it relies on the operating system letting exactly one
+with a deploy. It is **one machine only**, on Linux, macOS or Windows: it relies on the operating system letting exactly one
 process create a file exclusively, and that is not reliable on network file systems such as NFS. For
-anything shared between machines use a bucket.
+anything shared between machines use a bucket. CI runs its tests on all three; those about symbolic links and
+permission bits run on Linux and macOS only.
 
 ```ts
 import { file } from 'openchameleon'
