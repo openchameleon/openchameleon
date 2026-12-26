@@ -56,6 +56,7 @@ library for engineers: experiments are defined, assigned and changed from server
 | [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The migration guide from `aws-chameleon`: every call, the stored ids, the experiments and the rollout               |
 | [`guide/api-reference.md`](guide/api-reference.md)                               | The API reference: every export, option, command, exit code, error code and log code, linked to the package READMEs |
 | [`guide/assignment.md`](guide/assignment.md)                                     | How an id becomes a variation, specified for a port to another language, with its conformance vectors               |
+| [`guide/limits-and-scale.md`](guide/limits-and-scale.md)                         | What grows with traffic and fleet size, the measured speed and memory, and the cost of the bucket requests          |
 | [`guide/README.md`](guide/README.md)                                             | The index of the guides                                                                                             |
 | [`ROADMAP.md`](ROADMAP.md)                                                       | What the first release holds, what comes next, and how releases work                                                |
 | [`RELEASING.md`](RELEASING.md)                                                   | How a release is cut: the version bump, the tag, the approval and the one-time setup                                |

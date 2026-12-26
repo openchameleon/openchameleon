@@ -77,7 +77,6 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "vectors:write": "OPENCHAMELEON_WRITE_VECTORS=1 vitest run tests/conformance/conformance.test.ts",
-    "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept"
+    "vectors:write": "OPENCHAMELEON_WRITE_VECTORS=1 vitest run tests/conformance/conformance.test.ts"
   }
 }

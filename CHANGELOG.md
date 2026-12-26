@@ -21,7 +21,12 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Added
 
+- A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
+
+### Performance
+
+- **`getVariation` is several times faster** for a live experiment (715,000 to 2.4 million calls a second on one Apple M3 Pro core, exposure callback included). Assignments, payloads and exposure events are the same. Two things to know: calls that serve one arm in one language now return the same frozen result object, so do not use the object's identity to tell calls apart; and an id string of more than 256 characters is refused as `TOO_LONG` without being scanned, so `assign` reports that reason even when the string also holds a lone surrogate.
 
 ### Fixed
 

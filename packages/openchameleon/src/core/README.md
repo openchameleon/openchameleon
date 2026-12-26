@@ -35,8 +35,9 @@ src/core/
 ├── types.ts    shared types: VariationKey, SplitRange, SplitTable
 ├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges,
 │               resolveVariation, assertValidSplitTable
-├── hash.ts     murmur3_32: MurmurHash3 x86 32-bit over bytes
-├── bucket.ts   normalizeId, bucketFor: from an id and a seed to a bucket
+├── hash.ts     murmur3_32 over bytes, murmur3_32Ascii over an ASCII string
+├── bucket.ts   normalizeId, bucketFor, placeId: from an id and a seed to a bucket
+├── exposure-key.ts  exposureKeyPrefix, exposureKey: the text that is the same for every repeat
 ├── assign.ts   assign: from an id and an experiment to an arm, unassigned or invalid
 ├── names.ts    the name grammar, label and locale-tag checks
 ├── json.ts     freezeJson and stringifyJson: iterative checked copy and compact writer for JSON
@@ -130,6 +131,20 @@ same seed and id give the same bucket in every process, on every machine, foreve
                 bucket in [0, 10000)
 ```
 
+`placeId(seed, id)` runs those steps once and gives the hashed string with its bucket; `assign` and
+the request path both use it. An ASCII string (or a safe integer's digits) of 1 to 256 characters
+passes the id rule by itself and its character codes are its UTF-8 bytes, so it takes one pass that
+encodes and allocates nothing for the hash:
+
+```
+ id ── ASCII, 1 to 256 units? ── yes ─► murmur3_32Ascii(text, seed) ─► scale
+        │ no, or another character met part way (-1)
+        ▼
+        normalizeId ─► TextEncoder ─► murmur3_32(bytes, seed) ─► scale        the definition of the rule
+```
+
+Property tests hold the two paths equal for ASCII, mixed and non-ASCII ids of 1 to 300 units.
+
 Worked example (derived: computed by this code). Seed 2903771455:
 
 | id          | digest (unsigned)         | bucket |
@@ -157,7 +172,9 @@ the request path is refused quietly and the caller decides what to serve and log
 - A string with a lone UTF-16 surrogate is refused (`NOT_WELL_FORMED`): it has no UTF-8 form, so two
   implementations could not agree on its bytes. A correctly paired surrogate, such as an emoji, is
   fine.
-- An id longer than 256 UTF-8 bytes (not characters) is refused (`TOO_LONG`).
+- An id longer than 256 UTF-8 bytes (not characters) is refused (`TOO_LONG`). A string of more than
+  256 UTF-16 units is over that in bytes, so it is refused without being scanned, as `TOO_LONG` even
+  if it also holds a lone surrogate.
 
 ### The seed
 
@@ -186,9 +203,8 @@ the public call is `getVariation`.
 ```
  id (unknown)                          experiment { seed, algorithmVersion, table }
    │
-   ▼ normalizeId ── refused ──► { kind: 'invalid', reason }
-   │ ok
-   ▼ bucketFor(seed, id)  =  floor(murmur3_32(id, seed) × 10,000 / 2^32)
+   ▼ placeId(seed, id) ── refused ──► { kind: 'invalid', reason }
+   │ ok: bucket = floor(murmur3_32(id, seed) × 10,000 / 2^32)
    │
    ▼ resolveVariation(table, bucket)   first range containing the bucket
    ├── a range ───► { kind: 'assigned', variation, bucket }

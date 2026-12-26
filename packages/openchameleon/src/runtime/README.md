@@ -20,7 +20,7 @@ src/runtime/
 ├── runtime.ts     Runtime: start (create), refresh loop, getInstance, manage, getAllInstances, getActiveInstances, close
 ├── serve.ts       getVariation's request path: id, assignment, locale, force; the one point that records an exposure
 ├── exposure.ts    the onExposure sink: builds the event, calls the function, contains every failure
-├── snapshot.ts    the snapshot types, and compileInstance: payload checks and locale merging per instance
+├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
 ├── management.ts  Management: the management calls (read, apply, compare-and-set write); openManagement, the static manage
 ├── experiment.ts  toExperiment: a stored experiment and its replayed view as the result a management call returns
@@ -253,8 +253,24 @@ accepted: the failing document keeps its last good copy, and the refresh counts 
 `Snapshot` is `{ entries, views }`, replaced whole. `entries` holds each instance's document without
 its archived experiments, with its store version and its `configVersion` (SHA-256 of the bytes). A
 `views` entry exists for each instance a caller has registered with `getInstance`: an `InstanceView`
-with every experiment ready to serve (`servable`, the control and variation arms, each locale's merged
-payload under its canonical tag, and the split `table` `assign` reads, built once) and `active`, the live experiment. `RuntimeInstance.view()` returns
+with every experiment ready to serve (`servable` and its arms) and `active`, the live experiment.
+
+What depends only on the document is made here, once, so a request does not make it again:
+
+```
+ per arm (control first)
+   end             the bucket the arm's range ends before
+   served          frozen { data, variation, experiment } with the base payload
+   locales         canonical tag ─► merged payload
+   servedLocales   canonical tag ─► frozen result with that payload (the base result when the
+                                    overlay changes nothing)
+   keyPrefix       '["instance","experiment","variation",'
+```
+
+A result says nothing about an id, so every call that serves an arm in a language returns the same
+frozen object. Results and locale maps point at the payloads and copy none, and nothing is kept per
+id. The number of results is the number of arms times their locales, which the document's limits
+bound. `RuntimeInstance.view()` returns
 the current view; an instance with no document returns a view with no experiments, and the default is
 on the instance (`instance.default`, deep-frozen).
 
@@ -401,13 +417,13 @@ does not resolve.
    ├─ a live, servable experiment? ── no ─► id valid? ── no ─► log INVALID_ID
    │                                                    └──────► default, variation null, experiment null
    │ yes
-   ├─ assign(id, seed, algorithm version, split table)
+   ├─ placeId(seed, id): the id rule and the bucket, once
    │     invalid ─► log INVALID_ID ─► default, nulls
    │     unassigned (no range holds the bucket) ─► default, nulls
-   │     assigned to arm A ─► the one place an assignment is made
-   │                           ─► pick the locale payload of A ─► { data, variation, experiment }
+   │     assigned to the first arm whose end is above the bucket ─► the one place an assignment is made
+   │                           ─► the arm's prepared result for the locale ─► exposure ─► return it
    ▼
- pick the locale payload: canonical request tag exact ─► language alone ─► the arm's base payload
+ pick by locale: canonical request tag exact ─► language alone ─► the arm's base
 ```
 
 What each case returns and logs:
@@ -469,27 +485,36 @@ from the refresh path stay synchronous.
  returns the default            ··· later, same tick ···►   INVALID_ID reaches logger and onError
 ```
 
-**Measured** (not a gate; `pnpm --filter openchameleon bench` repeats it; best of five rounds of
-200,000 calls after a warm-up, a warm snapshot with one live experiment of two arms and an `es-MX`
-overlay, and an `onExposure` that does nothing; Apple M3 Pro, Node 24.22.1, 2026-11-26; two runs
-gave 809,000 and 808,000 for the first row; the fake clock never moves, so every exposure reuses
-the cached timestamp):
+### What a call costs
 
-| Call                                 | Operations per second |
-| ------------------------------------ | --------------------: |
-| live experiment, no locale           |               809,000 |
-| live experiment, `locale: 'es-MX'`   |               315,000 |
-| invalid id (the log is rate-limited) |             5,050,000 |
-| forced view                          |            18,200,000 |
+The same path, before and after it was prepared ahead. The parts are **modelled** outside the library
+(each part timed on its own, Apple M3 Pro, in nanoseconds), so they show where the time went and do
+not add up to the measured totals:
 
-A locale adds about 2 microseconds per call (derived from the table); the likely cause is
-`Intl.getCanonicalLocales` running on every call, which was not profiled. Recording an exposure costs about 0.4 microseconds per assigning call with the timestamp cached
-(derived: 1,240,000 ops/s before it existed, 809,000 now). Before the one-entry timestamp cache and
-the per-instance context, the same row measured 530,000 (an earlier run, measured), so a call whose
-clock has moved since the last one pays about 1.1 microseconds (inferred from that run, not
-re-measured; building the ISO string alone was timed at about 590 ns, measured). The invalid-id
-and forced rows are within run-to-run noise of the figures before exposure existed (5,080,000 and
-16,000,000), once the serve context is built once per instance and not on every call.
+```
+                                      before                          after
+ check the id                   314, and again for the exposure  ┐
+ encode and hash                265                              ┘ 79, one pass for an ASCII id
+ pick the arm, build the result  35                                7, prepared
+ build the exposure event       155, mostly the key's JSON        57, prepared key prefix
+```
+
+**Measured** on the library, one core, 250 instances of one live experiment, 36-character ids and an
+`onExposure` that only counts (Apple M3 Pro, Node 24.22.3, 2026-12-25; best of three runs of the best
+of three rounds), each step added to the one before:
+
+| Step                                                   | Calls per second | Nanoseconds per call (derived) |
+| ------------------------------------------------------ | ---------------: | -----------------------------: |
+| before                                                 |          715,000 |                          1,399 |
+| id checked once, long ids refused before the scan      |          908,000 |                          1,101 |
+| ASCII id checked, hashed and bucketed in one pass      |        1,777,000 |                            563 |
+| arm ends and frozen results prepared with the snapshot |        1,929,000 |                            519 |
+| exposure key prefix prepared                           |        2,457,000 |                            407 |
+
+The other kinds of call, on 1 and 250 instances, are in the
+[package README](../../README.md#how-fast-it-is), which `pnpm bench` writes. A locale is the slowest
+case: canonicalizing the requested tag costs more than the rest of the call (likely
+`Intl.getCanonicalLocales`, not profiled).
 
 ## Exposure
 
@@ -533,6 +558,10 @@ The event has eleven fields and nothing else (never the payload, the locale or a
 of one exposure, with no revision, `configVersion` or time, so a payload fix is not a new exposure.
 The event plus the document at its `configVersion` reproduces the assignment. The object is fresh on
 every call and is not frozen, so a sink that adds a field to it (an SDK often does) does not fail.
+
+The text before the id is written once per arm; the id is added between quotes when it needs no
+escaping, and through `JSON.stringify` when it holds a quote, a backslash, a control character or a
+surrogate. Either way the key is byte for byte that `JSON.stringify` of the four parts.
 
 **Failures.** A synchronous throw is caught. A returned promise (any thenable) gets a rejection handler
 and nothing is held afterwards, including a thenable whose `then` throws, one whose `then` returns a
@@ -719,7 +748,7 @@ refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVER
   in the stored document, servable or not.
 - **`validate` differing between two `getInstance` calls** is not a mismatch: the first one stays.
 - **After `close`**, `getInstance`, `getVariation` and the listings keep working on the last snapshot.
-- **`getVariation` result**: a frozen object `{ data, variation, experiment }`, plus `forced: true` only
+- **`getVariation` result**: a frozen object, shared between calls that get the same answer from an arm, `{ data, variation, experiment }`, plus `forced: true` only
   on a forced view (the key is absent otherwise); `data` is typed `DeepReadonly` of the default.
 - **A request-path line is delivered in a microtask**, with the rate limit decided at once, so a muted line is dropped before the microtask is scheduled.
 - **A force ignores the id**; a locale still applies to it.

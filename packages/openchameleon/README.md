@@ -225,6 +225,35 @@ view.forced // true on a QA override; absent otherwise
   with code `FORCE_UNRESOLVED` when the experiment is not on the instance (an archived one is not
   held), has no such variation, or cannot be served on this server because a payload failed its check.
 
+### How fast it is
+
+`getVariation` reads memory only, so its cost is CPU time. These figures come from `pnpm bench`; they
+are a measurement on one machine, not a promise, and the default object, the payloads and the id
+lengths are the bench's own (payloads of 40 items, 36-character ids). What grows with traffic and what
+it costs is in [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md).
+
+<!-- bench:begin (written by scripts/bench.mjs) -->
+
+Measured on 2026-12-26 at commit `239d333`, Node 24.22.3, Apple M3 Pro, one core, in memory.
+
+| `getVariation` calls per second | 1 instance | 250 instances |
+| ------------------------------- | ---------: | ------------: |
+| a live experiment               |  4,117,763 |     2,862,589 |
+| with a locale                   |    450,769 |       419,858 |
+| an id that is not ASCII         |  1,145,611 |       973,475 |
+| no `onExposure`                 |  6,326,756 |     4,236,872 |
+| no live experiment              |  2,599,826 |     2,306,949 |
+| an invalid id                   |  4,351,005 |     2,893,544 |
+| a forced view                   | 12,987,669 |     5,470,156 |
+
+| With 250 instances                    | Measured |
+| ------------------------------------- | -------: |
+| Start: `create()` over a local folder |    72 ms |
+| One refresh with nothing changed      |  37.1 ms |
+| Heap held per instance                |    41 KB |
+
+<!-- bench:end -->
+
 ## Exposure: `onExposure`
 
 `onExposure` is called when a user is put in a variation and shown it. Send it to your analytics; the
