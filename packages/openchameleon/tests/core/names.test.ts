@@ -82,9 +82,18 @@ describe('canonicalLocale', () => {
     expect(canonicalLocale('zh-Hant-TW')).toBe('zh-Hant-TW')
   })
 
-  it.each(['', 'es_MX', 'e', 'es-', '123', 'es MX'])('refuses the ill-formed tag %j', (tag) => {
-    expect(canonicalLocale(tag)).toBeNull()
+  it('reads an underscore as a hyphen', () => {
+    expect(canonicalLocale('es_MX')).toBe('es-MX')
+    expect(canonicalLocale('en_us')).toBe('en-US')
+    expect(canonicalLocale('zh_Hant_TW')).toBe('zh-Hant-TW')
   })
+
+  it.each(['', 'es__MX', 'es_', '_es', 'en_US.UTF-8', 'e', 'es-', '123', 'es MX'])(
+    'refuses the ill-formed tag %j',
+    (tag) => {
+      expect(canonicalLocale(tag)).toBeNull()
+    },
+  )
 
   it('refuses a non-string', () => {
     expect(canonicalLocale(undefined)).toBeNull()

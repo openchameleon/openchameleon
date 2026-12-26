@@ -291,6 +291,18 @@ describe('locales', () => {
     expect(await layoutFor('ES-mx')).toBe('clasico-mx')
   })
 
+  it('reads an underscore in the request and in a stored tag as a hyphen', async () => {
+    expect(await layoutFor('es_MX')).toBe('clasico-mx')
+    expect(await layoutFor('es_AR')).toBe('clasico')
+    const { instance } = await paywall({
+      only: true,
+      control: arm('control', classic, { en_US: { layout: 'underscored' } }),
+      variations: [arm('slideshow', slideshow, { en_US: { layout: 'underscored-too' } })],
+    })
+    const served = instance.getVariation(idIn('control'), { locale: 'en-US' })
+    expect((served.data as { layout: string }).layout).toBe('underscored')
+  })
+
   it('falls back to the language alone, then to the base payload', async () => {
     expect(await layoutFor('es-AR')).toBe('clasico')
     expect(await layoutFor('es')).toBe('clasico')

@@ -208,7 +208,7 @@ view.forced // true on a QA override; absent otherwise
 - **Assignment** is a pure function of the id, the experiment's seed and the split table, so a user
   keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
   arm. [Why every experiment has its own seed](../../guide/usage.md#why-every-experiment-has-its-own-seed).
-- **`locale`** is a tag such as `es-MX`. The payload is matched on the canonical tag, then on the
+- **`locale`** is a tag such as `es-MX` (`es_MX` is read the same). The payload is matched on the canonical tag, then on the
   language alone (`es`), then falls back to the arm's base payload. An absent, `null`, ill-formed or
   over-long locale (more than 35 characters, the practical limit of a tag) means no locale, with no
   error and no log line.

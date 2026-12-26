@@ -363,8 +363,9 @@ turns a safe integer into its decimal digits first).
 
 **Locales.** An absent locale, `null`, a non-string or an ill-formed tag means no locale, with no log
 line (there is no log code for it, and a request's locale is not a stored value). Otherwise the tag is
-put in canonical form with `Intl.getCanonicalLocales`, the form the merged overlays are keyed by, and
-matched in this order:
+put in canonical form (`_` read as `-`, then `Intl.getCanonicalLocales`), the form the merged overlays
+are keyed by, and matched in this order. Stored tags are read the same way, so `en_US` in a request or in
+a document is `en-US`:
 
 ```
  stored overlays on both arms: es-MX, es, fr

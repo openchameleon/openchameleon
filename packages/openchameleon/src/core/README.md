@@ -273,7 +273,7 @@ and to the refresh log line later; those are later items.
 | `name`                | an experiment name, a variation name (control included) or `continueFrom` does not match `^[a-z0-9][a-z0-9_-]{0,63}$`                                                                                                                                                                                                   | `INVALID_NAME`            |
 | `label`               | a label has a control character (U+0000 to U+001F, U+007F, U+0080 to U+009F); the empty label is allowed                                                                                                                                                                                                                | `INVALID_NAME`            |
 | `unit`, `operator`    | not a non-empty string without control characters                                                                                                                                                                                                                                                                       | `INVALID_NAME`            |
-| `locale`              | a locale tag is not well-formed (`Intl.getCanonicalLocales` throws or does not return exactly one tag), or two tags of one arm are the same tag canonically (`es-mx` and `es-MX`)                                                                                                                                       | `INVALID_NAME`            |
+| `locale`              | a locale tag is not well-formed (with `_` read as `-`, `Intl.getCanonicalLocales` throws or does not return exactly one tag), or two tags of one arm are the same tag canonically (`es-mx`, `es_MX` and `es-MX`)                                                                                                        | `INVALID_NAME`            |
 | `duplicateExperiment` | two experiments share a name                                                                                                                                                                                                                                                                                            | `EXPERIMENT_EXISTS`       |
 | `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                              | `INVALID_NAME`            |
 | `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                               | `RangeError`              |
@@ -316,7 +316,7 @@ document with a newer library's extra fields loses them.
 
 `names.ts` exports the checks the rest of the library reuses: `isValidName` and `assertValidName`
 (throws `INVALID_NAME` without the value), `isTextWithoutControls`, `isNonEmptyText` and
-`canonicalLocale`. Instance names are not in the document; adapters use `isValidName` for them.
+`canonicalLocale`, which reads an underscore as a hyphen, so `en_US` is the tag `en-US`. Instance names are not in the document; adapters use `isValidName` for them.
 
 ## The lifecycle
 

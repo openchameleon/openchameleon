@@ -125,7 +125,7 @@ Detail: [Serve a user](../packages/openchameleon/README.md#serve-a-user-getvaria
 | `getInstance`  | `default`  | `T`                                         | required | the payload served when no experiment is live; its shape is the shape every stored payload must have                                                          |
 | `getInstance`  | `validate` | `(payload: unknown) => payload is T`        | none     | your own check in place of the shape check; it must return exactly `true` for an acceptable payload, the default must pass it, and throwing counts as failing |
 | `getVariation` | `id`       | `string` or `number` (the first argument)   | required | the unit's id; one that cannot be bucketed serves the default and logs `INVALID_ID`                                                                           |
-| `getVariation` | `locale`   | `string`, `null` or absent                  | none     | a locale tag such as `es-MX`; a tag longer than 35 characters is treated as no locale                                                                         |
+| `getVariation` | `locale`   | `string`, `null` or absent                  | none     | a locale tag such as `es-MX` (`es_MX` is read the same); a tag longer than 35 characters is treated as no locale                                              |
 | `getVariation` | `force`    | `{ experiment: string, variation: string }` | none     | a QA override: serve this variation of this experiment, in any state a server holds; never an exposure                                                        |
 
 ### Management calls

@@ -530,13 +530,13 @@ describe('locale tags', () => {
     ])
   })
 
-  it.each(['', 'es_MX', 'e', 'es-', '123', 'es MX'])('refuses the ill-formed tag %j', (tag) => {
+  it.each(['', 'es__MX', 'e', 'es-', '123', 'es MX'])('refuses the ill-formed tag %j', (tag) => {
     expectRefused(withLocales({ [tag]: {} }), 'locale', 'experiments[0].control.locales')
   })
 
   it('refuses ill-formed tags on a variation too', () => {
     expectRefused(
-      withExperiment((e) => (e.variations[0].locales = { es_MX: {} })),
+      withExperiment((e) => (e.variations[0].locales = { es__MX: {} })),
       'locale',
       'experiments[0].variations[0].locales',
     )
@@ -1119,7 +1119,7 @@ describe('serializeDocument: the exact bytes', () => {
     }
     expect(code(withExperiment((e) => (e.name = '../x')))).toBe('INVALID_NAME')
     expect(code(withExperiment((e) => (e.label = '\u0000')))).toBe('INVALID_NAME')
-    expect(code(withExperiment((e) => (e.control.locales = { es_MX: {} })))).toBe('INVALID_NAME')
+    expect(code(withExperiment((e) => (e.control.locales = { es__MX: {} })))).toBe('INVALID_NAME')
     expect(code(withExperiment((e) => (e.control.data = () => 1)))).toBe('INVALID_PAYLOAD')
     expect(code(withExperiment((e) => (e.splits = [1, 2])))).toBe('INVALID_SPLIT_TABLE')
     const dup = baseDoc()
