@@ -9,10 +9,10 @@
 > release. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
-> **Status:** `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` 0.2.0 are on npm, but **this
-> guide needs the release after 0.2.0, which is not published yet.** It describes the code on `main`. The
-> 0.2.0 import does not bring a live experiment over live, so check `openchameleon --version` before you
-> plan the day.
+> **Status:** release 0.2.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **This
+> guide describes `main`, which is ahead of release 0.2.0, and the one-day move needs a release newer than it:**
+> the 0.2.0 import does not bring a live experiment over live. Check `openchameleon --version` before you plan the
+> day.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
 > `@openchameleon/s3` or `@openchameleon/cli` on `main`; where it says "run", it was also executed
 > against the built packages with the file adapter. What `aws-chameleon` does is read in the source of
