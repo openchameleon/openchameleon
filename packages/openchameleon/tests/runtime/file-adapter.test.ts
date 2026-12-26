@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serializeDocument } from '@/core/document.js'
 import { Runtime } from '@/runtime/runtime.js'
 import { file } from '@/storage/file-adapter.js'
+import { canLink } from '../helpers/links.js'
 import { arm, doc, FakeClock } from '../helpers/runtime-kit.js'
 
-// Making a symbolic link on Windows can need a privilege, so a test that makes one is skipped there.
-const itWithLinks = it.skipIf(process.platform === 'win32')
+const itWithLinks = it.skipIf(!canLink)
 
 const folders: string[] = []
 afterEach(async () => {

@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { probeKey } from '@/storage/adapter-kit.js'
 import { file } from '@/storage/file-adapter.js'
 import { conformanceChecks, probeStaleWrite } from '@/testing/index.js'
+import { canLink } from '../helpers/links.js'
 
 // Lets a test make `lstat` report a stale answer for one path, as if the file changed after it.
 const staleLstat = vi.hoisted(() => ({
@@ -37,17 +38,22 @@ const staleLstat = vi.hoisted(() => ({
   afterStat: null as { path: string; run: () => Promise<void> } | null,
   // Runs once, right after the next rename away from `from` completes.
   afterRename: null as { from: string; run: () => Promise<void> } | null,
-  // Makes the next `times` renames onto `to` fail with this code, as Windows does while a process has
-  // `to` open. `tries` counts the renames onto `to`.
-  renameFails: null as { to: string; code: string; times: number; tries: number } | null,
+  // Refuses the next `times` calls of one kind on `path` with this code, as Windows does for a moment.
+  // For a rename `path` is the new name; `create` is an exclusive open and `open` any other.
+  refused: null as { call: string; path: string; code: string; times: number } | null,
+  // Makes `lstat` of `path` report another device than the handle of the file has.
+  device: null as { path: string; dev: bigint } | null,
   // Makes every `link` fail with this code, as on a filesystem without hard links.
   linkFails: null as string | null,
-  // Makes the next `times` exclusive creates (`O_EXCL`) of `path` fail with this code, the folder staying
-  // writable.
-  exclusiveCreateFails: null as { path: string; code: string; times: number } | null,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof RealFsPromises>()
+  const refuse = (call: string, path: string): void => {
+    const { refused } = staleLstat
+    if (refused?.call !== call || refused.path !== path || refused.times === 0) return
+    refused.times -= 1
+    throw Object.assign(new Error(`${call} refused`), { code: refused.code })
+  }
   return {
     ...real,
     readdir: (async (path: string, ...rest: unknown[]) => {
@@ -76,13 +82,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return answer
     }) as typeof real.stat,
     rename: (async (from: string, to: string) => {
-      const refused = staleLstat.renameFails
-      if (refused?.to === to) {
-        refused.tries += 1
-        if (refused.tries <= refused.times) {
-          throw Object.assign(new Error('rename refused'), { code: refused.code })
-        }
-      }
+      refuse('rename', to)
       await real.rename(from, to)
       const hook = staleLstat.afterRename
       if (hook?.from === from) {
@@ -98,28 +98,27 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof real.link,
     open: (async (path: string, ...rest: unknown[]) => {
       if (staleLstat.replaced?.path === path) staleLstat.replaced.opens += 1
-      const refused = staleLstat.exclusiveCreateFails
       const flags = rest[0]
-      if (
-        refused?.path === path &&
-        typeof flags === 'number' &&
-        (flags & real.constants.O_EXCL) !== 0 &&
-        refused.times > 0
-      ) {
-        refused.times -= 1
-        throw Object.assign(new Error('create refused'), { code: refused.code })
-      }
+      const exclusive = typeof flags === 'number' && (flags & real.constants.O_EXCL) !== 0
+      refuse(exclusive ? 'create' : 'open', path)
       return (real.open as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
     }) as typeof real.open,
     lstat: (async (path: string, ...rest: unknown[]) => {
       const answer =
         staleLstat.paths.get(path) ??
         (await (real.lstat as (...args: unknown[]) => Promise<RealFs.Stats>)(path, ...rest))
+      if (staleLstat.device?.path === path) {
+        return Object.assign(Object.create(answer), { dev: staleLstat.device.dev })
+      }
       const swap = staleLstat.replaced
       return swap?.path === path && swap.opens >= 1 && swap.opens <= swap.wrongFor
         ? Object.assign(Object.create(answer), { ino: BigInt(answer.ino) + 1n })
         : answer
     }) as typeof real.lstat,
+    unlink: (async (path: string) => {
+      refuse('unlink', path)
+      await real.unlink(path)
+    }) as typeof real.unlink,
   }
 })
 
@@ -143,11 +142,11 @@ async function stale(path: string, size: number, like: string = path): Promise<v
 const encoder = new TextEncoder()
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
-// Windows has no POSIX permission bits, and making a symbolic link there can need a privilege. A test
-// that depends on either is declared with one of these, so it is skipped there and counted as skipped.
-// Root reads a file whatever its bits say.
-const itWithLinks = it.skipIf(process.platform === 'win32')
+// Windows has no POSIX permission bits and no /dev/null, and root reads a file whatever its bits say. A
+// test that depends on them is declared with one of these, so it is skipped there and counted as skipped.
 const itWithPermissions = it.skipIf(process.platform === 'win32' || isRoot)
+const itWithDevices = it.skipIf(process.platform === 'win32')
+const itWithLinks = it.skipIf(!canLink)
 
 const folders: string[] = []
 async function tempDir(): Promise<string> {
@@ -160,11 +159,11 @@ afterEach(async () => {
   staleLstat.noFollowOff = false
   staleLstat.direntFiles.clear()
   staleLstat.replaced = null
-  staleLstat.renameFails = null
+  staleLstat.refused = null
+  staleLstat.device = null
   staleLstat.afterStat = null
   staleLstat.afterRename = null
   staleLstat.linkFails = null
-  staleLstat.exclusiveCreateFails = null
   for (const dir of folders.splice(0)) {
     await chmod(dir, 0o755).catch(() => undefined)
     await rm(dir, { recursive: true, force: true })
@@ -483,7 +482,7 @@ describe('a file that changes after the listing looked at it', () => {
       })
     },
   )
-  itWithLinks('does not hash or serve a file swapped for a device after the check', async () => {
+  itWithDevices('does not hash or serve a file swapped for a device after the check', async () => {
     staleLstat.noFollowOff = true
     staleLstat.direntFiles.add('x.json')
     const dir = await tempDir()
@@ -532,86 +531,102 @@ describe('a file that changes after the listing looked at it', () => {
   })
 })
 
-describe('a document another process has open while it is replaced', () => {
+describe('a file call that Windows refuses for a moment', () => {
   const platform = process.platform
   const onPlatform = (value: string): void => {
     Object.defineProperty(process, 'platform', { value })
   }
   afterEach(() => onPlatform(platform))
 
-  async function writeOver(code: string, times: number) {
+  async function holding(text: string) {
     const dir = await tempDir()
     const adapter = file({ dir })
-    const first = await adapter.write('x.json', encoder.encode('one'))
-    if (!first.ok) throw new Error('the first write failed')
-    const held = { to: join(dir, 'x.json'), code, times, tries: 0 }
-    staleLstat.renameFails = held
-    const written = await adapter.write('x.json', encoder.encode('two'), first.version)
-    const names = await readdir(dir)
-    return { written, tries: held.tries, names, text: await readFile(join(dir, 'x.json'), 'utf8') }
+    const written = await adapter.write('x.json', encoder.encode(text))
+    if (!written.ok) throw new Error('the first write failed')
+    return { dir, adapter, version: written.version, path: join(dir, 'x.json') }
   }
 
-  it.each(['EPERM', 'EACCES', 'EBUSY'])(
-    'is replaced once Windows, which refused with %s, lets go of it',
-    async (code) => {
-      onPlatform('win32')
-      expect(await writeOver(code, 3)).toEqual({
-        written: { ok: true, version: sha256('two') },
-        tries: 4,
-        names: ['x.json'],
-        text: 'two',
-      })
-    },
-  )
-
-  it('is written once Windows lets the lock be made, which it refuses while the last one is being deleted', async () => {
+  it.each([
+    ['rename', 'x.json', 'EPERM'],
+    ['rename', 'x.json', 'EACCES'],
+    ['rename', 'x.json', 'EBUSY'],
+    ['create', 'x.json.lock', 'EPERM'],
+    ['unlink', 'x.json.lock', 'EPERM'],
+  ])('is made again for a write: %s of %s, refused with %s', async (call, name, code) => {
     onPlatform('win32')
-    const dir = await tempDir()
-    staleLstat.exclusiveCreateFails = { path: join(dir, 'x.json.lock'), code: 'EPERM', times: 3 }
-    const adapter = file({ dir })
-    expect(await adapter.write('x.json', encoder.encode('one'))).toMatchObject({ ok: true })
-    expect(staleLstat.exclusiveCreateFails.times).toBe(0)
+    const { dir, adapter, version, path } = await holding('one')
+    staleLstat.refused = { call, path: join(dir, name), code, times: 3 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: true,
+      version: sha256('two'),
+    })
+    expect(staleLstat.refused.times).toBe(0)
     expect(await readdir(dir)).toEqual(['x.json'])
+    expect(await readFile(path, 'utf8')).toBe('two')
   })
 
-  it('is not overwritten by a write that was refused, when another writer got in meanwhile', async () => {
+  it('is made again for a read and for a listing', async () => {
     onPlatform('win32')
-    const dir = await tempDir()
-    const path = join(dir, 'x.json')
-    const adapter = file({ dir })
-    const first = await adapter.write('x.json', encoder.encode('one'))
-    if (!first.ok) throw new Error('the first write failed')
-    staleLstat.renameFails = { to: path, code: 'EPERM', times: 1, tries: 0 }
-    const slow = adapter.write('x.json', encoder.encode('two'), first.version)
-    await vi.waitFor(() => expect(staleLstat.renameFails?.tries).toBe(1), { interval: 1 })
-    await writeFile(path, 'theirs')
-    expect(await slow).toEqual({ ok: false, kind: 'conflict' })
-    expect(await readFile(path, 'utf8')).toBe('theirs')
+    const { adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'open', path, code: 'EPERM', times: 3 }
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
+    expect(staleLstat.refused.times).toBe(0)
+    staleLstat.refused = { call: 'open', path, code: 'EPERM', times: 3 }
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
+    expect(staleLstat.refused.times).toBe(0)
   })
 
-  it('is left as it was, with no lock or temporary file, when Windows never lets go', async () => {
+  it('keeps the lock while it waits, so another writer is told of a conflict', async () => {
     onPlatform('win32')
-    expect(await writeOver('EPERM', Infinity)).toEqual({
-      written: { ok: false, kind: 'accessDenied' },
-      tries: 25,
-      names: ['x.json'],
-      text: 'one',
+    const { adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'rename', path, code: 'EPERM', times: 5 }
+    const slow = adapter.write('x.json', encoder.encode('two'), version)
+    await vi.waitFor(() => expect(staleLstat.refused?.times).toBeLessThan(5), { interval: 1 })
+    expect(await adapter.write('x.json', encoder.encode('three'), version)).toEqual({
+      ok: false,
+      kind: 'conflict',
     })
+    expect(await slow).toMatchObject({ ok: true })
+    expect(await readFile(path, 'utf8')).toBe('two')
   })
 
-  it('is not asked for again where a refusal is final', async () => {
-    onPlatform('linux')
-    expect(await writeOver('EPERM', 1)).toMatchObject({
-      written: { ok: false, kind: 'accessDenied' },
-      tries: 1,
-      text: 'one',
-    })
+  it('is given up after half a second, with the document as it was and no lock left', async () => {
     onPlatform('win32')
-    expect(await writeOver('ENOSPC', 1)).toMatchObject({
-      written: { ok: false, kind: 'failed' },
-      tries: 1,
-      text: 'one',
+    const { dir, adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'rename', path, code: 'EPERM', times: Infinity }
+    const before = Date.now()
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind: 'accessDenied',
     })
+    expect(Date.now() - before).toBeGreaterThanOrEqual(500)
+    expect(await readdir(dir)).toEqual(['x.json'])
+    expect(await readFile(path, 'utf8')).toBe('one')
+  })
+
+  it.each([
+    ['linux', 'EPERM', 'accessDenied'],
+    ['win32', 'ENOSPC', 'failed'],
+  ])('is not made again on %s after %s', async (system, code, kind) => {
+    onPlatform(system)
+    const { adapter, version, path } = await holding('one')
+    staleLstat.refused = { call: 'rename', path, code, times: 1 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind,
+    })
+    expect(await readFile(path, 'utf8')).toBe('one')
+  })
+
+  it('reads a file whose path reports device 0, as some Node versions on Windows do', async () => {
+    const { adapter, version, path } = await holding('one')
+    staleLstat.device = { path, dev: 0n }
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toMatchObject({ ok: true, version })
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [{ key: 'x.json', version }] })
+    // Any other device is another file.
+    staleLstat.device = { path, dev: 12345678901n }
+    expect(await adapter.read('x.json', { maxBytes: 100 })).toEqual({ ok: false, kind: 'failed' })
+    expect(await adapter.list('')).toEqual({ ok: true, entries: [], skipped: ['x.json'] })
   })
 })
 
@@ -844,7 +859,7 @@ describe('the lock', () => {
     staleLstat.afterRename = {
       from: lock,
       run: async () => {
-        staleLstat.exclusiveCreateFails = { path: lock, code: 'EACCES', times: Infinity }
+        staleLstat.refused = { call: 'create', path: lock, code: 'EACCES', times: Infinity }
       },
     }
     staleLstat.linkFails = 'EPERM'

@@ -344,8 +344,8 @@ a method. A body the store refuses for its size is `tooLarge`, as the rule for `
 instance document is `<dir>/<name>.json`. It is for local development, tests, and a document shipped
 with a deploy. It is **one machine only**, on Linux, macOS or Windows: it relies on the operating system letting exactly one
 process create a file exclusively, and that is not reliable on network file systems such as NFS. For
-anything shared between machines use a bucket. CI runs its tests on all three; those about symbolic links and
-permission bits run on Linux and macOS only.
+anything shared between machines use a bucket. CI runs its tests on all three; those about
+permission bits and device files run on Linux and macOS only.
 
 ```ts
 import { file } from 'openchameleon'
@@ -460,13 +460,16 @@ Listings ignore it, and the next write to the same key removes it once it is old
 
 Windows refuses two things that other systems allow: replacing a file while another process has it open, and creating or
 opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
-(`EPERM`, `EACCES` or `EBUSY`). So on Windows a `read`, `write` or `list` that is refused is made again from the start, up to
-25 times, 20 ms apart. A refused call has changed nothing, and a write that starts over takes the lock and compares the
-version again, so another writer that got in meanwhile makes it a `conflict`. A real missing permission is reported
-after that half second.
+(`EPERM`, `EACCES` or `EBUSY`). So on Windows each file call that is refused is made again every 10 ms for up to half a
+second, and only then does the refusal stand. A write keeps its lock while it waits, so another writer gets `conflict`, as
+always. A real missing permission is reported after that half second.
 
 ### Known limits
 
+- **On Windows, a file held longer than half a second fails the call**: by a virus scanner, for example, or by readers that
+  never leave a gap. If what it holds is the lock of a finished write, further writes get `conflict` for up to 10 seconds.
+- **On Windows the folder may not be flushed after a write** (the flush is best effort, and Windows can refuse it), so a power
+  cut in the same moment can bring back the document as it was before.
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
   to replace: it reads it in full, and follows a link to do so. A management write to a name held by
   a huge stray file therefore reads all of it. `maxBytes` bounds `read` and `list`, not `write`.
@@ -480,7 +483,7 @@ after that half second.
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `notFound`     | `read`: the file is missing in a folder that exists                                                                                                                                      |
 | `conflict`     | `write`: a live lock, a stale `ifMatch`, the file gone, or a create when it already exists                                                                                               |
-| `accessDenied` | `EACCES`, `EPERM` or `EBUSY` on any call: a folder or file the process may not read or write. On Windows, only after half a second of trying (below)                                     |
+| `accessDenied` | `EACCES` or `EPERM` on any call: a folder or file the process may not read or write. On Windows, only when it lasts ([above](#on-windows))                                               |
 | `unreachable`  | `dir` is missing or is not a folder (read, write and list)                                                                                                                               |
 | `tooLarge`     | `read`: the file is larger than `maxBytes` and `ifNoneMatch` is not its `oversize:<bytes>` version                                                                                       |
 | `failed`       | a foreign key or prefix; a `maxBytes` that is not a positive whole number (`list` alone accepts none or `Infinity`); any other file system error; anything thrown inside (never escapes) |

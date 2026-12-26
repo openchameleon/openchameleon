@@ -162,9 +162,10 @@ The built packages on macOS and Windows, on Node 24: `pnpm -r run build`, `scrip
 the file system. The other tests run on Linux only. The steps use `bash` on both systems, and `.gitattributes` checks
 every text file out with LF, so a Windows checkout holds the same bytes.
 
-On Windows 12 tests are skipped by a condition stated in the two test files: those that make a symbolic link, which can
-need a privilege there, and those that take away a POSIX permission, which Windows does not have. The test runner prints
-the count. The file adapter is documented to work on Windows
+The file adapter's tests then run again on Node 22.12.0, the oldest the test runner supports, because what Windows reports
+about a file has changed between Node versions. On Windows the tests that take away a POSIX permission or use `/dev/null` are
+skipped by a condition stated in the test file, and so are those that make a symbolic link where the process may not make
+one. The test runner prints the count. The file adapter is documented to work on Windows
 ([its contract](../../packages/openchameleon/src/storage/README.md#the-file-adapter)), so a failure of its other tests there
 is a fault in the library, not a reason to skip the test quietly.
 

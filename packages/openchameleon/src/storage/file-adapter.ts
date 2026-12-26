@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { link, lstat, open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
@@ -32,9 +32,12 @@ const STALE_TEMP_MS = 10_000
 /** Joins a lock's name and the unique suffix of the copy of it that a breaker moved aside. */
 const STALE_MARK = '.stale-'
 
-/** How many times, and how far apart, a call that Windows refused is made before the refusal stands. */
-const REFUSED_TRIES = 25
-const REFUSED_PAUSE_MS = 20
+/** What Windows answers for a file that another process has open, or whose name is still being deleted. */
+const REFUSED = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+/** How long, and how often, a file call that Windows refused is made again before the refusal stands. */
+const REFUSED_FOR_MS = 500
+const REFUSED_PAUSE_MS = 10
 
 /** The size of one read when a file is read up to a limit. */
 const READ_CHUNK_BYTES = 64 * 1024
@@ -49,10 +52,41 @@ function errorCode(error: unknown): string | undefined {
     : undefined
 }
 
+/**
+ * A file call that waits out Windows. It refuses to replace a file that another process has open, and
+ * to create or open a name whose file is still being deleted, and both last for a moment. A refused
+ * call has changed nothing, so it is made again. Elsewhere such a refusal is about permissions, and
+ * stands.
+ */
+function patient<F extends (...args: never[]) => Promise<unknown>>(call: F): F {
+  const made = async (...args: Parameters<F>): Promise<unknown> => {
+    const until = Date.now() + REFUSED_FOR_MS
+    for (;;) {
+      try {
+        return await call(...args)
+      } catch (error) {
+        const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
+        if (!refused || Date.now() >= until) throw error
+      }
+      await sleep(REFUSED_PAUSE_MS)
+    }
+  }
+  return made as F
+}
+
+const link = patient(fs.link)
+const lstat = patient(fs.lstat)
+const open = patient(fs.open)
+const readdir = patient(fs.readdir)
+const readFile = patient(fs.readFile)
+const rename = patient(fs.rename)
+const stat = patient(fs.stat)
+const unlink = patient(fs.unlink)
+
 /** Map a file system error to the failure kind the caller sees. `ENOENT` is handled by callers. */
 function kindOf(error: unknown): FailureKind {
   const code = errorCode(error)
-  if (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY') return 'accessDenied'
+  if (code === 'EACCES' || code === 'EPERM') return 'accessDenied'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'unreachable'
   return 'failed'
 }
@@ -116,11 +150,12 @@ async function readRegularFile(path: string, limit: number): Promise<Uint8Array 
     }
     try {
       // As bigints: a file number on Windows is past what a double holds, so two could look equal.
+      // Some Node versions on Windows report device 0 for a path and the real one for a handle.
       const opened = await handle.stat({ bigint: true })
       if (!opened.isFile()) return null
       const named = await lstat(path, { bigint: true })
       if (!named.isFile()) return null
-      if (named.dev !== opened.dev || named.ino !== opened.ino) continue
+      if (named.ino !== opened.ino || (named.dev !== opened.dev && named.dev !== 0n)) continue
       if (limit === Infinity) return await handle.readFile()
       const chunks: Buffer[] = []
       let total = 0
@@ -255,23 +290,6 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
   return false
 }
 
-/**
- * Make a call, and on Windows make it again for up to half a second while access is refused. Windows
- * refuses to replace a file that another process has open, and to create or open one that is being
- * deleted, and both last for a moment. A refused call has changed nothing, so it starts over: a write
- * takes the lock and compares the version again. Elsewhere such a refusal is about permissions.
- */
-async function untilReleased<T extends ReadResult | WriteResult | ListResult>(
-  call: () => Promise<T>,
-): Promise<T> {
-  for (let tries = 1; ; tries += 1) {
-    const result = await call()
-    const refused = !result.ok && result.kind === 'accessDenied'
-    if (!refused || process.platform !== 'win32' || tries === REFUSED_TRIES) return result
-    await sleep(REFUSED_PAUSE_MS)
-  }
-}
-
 async function removeQuietly(path: string): Promise<void> {
   try {
     await unlink(path)
@@ -308,7 +326,8 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
 /** Flush the folder so the rename survives a power loss. Best effort: some platforms refuse. */
 async function syncFolder(dir: string): Promise<void> {
   try {
-    const handle = await open(dir, constants.O_RDONLY)
+    // Asked once: where a folder cannot be opened, every write would wait for nothing.
+    const handle = await fs.open(dir, constants.O_RDONLY)
     try {
       await handle.sync()
     } finally {
@@ -347,7 +366,7 @@ async function writeTemp(path: string, bytes: Uint8Array): Promise<void> {
 export function file(options: FileAdapterOptions): IStorageAdapter {
   const dir = resolve(options.dir)
 
-  const folder: IStorageAdapter = {
+  return {
     capabilities: { conditionalWrites: true },
 
     async read(key, readOptions?: ReadOptions): Promise<ReadResult> {
@@ -458,12 +477,5 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         return storageFailure(kindOf(error))
       }
     },
-  }
-
-  return {
-    capabilities: folder.capabilities,
-    read: (key, readOptions) => untilReleased(() => folder.read(key, readOptions)),
-    write: (key, bytes, ifMatch) => untilReleased(() => folder.write(key, bytes, ifMatch)),
-    list: (prefix, listOptions) => untilReleased(() => folder.list(prefix, listOptions)),
   }
 }

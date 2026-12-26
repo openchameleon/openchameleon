@@ -156,7 +156,7 @@ jobs:
     name: platforms (${{ matrix.os }})
     # The built packages on the two other operating systems: build, load under ESM and CommonJS, install the
     # tarballs as a user would, and run the file adapter's tests, which are the part of the library that
-    # touches the file system. Tests that need POSIX permission bits or a symbolic link are skipped on
+    # touches the file system. Tests that need POSIX permission bits or a device file are skipped on
     # Windows, and the test runner prints how many.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -193,6 +193,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: >-
           node node_modules/vitest/vitest.mjs run --maxWorkers=2
+          packages/openchameleon/tests/storage/file-adapter.test.ts
+          packages/openchameleon/tests/runtime/file-adapter.test.ts
+      # The same tests on the oldest Node the test runner supports: what a file's numbers look like on Windows
+      # has changed between Node versions.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22.12.0
+          package-manager-cache: false
+      - name: File adapter tests on Node 22.12.0
+        if: ${{ !cancelled() }}
+        run: >-
+          node --version && node node_modules/vitest/vitest.mjs run --maxWorkers=2
           packages/openchameleon/tests/storage/file-adapter.test.ts
           packages/openchameleon/tests/runtime/file-adapter.test.ts
 
