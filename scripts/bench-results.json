@@ -1,48 +1,48 @@
 {
   "date": "2026-12-26",
-  "commit": "c1a8b2b",
+  "commit": "7d9816b",
   "node": "24.22.3",
   "cpu": "Apple M3 Pro",
   "calls": [
     {
       "name": "a live experiment",
-      "one": 3083644,
-      "many": 2214181
+      "one": 4324571,
+      "many": 2851626
     },
     {
       "name": "with a locale",
-      "one": 451781,
-      "many": 411872
+      "one": 462493,
+      "many": 433581
     },
     {
       "name": "an id that is not ASCII",
-      "one": 1120903,
-      "many": 962362
+      "one": 1157667,
+      "many": 982295
     },
     {
       "name": "no `onExposure`",
-      "one": 6329459,
-      "many": 4318880
+      "one": 6682166,
+      "many": 4273712
     },
     {
       "name": "no live experiment",
-      "one": 2554658,
-      "many": 2313039
+      "one": 2656328,
+      "many": 2298715
     },
     {
       "name": "an invalid id",
-      "one": 4499072,
-      "many": 2951893
+      "one": 4632069,
+      "many": 2888625
     },
     {
       "name": "a forced view",
-      "one": 12859439,
-      "many": 5621258
+      "one": 15298577,
+      "many": 5455587
     }
   ],
   "instances": {
-    "startMs": 81,
-    "refreshMs": 110.1,
+    "startMs": 78,
+    "refreshMs": 41.2,
     "heapKb": 41
   }
 }

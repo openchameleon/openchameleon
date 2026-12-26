@@ -37,22 +37,22 @@ The payloads are the bench's own (40 items each, a Spanish overlay); larger ones
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-26 at commit `c1a8b2b`, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-26 at commit `7d9816b`, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 | `getVariation` calls per second | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  3,083,644 |     2,214,181 |
-| with a locale                   |    451,781 |       411,872 |
-| an id that is not ASCII         |  1,120,903 |       962,362 |
-| no `onExposure`                 |  6,329,459 |     4,318,880 |
-| no live experiment              |  2,554,658 |     2,313,039 |
-| an invalid id                   |  4,499,072 |     2,951,893 |
-| a forced view                   | 12,859,439 |     5,621,258 |
+| a live experiment               |  4,324,571 |     2,851,626 |
+| with a locale                   |    462,493 |       433,581 |
+| an id that is not ASCII         |  1,157,667 |       982,295 |
+| no `onExposure`                 |  6,682,166 |     4,273,712 |
+| no live experiment              |  2,656,328 |     2,298,715 |
+| an invalid id                   |  4,632,069 |     2,888,625 |
+| a forced view                   | 15,298,577 |     5,455,587 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    81 ms |
-| One refresh with nothing changed      | 110.1 ms |
+| Start: `create()` over a local folder |    78 ms |
+| One refresh with nothing changed      |  41.2 ms |
 | Heap held per instance                |    41 KB |
 
 <!-- bench:end -->
