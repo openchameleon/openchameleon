@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
-import { join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StartupError } from 'openchameleon'
 
 /**
@@ -12,6 +12,8 @@ export interface OldSource {
   list(): Promise<readonly string[]>
   /** The bytes at `key`, or `undefined` when there is no such object. */
   read(key: string): Promise<Uint8Array | undefined>
+  /** The symbolic links of a folder, which are never followed; a bucket has none. */
+  links?(): Promise<readonly string[]>
 }
 
 /** The most one old file may hold: an old index keeps every experiment of an instance in memory. */
@@ -28,20 +30,24 @@ export class OldFileTooLarge extends Error {
  */
 export function sourceOfDirectory(directory: string): OldSource {
   const root = resolve(directory)
+  const entries = async (wanted: 'isFile' | 'isSymbolicLink'): Promise<readonly string[]> => {
+    let found
+    try {
+      found = await readdir(root, { recursive: true, withFileTypes: true })
+    } catch {
+      throw new StartupError('STORE_UNREACHABLE', 'the old folder could not be read')
+    }
+    return found
+      .filter((entry) => entry[wanted]())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+      .sort()
+  }
   return {
-    async list() {
-      let entries
-      try {
-        entries = await readdir(root, { recursive: true, withFileTypes: true })
-      } catch {
-        throw new StartupError('STORE_UNREACHABLE', 'the old folder could not be read')
-      }
-      return entries
-        .filter((entry) => entry.isFile())
-        .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
-        .sort()
-    },
+    list: () => entries('isFile'),
+    links: () => entries('isSymbolicLink'),
     async read(key) {
+      // A key is a file name or an instance name from the old store: it must not leave the folder.
+      if (isAbsolute(key) || /(^|[/\\])\.\.([/\\]|$)/.test(key)) return undefined
       const path = join(root, ...key.split('/'))
       let info
       try {

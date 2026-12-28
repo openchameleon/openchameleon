@@ -511,11 +511,11 @@ ways to carry old data across; both rest on a one-time map from the old ids to t
 [`openchameleon import --map`](#16-moving-the-experiments) writes as it converts each experiment.
 
 **The map.** `openchameleon import --map <path>` writes `<path>.json` and `<path>.csv` (verified in code,
-`packages/cli/src/import/report.ts`). The JSON lists each old instance with its new name and status, and under
+`packages/cli/src/import/map.ts`). The JSON lists each old instance with its new name and status, and under
 it each experiment (`oldComposite` is the old `name-id` string, `oldId`, `oldName`, `newName`, `status`) and each
 arm (`oldComposite`, `oldId`, `oldName`, `newName`). The CSV has one row per instance, experiment and arm, under
 the header `kind`, `old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`,
-`old_variation_name`, `old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`; a cell that a
+`old_variation_name`, `old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`, `seed`, `counts`, `shares`; a cell that a
 spreadsheet would read as a formula gets a leading `'`, and the JSON holds the exact text. It also lists what was
 skipped, under the names it would have had. A dry run writes it too, so you can wire the translation before
 anything moves. The import's key rule is the one below.
@@ -1446,8 +1446,13 @@ declare function fromNew(
 // Instances served by OpenChameleon, e.g. EXPERIMENTS_ON_OPENCHAMELEON=paywall,checkout
 const onNew = new Set((process.env.EXPERIMENTS_ON_OPENCHAMELEON ?? '').split(',').filter(Boolean))
 
+// The import renames an instance whose old name is not a valid key; its SUMMARY lists these.
+const newNames: Readonly<Record<string, string>> = { 'Check Out': 'check-out' }
+
 export function variation(instance: string, userId: string) {
-  return onNew.has(instance) ? fromNew(instance, userId) : fromOld(instance, userId)
+  return onNew.has(instance)
+    ? fromNew(newNames[instance] ?? instance, userId)
+    : fromOld(instance, userId)
 }
 ```
 

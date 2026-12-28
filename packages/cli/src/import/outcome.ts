@@ -14,6 +14,8 @@ const DONE: readonly Status[] = ['ready', 'created', 'alreadyImported', 'leftOut
 export function exitCodeOf(
   report: Pick<Report, 'instances' | 'blockers' | 'check'>,
   failure: WriteFailure | undefined,
+  /** How many parts of a folder copy were not read and not skipped. */
+  unread = 0,
 ): number {
   if (failure !== undefined) return failure.exitCode
   const incomplete = report.instances.some(
@@ -23,6 +25,7 @@ export function exitCodeOf(
       instance.status === 'notAttempted' ||
       instance.experiments.some((experiment) => !DONE.includes(experiment.status)),
   )
-  const refused = report.blockers.length > 0 || report.check?.differs === true || incomplete
+  const refused =
+    report.blockers.length > 0 || report.check?.differs === true || incomplete || unread > 0
   return refused ? EXIT.refused : EXIT.ok
 }

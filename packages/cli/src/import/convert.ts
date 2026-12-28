@@ -2,9 +2,10 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ArmInput, JsonValue } from 'openchameleon'
 import { oldCounts, type EqualReason } from './counts.js'
 import { planHistory, type HistoryPlan, type NewState } from './history-plan.js'
-import { uniqueKey } from './keys.js'
+import { uniqueKeys, type MadeKey } from './keys.js'
 import type { OldArm, OldExperiment, OldInstance } from './old-format.js'
 import { localeOf } from './locale-tag.js'
+import { isTree } from './old-json.js'
 import { overlayFor, unchanged } from './translations.js'
 
 /** Where an experiment was in the old library. */
@@ -139,7 +140,7 @@ function localesOf(old: OldExperiment, arm: OldArm, name: string, warnings: stri
     const wanted = localeOf(tag)
     if (wanted === undefined) {
       warnings.push(
-        `arm '${name}': a locale tag is not well-formed and its translations were not carried`,
+        `arm '${name}': a locale tag is not well-formed, or is over 35 characters, and its translations were not carried`,
       )
       continue
     }
@@ -176,10 +177,97 @@ function localesOf(old: OldExperiment, arm: OldArm, name: string, warnings: stri
   return { locales, changed, collisions }
 }
 
+/** The library's limit on the bytes of a document, as it is by default. */
+export const MOST_DOCUMENT_BYTES = 1_048_576
+
+/** The library's limit on payload values across the locales of the experiments not archived. */
+const MAX_LOCALE_PAYLOAD_VALUES = 500_000
+
+/** The fewest bytes one overlay takes in a document: `"ab":0,`. */
+const LEAST_OVERLAY_BYTES = 7
+
+/** How many members and elements `root` holds at every depth, as the library counts them. */
+function valuesIn(root: unknown): number {
+  let count = 0
+  const stack = [root]
+  while (stack.length > 0) {
+    const value = stack.pop()
+    if (typeof value !== 'object' || value === null) continue
+    for (const child of Object.values(value)) {
+      count += 1
+      stack.push(child)
+    }
+  }
+  return count
+}
+
+/** The tags whose overlays one experiment would get, for every arm. */
+interface Expansion {
+  readonly arms: readonly { readonly arm: OldArm; readonly locales: ReadonlyMap<string, unknown> }[]
+  readonly tags: readonly string[]
+  readonly archived: boolean
+}
+
+/**
+ * Takes an experiment's overlays into the instance's count, or says they do not fit and counts
+ * nothing of them.
+ */
+type Fits = (old: OldExperiment, more: Expansion) => boolean
+
+/**
+ * Counts what an instance's experiments would come to before any overlay is filled in: a small old
+ * file can name many arms and many locales, and each pair becomes an overlay.
+ */
+function budget(): Fits {
+  let values = 0
+  let bytes = 0
+  return (old, { arms, tags, archived }) => {
+    // The proof asks every arm for every tag the old store served, carried or not.
+    const asked = new Set(Object.values(old.served).flatMap((byTag) => Object.keys(byTag)))
+    let moreValues = 0
+    let moreBytes = arms.length * asked.size * LEAST_OVERLAY_BYTES
+    for (const { arm, locales } of arms) {
+      // A missing locale of an object is `{}`; of anything else, the whole payload again.
+      const repeated = isTree(arm.data) ? 0 : tags.length - locales.size
+      if (repeated > 0) moreBytes += repeated * Buffer.byteLength(JSON.stringify(arm.data))
+      if (archived) continue
+      let overlays = repeated
+      for (const overlay of locales.values()) {
+        if (!isTree(overlay) || Object.keys(overlay).length > 0) overlays += 1
+      }
+      if (overlays > 0) moreValues += valuesIn(arm.data) * overlays
+    }
+    if (
+      values + moreValues > MAX_LOCALE_PAYLOAD_VALUES ||
+      bytes + moreBytes > MOST_DOCUMENT_BYTES
+    ) {
+      return false
+    }
+    values += moreValues
+    bytes += moreBytes
+    return true
+  }
+}
+
+/** Why one experiment is not imported. */
+const OVER_LIMIT = {
+  seed: null,
+  counts: null,
+  refused: {
+    code: 'DOCUMENT_TOO_LARGE',
+    message:
+      'its translations do not fit one document: with those counted before it, they would multiply past 500,000 payload values across locales, or past 1 MiB',
+  },
+}
+
+/** The old library served the live experiment from `index.json`, under the name-id it named. */
+const isServed = (old: OldExperiment, activeKey: string | null): boolean =>
+  !old.inArchive && activeKey === old.key
+
 /** The state an old experiment was in, from where it was filed and what the instance index named. */
 function stateOf(old: OldExperiment, activeKey: string | null): OldState {
   if (old.inArchive) return 'archived'
-  if (activeKey === old.key) return 'live'
+  if (isServed(old, activeKey)) return 'live'
   return old.activations.length > 0 || old.activatedAt !== undefined ? 'stopped' : 'draft'
 }
 
@@ -187,11 +275,12 @@ function convertExperiment(
   old: OldExperiment,
   activeKey: string | null,
   seed: number | null,
-  takenExperiments: Set<string>,
+  made: MadeKey,
   nowIso: string,
+  /** Undefined for a record `--skip` leaves out: it gets no overlays and counts for nothing. */
+  fits: Fits | undefined,
 ): ConvertedExperiment {
   const warnings: string[] = []
-  const made = uniqueKey(old.name, takenExperiments)
   if (made.suffixed) {
     warnings.push(
       `another experiment of the instance already has the key '${made.plain}': this one became '${made.key}'`,
@@ -199,20 +288,24 @@ function convertExperiment(
   }
 
   const oldArms = [old.control, ...old.variations]
-  const takenArms = new Set<string>()
+  const names = uniqueKeys(oldArms.map((arm) => arm.name))
   const arms: ArmMap[] = []
-  const converted = oldArms.map((arm) => {
-    const name = uniqueKey(arm.name, takenArms)
+  const converted = oldArms.map((arm, i) => {
+    const name = names[i] as MadeKey
     arms.push({ oldName: arm.name, oldId: arm.id, oldKey: arm.key, newName: name.key })
     if (name.suffixed) {
-      warnings.push(`two arms make the key '${name.plain}': the later one became '${name.key}'`)
+      warnings.push(`two arms make the key '${name.plain}': one became '${name.key}'`)
     }
     return { arm, name: name.key, ...localesOf(old, arm, name.key, warnings) }
   })
 
   // The arms of an experiment must cover the same locales; an arm with no translation for a locale
   // served its base payload in the old library, which is what an empty overlay means.
-  const tags = [...new Set(converted.flatMap((entry) => [...entry.locales.keys()]))].sort()
+  const carried = [...new Set(converted.flatMap((entry) => [...entry.locales.keys()]))].sort()
+  const plan = planHistory(old, isServed(old, activeKey), nowIso)
+  const expansion = { arms: converted, tags: carried, archived: plan.finalState === 'archived' }
+  const over = fits !== undefined && !fits(old, expansion)
+  const tags = fits === undefined || over ? [] : carried
   const inputs = converted.map((entry): ArmInput<JsonValue> => {
     const missing = tags.filter((tag) => !entry.locales.has(tag))
     if (missing.length > 0) {
@@ -230,8 +323,6 @@ function convertExperiment(
     }
   })
 
-  const isLive = activeKey === old.key && !old.inArchive
-  const plan = planHistory(old, isLive, nowIso)
   const neverLive = !plan.entries.some((entry) => entry.change === 'activate')
   if (plan.finalState === 'stopped' && neverLive) {
     warnings.push(
@@ -253,6 +344,7 @@ function convertExperiment(
     variations,
     ...assignmentOf(old, seed, warnings),
     ...collisionOf(converted.flatMap((entry) => entry.collisions)),
+    ...(over ? OVER_LIMIT : {}),
     source: old,
     arms,
     plan,
@@ -268,7 +360,11 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
  * They are taken in the order of their old `name-id` strings, so the keys they are given (and the
  * suffixes of those that collide) are the same on every run.
  */
-export function convertInstance(old: OldInstance, nowIso: string): ConvertedInstance {
+export function convertInstance(
+  old: OldInstance,
+  nowIso: string,
+  isSkipped: (key: string, inArchive: boolean) => boolean = () => false,
+): ConvertedInstance {
   const warnings: string[] = []
   const skipped: SkippedExperiment[] = old.unreadable.map((entry) => ({
     oldKey: entry.key,
@@ -277,8 +373,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
     reason: entry.reason,
   }))
   const seen = new Set<string>()
-  const taken = new Set<string>()
-  const experiments: ConvertedExperiment[] = []
+  const kept: OldExperiment[] = []
   const ordered = [...old.experiments].sort(
     (a, b) => compare(a.key, b.key) || Number(a.inArchive) - Number(b.inArchive),
   )
@@ -294,7 +389,24 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
       continue
     }
     seen.add(experiment.key)
-    experiments.push(convertExperiment(experiment, old.activeKey, old.seed, taken, nowIso))
+    kept.push(experiment)
+  }
+  const names = uniqueKeys(kept.map((experiment) => experiment.name))
+  const fits = budget()
+  const experiments = new Array<ConvertedExperiment>(kept.length)
+  // The live one is offered the limits first, so that no experiment nobody is in can crowd it out.
+  const liveFirst = [...kept.entries()].sort(
+    ([, a], [, b]) => Number(isServed(b, old.activeKey)) - Number(isServed(a, old.activeKey)),
+  )
+  for (const [i, experiment] of liveFirst) {
+    experiments[i] = convertExperiment(
+      experiment,
+      old.activeKey,
+      old.seed,
+      names[i] as MadeKey,
+      nowIso,
+      isSkipped(experiment.key, experiment.inArchive) ? undefined : fits,
+    )
   }
   const changed = [...new Set(experiments.flatMap((experiment) => experiment.localeChanges))].sort()
   if (changed.length > 0) {
