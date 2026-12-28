@@ -651,18 +651,24 @@ describe('a file call that Windows refuses for a moment', () => {
     }
   })
 
-  it('does not move a stale lock again: by then it could be a fresh one', async () => {
+  // Asked once, because by then it could be a fresh lock. A refusal means somebody is at the lock: busy,
+  // as when another writer holds it. A minute later nobody is, and the permission is missing.
+  it.each([
+    [11_000, 'EPERM', 'conflict'],
+    [59_000, 'EBUSY', 'conflict'],
+    [61_000, 'EPERM', 'accessDenied'],
+    [11_000, 'ENOSPC', 'failed'],
+  ])('asks once to move a stale lock: %d ms old, %s, answers %s', async (age, code, kind) => {
     onPlatform('win32')
     const { dir, adapter, version, path } = await holding('one')
     const lock = `${path}.lock`
     await writeFile(lock, '')
-    const past = new Date(Date.now() - 11_000)
+    const past = new Date(Date.now() - age)
     await utimes(lock, past, past)
-    staleLstat.refused = { call: 'move', path: lock, code: 'EPERM', times: 1 }
-    // Somebody is at the lock: busy, as when another writer holds it.
+    staleLstat.refused = { call: 'move', path: lock, code, times: 1 }
     expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
       ok: false,
-      kind: 'conflict',
+      kind,
     })
     expect((await readdir(dir)).sort()).toEqual(['x.json', 'x.json.lock'])
   })

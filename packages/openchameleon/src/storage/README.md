@@ -470,8 +470,9 @@ the temporary file over the document. A write keeps its lock while it waits, so 
 
 These are asked once: the move of a stale lock (by the time it was asked again, the path could hold another writer's fresh
 lock), the hard link that puts a lock back, the folder listing, the folder flush, and the removal of old leftovers, which
-could otherwise repeat without a bound. A refused move of a stale lock means another process is at it,
-so the write answers `conflict`, as for a live lock. So waiting adds a few seconds at most to the time the lock is held, short of the ten
+could otherwise repeat without a bound. A refused move of a stale lock usually means that another process is at it, so the
+write answers `conflict`, as for a live lock; once the lock is a minute old it is a missing permission, and the write answers
+`accessDenied`. So waiting adds a few seconds at most to the time the lock is held, short of the ten
 after which another writer may break it. A real missing permission is reported after about half a second, or about a second
 and a half for a write.
 
@@ -493,7 +494,7 @@ and a half for a write.
 | Kind           | When                                                                                                                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `notFound`     | `read`: the file is missing in a folder that exists                                                                                                                                      |
-| `conflict`     | `write`: a live lock (on Windows, also a stale one that cannot be moved), a stale `ifMatch`, the file gone, or a create when it already exists                                           |
+| `conflict`     | `write`: a live lock (on Windows, also a stale one under a minute old that cannot be moved), a stale `ifMatch`, the file gone, or a create when it already exists                        |
 | `accessDenied` | `EACCES` or `EPERM` on any call: a folder or file the process may not read or write. On Windows, only when it lasts ([above](#on-windows))                                               |
 | `unreachable`  | `dir` is missing or is not a folder (read, write and list)                                                                                                                               |
 | `tooLarge`     | `read`: the file is larger than `maxBytes` and `ifNoneMatch` is not its `oversize:<bytes>` version                                                                                       |
