@@ -217,5 +217,5 @@ describe('import: following the printed --skip advice', () => {
     // The property is about lines that do leave a proven live one out: there must be some.
     expect(skippedLive).toBeGreaterThan(0)
     expect(overSized).toBeGreaterThan(0)
-  }, 30_000)
+  })
 })
