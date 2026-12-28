@@ -39,6 +39,8 @@ change in a minor release before 1.0. Every `ts` block in these guides is compil
 - [**API reference**](api-reference.md): one page that indexes the whole public surface: every export of every package, the
   options each call accepts, the command line with its options and exit codes, every error code and log code, and the
   environment variables, each linked to the package README that holds the detail.
+- [**Limits and scale**](limits-and-scale.md): what grows with users, requests, servers, instances and exposures, the
+  measured speed and memory, and what the bucket requests cost.
 - [`openchameleon`](../packages/openchameleon/README.md): the library: every call, option, error code and log code.
 - [`@openchameleon/s3`](../packages/s3/README.md): the Amazon S3 storage adapter and the permissions it needs.
 - [`@openchameleon/cli`](../packages/cli/README.md): the command line.

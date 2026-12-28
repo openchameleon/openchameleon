@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { assign } from '@/core/assign.js'
 import type { StoredArm, StoredDocument } from '@/core/document.js'
 import type { ValidationError } from '@/core/errors.js'
 import {
@@ -8,10 +7,10 @@ import {
   deactivateExperiment,
   EMPTY_DOCUMENT,
 } from '@/core/lifecycle.js'
-import { countsToRanges } from '@/core/splits.js'
 import { RATE_LIMIT_WINDOW_MS } from '@/runtime/reporter.js'
 import type { ExposureEvent, Instance } from '@/runtime/types.js'
 import { arm, startHarness } from '../helpers/runtime-kit.js'
+import { referenceAssign } from '../helpers/reference-assign.js'
 import type { Harness } from '../helpers/runtime-kit.js'
 
 const defaults = { layout: 'classic', trialDays: 7 }
@@ -66,10 +65,9 @@ async function paywall(spec: Spec = {}, options: Parameters<typeof startHarness>
   return { h, instance }
 }
 
-const table = countsToRanges(['control', 'slideshow'], [5000, 5000])
 const armOf = (id: string): string | undefined => {
-  const result = assign(id, { seed: SEED, algorithmVersion: 2, table })
-  return result.kind === 'assigned' ? result.variation : undefined
+  const result = referenceAssign(id, SEED, ['control', 'slideshow'], [5000, 5000])
+  return result === 'invalid' ? undefined : result.variation
 }
 const idIn = (name: string): string => {
   for (let i = 0; i < 1000; i++) if (armOf(`user-${i}`) === name) return `user-${i}`

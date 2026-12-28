@@ -1,10 +1,11 @@
+import { exposureKeyPrefix } from '../core/exposure-key.js'
 import type { StoredExperiment } from '../core/document.js'
 import type { ExperimentView } from '../core/history.js'
 import type { JsonValue } from '../core/json.js'
 import { canonicalLocale } from '../core/names.js'
 import { mergeOverlay } from '../core/overlay.js'
 import { countsToRanges } from '../core/splits.js'
-import type { SplitTable } from '../core/types.js'
+import type { SplitRange } from '../core/types.js'
 
 /** One experiment kept in memory, with the state and times replayed from its history. */
 export interface HeldExperiment {
@@ -22,22 +23,37 @@ export interface SnapshotEntry {
   readonly experiments: readonly HeldExperiment[]
 }
 
-/** One arm ready to serve: its base payload and each locale's merged payload. */
+/** What the request path produces: `Variation`, with the payload typed as plain JSON. */
+export interface Served {
+  readonly data: JsonValue
+  readonly variation: string | null
+  readonly experiment: string | null
+  readonly forced?: true
+}
+
+/**
+ * One arm ready to serve: the results made from its payloads. A result is frozen, says nothing
+ * about any id and is shared per arm and language until the instance's document changes; a forced
+ * view makes a new object from it. Results point at the payloads and copy none.
+ */
 export interface ServedArm {
   readonly name: string
-  readonly data: JsonValue
-  /** Canonical locale tag to the overlay merged over this arm's base payload. */
-  readonly locales: ReadonlyMap<string, JsonValue>
+  /** The bucket this arm's range ends before. The arms are in order and their ranges adjoin. */
+  readonly end: number
+  /** The result with the base payload. */
+  readonly served: Served
+  /** Canonical locale tag to the result with that locale's overlay merged over the base. */
+  readonly servedLocales: ReadonlyMap<string, Served>
+  /** What every exposure key of this arm starts with. */
+  readonly keyPrefix: string
 }
 
 /** One experiment ready to serve. */
 export interface ServedExperiment extends HeldExperiment {
   /** False when a payload fails the instance's check: the experiment is not served on this server. */
   readonly servable: boolean
-  readonly control: ServedArm
-  readonly variations: readonly ServedArm[]
-  /** The split table `assign` reads, built once when the instance is compiled. */
-  readonly table: SplitTable
+  /** The control first, then each variation in the declared order. */
+  readonly arms: readonly ServedArm[]
 }
 
 /** Everything the request path reads about one instance. Immutable. */
@@ -105,21 +121,23 @@ export function compileInstance(
       }
       return overlays
     })
+    const table = countsToRanges(
+      arms.map((arm) => arm.name),
+      experiment.splits,
+    )
     const served = arms.map((arm, i): ServedArm => {
-      const locales = new Map(merged[i])
-      for (const tag of dropped) locales.delete(tag)
-      return { name: arm.name, data: arm.data, locales }
+      const result = (data: JsonValue): Served =>
+        Object.freeze({ data, variation: arm.name, experiment: experiment.name })
+      const base = result(arm.data)
+      const servedLocales = new Map<string, Served>()
+      for (const [tag, data] of merged[i] as Map<string, JsonValue>) {
+        if (!dropped.has(tag)) servedLocales.set(tag, data === arm.data ? base : result(data))
+      }
+      const { end } = table[i] as SplitRange
+      const keyPrefix = exposureKeyPrefix(name, experiment.name, arm.name)
+      return { name: arm.name, end, served: base, servedLocales, keyPrefix }
     })
-    return {
-      ...held,
-      servable: bad.length === 0,
-      control: served[0] as ServedArm,
-      variations: served.slice(1),
-      table: countsToRanges(
-        arms.map((arm) => arm.name),
-        experiment.splits,
-      ),
-    }
+    return { ...held, servable: bad.length === 0, arms: served }
   })
   const view: InstanceView = {
     name,

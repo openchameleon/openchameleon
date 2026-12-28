@@ -1,9 +1,19 @@
-import { assign } from '@/core/assign.js'
-import type { AssignableExperiment } from '@/core/assign.js'
-import { N_BUCKETS } from '@/core/splits.js'
+import { placeId } from '@/core/bucket.js'
+import { N_BUCKETS, resolveVariation } from '@/core/splits.js'
+import type { SplitTable } from '@/core/types.js'
 
-/** Chi-square critical values at significance 0.001, by degrees of freedom. */
-export const CRITICAL_001: Readonly<Record<number, number>> = { 1: 10.828, 2: 13.816, 4: 18.467 }
+export interface Shuffle {
+  readonly seed: number
+  readonly table: SplitTable
+}
+
+/** The arm the library puts an id in: its bucket, looked up in the split table. */
+function armOf(id: string | number, exp: Shuffle): string {
+  const placed = placeId(exp.seed, id)
+  const arm = placed.ok ? resolveVariation(exp.table, placed.bucket) : null
+  if (arm === null) throw new Error(`id ${String(id)} was put in no arm`)
+  return arm
+}
 
 /** Pearson goodness of fit of observed counts against the shares of a split (in buckets). */
 export function goodnessOfFit(observed: readonly number[], splitCounts: readonly number[]): number {
@@ -16,15 +26,13 @@ export function goodnessOfFit(observed: readonly number[], splitCounts: readonly
 
 /** How many of `ids` fall in each arm of an experiment, in the order of `arms`. */
 export function armCounts(
-  exp: AssignableExperiment,
+  exp: Shuffle,
   arms: readonly string[],
   ids: readonly (string | number)[],
 ): number[] {
   const counts = arms.map(() => 0)
   for (const id of ids) {
-    const result = assign(id, exp)
-    if (result.kind !== 'assigned') throw new Error(`id ${String(id)} was ${result.kind}`)
-    const slot = arms.indexOf(result.variation)
+    const slot = arms.indexOf(armOf(id, exp))
     counts[slot] = (counts[slot] as number) + 1
   }
   return counts
@@ -32,19 +40,16 @@ export function armCounts(
 
 /** Pearson chi-square of independence over a k x k table of paired arm choices. */
 export function independence(
-  a: AssignableExperiment,
-  b: AssignableExperiment,
+  a: Shuffle,
+  b: Shuffle,
   arms: readonly string[],
   ids: readonly (string | number)[],
 ): { statistic: number; df: number } {
   const k = arms.length
   const cells = Array.from({ length: k }, () => new Array<number>(k).fill(0))
   for (const id of ids) {
-    const ra = assign(id, a)
-    const rb = assign(id, b)
-    if (ra.kind !== 'assigned' || rb.kind !== 'assigned') throw new Error('expected assigned')
-    const row = cells[arms.indexOf(ra.variation)] as number[]
-    const col = arms.indexOf(rb.variation)
+    const row = cells[arms.indexOf(armOf(id, a))] as number[]
+    const col = arms.indexOf(armOf(id, b))
     row[col] = (row[col] as number) + 1
   }
   const rows = cells.map((row) => row.reduce((x, y) => x + y, 0))

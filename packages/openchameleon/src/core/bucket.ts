@@ -1,5 +1,8 @@
-import { murmur3_32 } from './hash.js'
+import { murmur3_32, murmur3_32Ascii } from './hash.js'
 import { N_BUCKETS } from './splits.js'
+
+/** The only assignment algorithm version this library implements. */
+export const ALGORITHM_VERSION = 2
 
 /** The most UTF-8 bytes an id may hold. */
 export const MAX_ID_BYTES = 256
@@ -50,6 +53,8 @@ export function normalizeId(id: unknown): IdResult {
     return { ok: false, reason: 'NOT_A_STRING_OR_NUMBER' }
   }
   if (text.length === 0) return { ok: false, reason: 'EMPTY' }
+  // Every UTF-16 unit is at least one byte, so this many units need no scan to be too long.
+  if (text.length > MAX_ID_BYTES) return { ok: false, reason: 'TOO_LONG' }
   if (!isWellFormed(text)) return { ok: false, reason: 'NOT_WELL_FORMED' }
   if (encoder.encode(text).length > MAX_ID_BYTES) return { ok: false, reason: 'TOO_LONG' }
   return { ok: true, id: text }
@@ -72,18 +77,52 @@ export function isSeed(value: unknown): value is number {
   )
 }
 
+function assertSeed(seed: number): void {
+  if (!isSeed(seed)) {
+    throw new RangeError(`A seed must be a whole number from 0 to ${MAX_SEED}.`)
+  }
+}
+
+/** A hash scaled into `[0, N_BUCKETS)`. The product is below 2^46, so doubles hold it exactly. */
+function scaled(hash: number): number {
+  return Math.floor((hash * N_BUCKETS) / HASH_VALUES)
+}
+
 /**
  * The bucket an id falls in for an experiment: MurmurHash3 x86 32-bit over the id's UTF-8 bytes,
  * seeded with the experiment's seed, scaled into `[0, N_BUCKETS)` as `floor(hash * N_BUCKETS / 2^32)`.
- * The product is below 2^46, so doubles hold it exactly. Pass an id that {@link normalizeId}
- * accepted.
+ * Pass an id that {@link normalizeId} accepted.
  *
  * Throws a `RangeError` for a bad seed. A seed is drawn by the library and checked when a document
  * is read, so a bad one here is a bug in the library, not a condition a caller handles.
  */
 export function bucketFor(seed: number, id: string): number {
-  if (!isSeed(seed)) {
-    throw new RangeError(`A seed must be a whole number from 0 to ${MAX_SEED}.`)
+  assertSeed(seed)
+  return scaled(murmur3_32(encoder.encode(id), seed))
+}
+
+/** A usable id as the string that was hashed, with its bucket, or the reason it was refused. */
+export type Placement =
+  | { readonly ok: true; readonly id: string; readonly bucket: number }
+  | Extract<IdResult, { readonly ok: false }>
+
+/**
+ * {@link normalizeId} then {@link bucketFor}, so that a caller checks an id once.
+ *
+ * An ASCII string (or a safe integer's digits) of a usable length passes the id rule by itself,
+ * and its character codes are its bytes: it is checked and hashed in one pass. Every other input
+ * takes the two functions, which stay the one definition of the rule.
+ */
+export function placeId(seed: number, id: unknown): Placement {
+  const text = Number.isSafeInteger(id) ? String(id) : id
+  if (typeof text === 'string' && text.length > 0 && text.length <= MAX_ID_BYTES) {
+    const hash = murmur3_32Ascii(text, seed)
+    if (hash >= 0) {
+      assertSeed(seed)
+      return { ok: true, id: text, bucket: scaled(hash) }
+    }
   }
-  return Math.floor((murmur3_32(encoder.encode(id), seed) * N_BUCKETS) / HASH_VALUES)
+  const normalized = normalizeId(id)
+  if (!normalized.ok) return normalized
+  return { ok: true, id: normalized.id, bucket: bucketFor(seed, normalized.id) }
 }

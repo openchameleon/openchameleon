@@ -1296,9 +1296,9 @@ reads only the documents whose version changed, so a refresh where nothing chang
 reads (verified in code; the S3 adapter's `ETag` is the version). A document holds one instance's experiments,
 payloads and history inline; archived experiments stay in the document but are not held in memory. Derived
 arithmetic, not measured: at the default interval a server makes 86,400 / 30 = 2,880 listing calls a day, and at the
-old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **No startup or refresh
-timing is measured in this repository's benchmarks**: the one benchmark measures `getVariation`
-([its figures](../packages/openchameleon/src/runtime/README.md)). If you have many instances, measure `create()`
+old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **Startup and
+refresh are measured only over a local folder**, not against a bucket
+([limits and scale](limits-and-scale.md)). If you have many instances, measure `create()`
 against your own bucket before the cutover. Give the documents a dedicated prefix or bucket, because the
 listing walks every key under the prefix.
 

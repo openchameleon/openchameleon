@@ -24,7 +24,7 @@
 
 ## The algorithm in one picture
 
-Derived from `bucketFor` and `assign` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
+Derived from `bucketFor` and `countsToRanges` in `packages/openchameleon/src/core/` (verified in code), with the values of the first
 vector case (measured by running the vectors):
 
 ```
@@ -185,9 +185,9 @@ other arm (`"user-6565"` under seed 17 is such an id). The ranges are cumulative
 `[3300, 6600)` and `[6600, 10000)`. The arm whose range holds the bucket is the variation (`start <= bucket < end`); a count of 0
 gives an empty range that no bucket falls in. The scan is in declared order and returns the first range that holds the bucket.
 
-Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2. The library's scan can
-also answer "unassigned" (no range holds the bucket), which is never treated as control; no stored document produces it today, so
-the vectors have no such case.
+Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2, and the vectors have no
+case without one. For a table of your own that has a gap, the exported `resolveVariation` answers `null` for a bucket no range holds,
+never the control.
 
 Changing the split table or the arms of a live experiment moves users between arms, so the library refuses it: that is a new
 experiment.
@@ -197,7 +197,7 @@ experiment.
 Pseudocode of everything a port needs (the order is the order of the checks):
 
 ```text
-assign(id, seed, arms, counts):
+variation_for(id, seed, arms, counts):
     text = idToString(id)                 # the id rule above; invalid -> refuse and stop
     digest = murmur3_x86_32(utf8(text), seed)           # unsigned
     bucket = (digest * 10000) >> 32                     # 64-bit product

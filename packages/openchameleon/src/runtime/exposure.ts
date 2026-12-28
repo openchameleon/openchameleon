@@ -1,13 +1,14 @@
+import { exposureKey } from '../core/exposure-key.js'
 import type { Clock } from './clock.js'
 import type { Line } from './reporter.js'
-import type { ServedExperiment } from './snapshot.js'
+import type { ServedArm, ServedExperiment } from './snapshot.js'
 import type { ExposureEvent } from './types.js'
 
 /** What serving knows when it puts an id in an arm: enough to build the event. */
 export interface ExposureFacts {
   readonly instance: string
   readonly experiment: ServedExperiment
-  readonly variation: string
+  readonly arm: ServedArm
   /** The id as the string the assignment used. */
   readonly unitId: string
   /** The SHA-256 of the instance document's bytes that decided it. */
@@ -16,16 +17,6 @@ export interface ExposureFacts {
 
 /** Records one exposure. Never throws. */
 export type Expose = (facts: ExposureFacts) => void
-
-/** The one string that is the same for every repeat of one exposure. */
-export function exposureKey(
-  instance: string,
-  experiment: string,
-  variation: string,
-  unitId: string,
-): string {
-  return JSON.stringify([instance, experiment, variation, unitId])
-}
 
 function safeText(read: () => unknown): string | undefined {
   try {
@@ -86,20 +77,20 @@ export function exposureSink(deps: ExposureDeps): Expose {
     return lastIso
   }
   return (facts) => {
-    const { instance, experiment, variation, unitId } = facts
+    const { instance, experiment, arm, unitId } = facts
     try {
       const event: ExposureEvent = {
         schemaVersion: 1,
         instance,
         experiment: experiment.experiment.name,
-        variation,
+        variation: arm.name,
         unit: experiment.experiment.unit,
         unitId,
         revision: experiment.view.revision,
         configVersion: facts.configVersion,
         algorithmVersion: experiment.experiment.algorithmVersion,
         timestamp: timestamp(),
-        exposureKey: exposureKey(instance, experiment.experiment.name, variation, unitId),
+        exposureKey: exposureKey(arm.keyPrefix, unitId),
       }
       const returned = deps.onExposure(event)
       if (returned !== null && (typeof returned === 'object' || typeof returned === 'function')) {

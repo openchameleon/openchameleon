@@ -1,10 +1,10 @@
+import { ALGORITHM_VERSION } from './bucket.js'
 import { assertValidDocument, armsCoverSameLocales, FORMAT_VERSION } from './document.js'
 import type { StoredArm, StoredDocument, StoredExperiment } from './document.js'
 import { isNonEmptyText } from './names.js'
 import { NotFoundError, ValidationError } from './errors.js'
 import { applyChange, replayHistory } from './history.js'
 import type { ExperimentState, ExperimentView, HistoryEntry } from './history.js'
-import { ALGORITHM_VERSION } from './assign.js'
 import type { JsonValue } from './json.js'
 import { countsToPercentages, percentagesToCounts } from './splits.js'
 

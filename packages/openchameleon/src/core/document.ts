@@ -1,5 +1,4 @@
-import { ALGORITHM_VERSION } from './assign.js'
-import { MAX_SEED, isSeed } from './bucket.js'
+import { ALGORITHM_VERSION, MAX_SEED, isSeed } from './bucket.js'
 import { InvalidSplitTableError, ValidationError } from './errors.js'
 import type { ValidationErrorCode } from './errors.js'
 import { countValues, freezeJson, stringifyJson } from './json.js'

@@ -210,8 +210,9 @@ view.forced // true on a QA override; absent otherwise
   exposure to your analytics, so hash personal data such as an email address before passing it.
 - **The result.** `data` is the arm's payload, or the default, deep-frozen, so changing it throws in
   strict mode and cannot change what the next request gets. `variation` and `experiment` are the arm
-  and the experiment the user is in, or `null` and `null` when no experiment is live, the user is in no
-  range, or the id is invalid.
+  and the experiment the user is in, or `null` and `null` when no experiment is live or the id is
+  invalid. The object is frozen too, and calls that get one arm in one language return the same one, so
+  do not use it to tell two calls apart.
 - **Assignment** is a pure function of the id, the experiment's seed and the split table, so a user
   keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
   arm. [Why every experiment has its own seed](../../guide/usage.md#why-every-experiment-has-its-own-seed).
@@ -224,6 +225,36 @@ view.forced // true on a QA override; absent otherwise
   forced view is never an exposure, and it never falls back to bucketing. It throws a `ValidationError`
   with code `FORCE_UNRESOLVED` when the experiment is not on the instance (an archived one is not
   held), has no such variation, or cannot be served on this server because a payload failed its check.
+
+### How fast it is
+
+`getVariation` reads memory only, so its cost is CPU time. These figures come from `pnpm bench`; they
+are a measurement on one machine, not a promise, and the default object, the payloads and the id
+lengths are the bench's own (payloads of 40 items; ids of 36 ASCII characters, 46 in the row that is
+not ASCII). What grows with traffic and what it costs is in
+[limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md).
+
+<!-- bench:begin (written by scripts/bench.mjs) -->
+
+Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+
+| `getVariation` calls per second | 1 instance | 250 instances |
+| ------------------------------- | ---------: | ------------: |
+| a live experiment               |  4,270,437 |     2,883,979 |
+| with a locale                   |    468,792 |       435,660 |
+| an id that is not ASCII         |  1,161,349 |       997,478 |
+| no `onExposure`                 |  6,537,977 |     4,280,552 |
+| no live experiment              |  2,578,565 |     2,326,812 |
+| an invalid id                   |  4,543,917 |     2,947,463 |
+| a forced view                   | 13,452,940 |     5,841,880 |
+
+| With 250 instances                    | Measured |
+| ------------------------------------- | -------: |
+| Start: `create()` over a local folder |    82 ms |
+| One refresh with nothing changed      |  36.3 ms |
+| Heap held per instance                |    48 KB |
+
+<!-- bench:end -->
 
 ## Exposure: `onExposure`
 
