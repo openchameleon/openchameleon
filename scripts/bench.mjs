@@ -116,7 +116,7 @@ async function measure() {
     [draftStorage, false],
   ]) {
     for (let i = 0; i < INSTANCES; i++) {
-      const handle = await OpenChameleon.manage(name(i), { storage: store, logger: quiet })
+      const handle = await OpenChameleon.manage(name(i), { storage: store })
       const locale = (arm) => ({ 'es-MX': { layout: `${arm}-es` } })
       await handle.createExperiment(
         { name: 'exp-1' },

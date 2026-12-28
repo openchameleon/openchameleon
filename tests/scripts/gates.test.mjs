@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const FILES = ['scripts/checks/gates.py', 'package.json', '.github/workflows/ci.yml']
 
-/** Runs the check on a copy of the repository's files, after taking `text` out of `file`. */
-function run(file, text) {
+/** Runs the check on a copy of the repository's files, after putting `other` (nothing) for `text` in `file`. */
+function run(file, text, other = '') {
   const copy = mkdtempSync(join(tmpdir(), 'gates-test-'))
   try {
     for (const rel of FILES) {
@@ -24,7 +24,7 @@ function run(file, text) {
     if (file) {
       const before = readFileSync(join(copy, file), 'utf8')
       assert.ok(before.includes(text), `${file} no longer holds ${text}`)
-      writeFileSync(join(copy, file), before.replace(text, ''))
+      writeFileSync(join(copy, file), before.replace(text, other))
     }
     return spawnSync('python3', [join(copy, FILES[0])], { encoding: 'utf8' })
   } finally {
@@ -34,6 +34,15 @@ function run(file, text) {
 
 test('the repository passes', () => {
   const result = run()
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+})
+
+test('a gate that CI runs as `pnpm run <gate>` counts', () => {
+  const result = run(
+    '.github/workflows/ci.yml',
+    '- run: pnpm lint:arch',
+    '- run: pnpm run lint:arch',
+  )
   assert.equal(result.status, 0, result.stdout + result.stderr)
 })
 
