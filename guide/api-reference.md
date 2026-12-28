@@ -24,7 +24,6 @@
   - [Options of the management calls](#options-of-the-management-calls)
   - [Hooks and their arguments](#hooks-and-their-arguments)
   - [The file adapter](#the-file-adapter)
-  - [Split-table helpers](#split-table-helpers)
   - [Errors](#errors)
   - [Types](#types)
 - [`openchameleon/adapter-kit`](#openchameleonadapter-kit)
@@ -46,7 +45,7 @@
 
 | Package              | Entry point                 | What it holds                                                                            | Detail in                                                                                       |
 | -------------------- | --------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `openchameleon`      | `openchameleon`             | the runtime, the management calls, the file adapter, the errors, the split-table helpers | [README](../packages/openchameleon/README.md)                                                   |
+| `openchameleon`      | `openchameleon`             | the runtime, the management calls, the file adapter, the errors                          | [README](../packages/openchameleon/README.md)                                                   |
 | `openchameleon`      | `openchameleon/adapter-kit` | what someone writing a storage adapter imports                                           | [README](../packages/openchameleon/README.md#openchameleonadapter-kit-and-openchameleontesting) |
 | `openchameleon`      | `openchameleon/testing`     | the adapter conformance checks and the stale-write probe                                 | [README](../packages/openchameleon/README.md#openchameleonadapter-kit-and-openchameleontesting) |
 | `@openchameleon/s3`  | `@openchameleon/s3`         | the Amazon S3 storage adapter and a read-only reader                                     | [README](../packages/s3/README.md)                                                              |
@@ -90,11 +89,10 @@ Detail: [Start the library](../packages/openchameleon/README.md#start-the-librar
 
 `OpenChameleon.manage(name, options)` takes a `ManageOptions`.
 
-| Option             | Type              | Default           | What it does                                                                             |
-| ------------------ | ----------------- | ----------------- | ---------------------------------------------------------------------------------------- |
-| `storage`          | `IStorageAdapter` | required          | where the documents live                                                                 |
-| `logger`           | `Logger`          | none              | accepted for symmetry with `create`; management calls raise typed errors and log nothing |
-| `maxDocumentBytes` | `number`          | `1048576` (1 MiB) | the largest document read or written, in bytes                                           |
+| Option             | Type              | Default           | What it does                                   |
+| ------------------ | ----------------- | ----------------- | ---------------------------------------------- |
+| `storage`          | `IStorageAdapter` | required          | where the documents live                       |
+| `maxDocumentBytes` | `number`          | `1048576` (1 MiB) | the largest document read or written, in bytes |
 
 ### The `Chameleon` calls
 
@@ -194,14 +192,6 @@ A hook is never awaited; one that throws or rejects is caught and logged as `HOO
 | ------ | -------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
 | `dir`  | `string` | required | the folder that holds the documents; it must already exist (a relative path is resolved once, when `file` is called) |
 
-### Split-table helpers
-
-| Export                            | Kind     | What it is                                                                                                                                | Detail                                                                         |
-| --------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `N_BUCKETS`                       | constant | `10000`, the number of buckets a split table divides                                                                                      | [Split-table helpers](../packages/openchameleon/README.md#split-table-helpers) |
-| `resolveVariation(table, bucket)` | function | the variation whose range holds the bucket, or `null` when none does                                                                      | same                                                                           |
-| `assertValidSplitTable(table)`    | function | throws `InvalidSplitTableError` for non-integer bounds, a range outside `[0, N_BUCKETS)`, an inverted range or an overlap; gaps are legal | same                                                                           |
-
 How an id becomes a bucket is specified in [How an id becomes a variation](assignment.md).
 
 ### Errors
@@ -242,7 +232,7 @@ Every item here is exported as a type from `openchameleon`. Detail: [Exported ty
 | `ErrorCode`, `StartupErrorCode`, `ValidationErrorCode`, `ConflictErrorCode`, `NotFoundErrorCode`, `StorageErrorCode` | the unions of the [error codes](#error-codes)                                                                     |
 | `ChameleonErrorOptions`                                                                                              | the optional second argument of every error: `{ cause? }`                                                         |
 | `JsonValue`                                                                                                          | any value JSON can hold                                                                                           |
-| `SplitRange`, `SplitTable`, `VariationKey`                                                                           | a half-open bucket range owned by a variation, an ordered table of them, and a variation's key                    |
+| `VariationKey`                                                                                                       | a variation's key                                                                                                 |
 | `FileAdapterOptions`                                                                                                 | the options of `file`                                                                                             |
 
 ## `openchameleon/adapter-kit`

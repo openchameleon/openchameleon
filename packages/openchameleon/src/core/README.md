@@ -33,8 +33,7 @@ Status: built; living.
 ```
 src/core/
 ├── types.ts    shared types: VariationKey, SplitRange, SplitTable
-├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges,
-│               resolveVariation, assertValidSplitTable
+├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges
 ├── hash.ts     murmur3_32 over bytes, murmur3_32Ascii over an ASCII string
 ├── bucket.ts   normalizeId, bucketFor, placeId: from an id and a seed to a bucket
 ├── exposure-key.ts  exposureKeyPrefix, exposureKey: the text that is the same for every repeat
@@ -50,10 +49,8 @@ src/core/
 
 - **types.ts**: the vocabulary the other files share. A split table is a list of half-open ranges
   over the buckets `[0, N_BUCKETS)`.
-- **splits.ts**: split tables (below), and turning a bucket into a variation (or `null` when no
-  range covers it: the id is unassigned). `assertValidSplitTable` checks a list of ranges: gaps and
-  empty ranges (a 0% arm) are legal; overlaps, inverted, non-integer or out-of-range ranges throw
-  `InvalidSplitTableError`.
+- **splits.ts**: split tables (below): whole percentages to bucket counts, the check on stored counts,
+  and counts to ranges.
 - **errors.ts**: every error the library raises, and the one table of codes.
 
 ## Conformance vectors
@@ -78,7 +75,7 @@ bucket counts, so no percentage is ever rounded.
         ▼
  half-open [start, end)           [0,5000) [5000,10000)
                                                       [0,0) [0,10000)    [0,3300) [3300,6600) [6600,10000)
-        │  resolveVariation       first range containing the bucket
+        │  the request path       first range containing the bucket
         ▼
  the arm for that bucket
 ```
@@ -198,8 +195,7 @@ against SMHasher's verification value for the x86 32-bit function, `0xB0F57EE3`.
 
 The request path (`../runtime/serve.ts`) places the id with `placeId`, then takes the first arm whose
 range, built from the stored counts with `countsToRanges`, holds the bucket. A bad id is refused and
-nothing is bucketed. Stored counts cover every bucket, so every usable id gets an arm; for a table of
-your own that has a gap, `resolveVariation` answers `null`, never the control. `ALGORITHM_VERSION`, in `bucket.ts`, is
+nothing is bucketed. Stored counts cover every bucket, so every usable id gets an arm. `ALGORITHM_VERSION`, in `bucket.ts`, is
 2: a stored document that names another is refused when it is read.
 
 Worked example (derived: computed by this code). Seed 2903771455, counts `[5000, 5000]` (control,
@@ -506,7 +502,7 @@ Error
     │   │                                EXPERIMENT_EXISTS, ANOTHER_EXPERIMENT_LIVE, INVALID_STATE,
     │   │                                LIVE_CHANGE_REFUSED, EXPERIMENT_IS_LIVE, NOT_ARCHIVED,
     │   │                                CONTINUE_FROM_MISMATCH, LOCALES_INCOMPLETE
-    │   └── InvalidSplitTableError       always INVALID_SPLIT_TABLE; thrown by assertValidSplitTable
+    │   └── InvalidSplitTableError       always INVALID_SPLIT_TABLE; a bad split
     ├── ConflictError                    CONFLICT
     ├── NotFoundError                    NOT_FOUND
     └── StorageError                     STORAGE_FAILED, CONDITIONAL_WRITES_UNSUPPORTED
@@ -530,10 +526,14 @@ rather than `instanceof` when two copies of the package may be loaded, since a c
 does not match the other's.
 
 ```ts
-import { assertValidSplitTable, ChameleonError, ValidationError } from 'openchameleon'
+import { ChameleonError, file, OpenChameleon, ValidationError } from 'openchameleon'
+
+const admin = await OpenChameleon.manage('paywall', { storage: file({ dir: './experiments' }) })
 
 try {
-  assertValidSplitTable([{ variation: 'control', start: 100, end: 100 }])
+  const control = { name: 'control', data: { layout: 'classic' } }
+  const slideshow = { name: 'slideshow', data: { layout: 'slideshow' } }
+  await admin.createExperiment({ name: 'paywall-2026' }, control, [slideshow], [60, 60])
 } catch (error) {
   if (error instanceof ValidationError) {
     // refused input: show it to the person who made the change

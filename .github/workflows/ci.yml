@@ -134,8 +134,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
           echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
       - run: pnpm install --frozen-lockfile
-      # What `pnpm build` runs. Written this way so `scripts/checks/gates.py`, which reads a `pnpm <gate>` step
-      # as one of the build and test job's gates, finds gate steps in that one job only.
+      # What `pnpm build` runs. Not written `pnpm build`, which `scripts/checks/gates.py` would count as the build
+      # gate even if the build and test job above had lost it.
       - run: pnpm -r run build
       # 22.0.0 is the oldest version `engines` admits. The build tools do not run on it, so the switch comes after the build.
       - name: Switch to the oldest Node

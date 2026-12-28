@@ -1,7 +1,7 @@
 import { ALGORITHM_VERSION } from '@/core/bucket.js'
 import { bucketFor } from '@/core/bucket.js'
 import { murmur3_32 } from '@/core/hash.js'
-import { N_BUCKETS, countsToRanges, resolveVariation } from '@/core/splits.js'
+import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
 
 /** The version of the vectors file itself. Any change to the published vectors raises it. */
 export const SPEC_VERSION = 2
@@ -51,8 +51,10 @@ function makeCase(id: string | number, seed: number, splits: readonly number[]):
   const text = String(id)
   const digest = digestOf(seed, text)
   const bucket = bucketFor(seed, text)
-  const variation = resolveVariation(countsToRanges(arms, splits), bucket)
-  if (variation === null) throw new Error('splits must cover every bucket')
+  const variation = countsToRanges(arms, splits).find(
+    (r) => bucket >= r.start && bucket < r.end,
+  )?.variation
+  if (variation === undefined) throw new Error('splits must cover every bucket')
   return { id, seed, arms, splits: [...splits], digest, bucket, variation }
 }
 

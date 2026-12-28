@@ -186,8 +186,7 @@ other arm (`"user-6565"` under seed 17 is such an id). The ranges are cumulative
 gives an empty range that no bucket falls in. The scan is in declared order and returns the first range that holds the bucket.
 
 Because the counts always cover all 10,000 buckets, every valid id is assigned to an arm in version 2, and the vectors have no
-case without one. For a table of your own that has a gap, the exported `resolveVariation` answers `null` for a bucket no range holds,
-never the control.
+case without one.
 
 Changing the split table or the arms of a live experiment moves users between arms, so the library refuses it: that is a new
 experiment.

@@ -37,7 +37,6 @@ only `OpenChameleon.create` reads the store.
 - [The other `Chameleon` calls and `close`](#the-other-chameleon-calls-and-close)
 - [The file adapter: `file()`](#the-file-adapter-file)
 - [`openchameleon/adapter-kit` and `openchameleon/testing`](#openchameleonadapter-kit-and-openchameleontesting)
-- [Split-table helpers](#split-table-helpers)
 - [Exported types](#exported-types)
 - [Payload keys that are refused](#payload-keys-that-are-refused)
 - [Errors](#errors)
@@ -567,15 +566,6 @@ for (const check of checks) {
 }
 ```
 
-## Split-table helpers
-
-The deterministic assignment's split-table helpers are exported from `openchameleon` too:
-`N_BUCKETS` (10,000, the number of buckets a table divides), `resolveVariation(table, bucket)` (the
-variation whose range holds the bucket, or `null` when none does) and `assertValidSplitTable(table)`
-(throws `InvalidSplitTableError` for a table with non-integer bounds, a range outside `[0, N_BUCKETS)`,
-an inverted range or an overlap; gaps are legal and mean unassigned). `InvalidSplitTableError` is a
-`ValidationError` whose `code` is `INVALID_SPLIT_TABLE`.
-
 ## Exported types
 
 Names only; each is exported as a type.
@@ -585,7 +575,7 @@ Names only; each is exported as a type.
   `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExperimentsRead`, `ExposureEvent`,
   `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Hooks`, `Instance`, `InstanceOptions`,
   `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
-  `NotFoundErrorCode`, `RefreshInfo`, `SplitRange`, `SplitTable`, `StartInfo`, `StartupErrorCode`,
+  `NotFoundErrorCode`, `RefreshInfo`, `StartInfo`, `StartupErrorCode`,
   `StorageErrorCode`, `Swapped`, `ValidationErrorCode`, `Variation`, `VariationKey`, `WriteOptions`.
 - `openchameleon/adapter-kit`: `AdapterCapabilities`, `IStorageAdapter`, `ListEntry`, `ListOptions`,
   `ListResult`, `ListSucceeded`, `ReadFound`, `ReadOptions`, `ReadResult`, `ReadUnchanged`, `StorageFailure`,

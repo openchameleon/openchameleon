@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-import docscope
+from tracked import tracked_files
 
 PAGE = "guide/code-map.md"
 # Described as a whole, with its README as the reference for its files.
@@ -124,11 +124,7 @@ def main():
         print("codemap: FAILED (the rule no longer reads its own examples)")
         return 1
     root = _repo_root()
-    try:
-        paths = [p for p in docscope.tracked_files(root) if (root / p).exists()]
-    except docscope.ScopeError as error:
-        print(f"codemap: FAILED ({error})")
-        return 1
+    paths = [p for p in tracked_files(root) if (root / p).exists()]
     count = sum(1 for p in paths if SOURCE.fullmatch(p) and not p.endswith(".md"))
     if count == 0 or not (root / PAGE).is_file():
         print(f"codemap: FAILED (scope error: {count} source files read, {PAGE} must exist)")
