@@ -426,10 +426,9 @@ live.state // 'live'
   no exposure warning, so another instance's broken document cannot stop it. It rejects with
   `StartupError` when that document cannot be read, and with `INVALID_NAME` for a bad name. An app that
   serves and manages in one process uses an instance or `chameleon.manage(name)`. Its options are
-  `storage` (required; a missing one rejects with a `TypeError`), `maxDocumentBytes` (as in `create`:
+  `storage` (required; a missing one rejects with a `TypeError`) and `maxDocumentBytes` (as in `create`:
   a positive integer or a `RangeError` rejection; a stored document over the limit rejects with
-  `INVALID_DOCUMENT` at open, and a write that would exceed it with `DOCUMENT_TOO_LARGE`) and `logger`,
-  which is accepted for symmetry with `create` and unused: the static `manage` logs nothing.
+  `INVALID_DOCUMENT` at open, and a write that would exceed it with `DOCUMENT_TOO_LARGE`). It logs nothing.
 - **Which copy the listings read.** On an instance or `chameleon.manage(name)`, `getActiveExperiment()`
   and `getAllExperiments()` show what this process serves, and a write through any of them is served by
   `getVariation` at once. The static handle holds the document it last read or wrote.

@@ -60,8 +60,8 @@ document nor the probe file, or a read with a `maxBytes` that is not a positive 
 
 **Thrown.** Only when `s3()` or `s3Reader()` is called with options that cannot work, a `TypeError`: an empty or missing
 `bucket`; an empty `region`, `endpoint` or `expectedBucketOwner`; `client` together with `region` or `endpoint`. The
-program fails where it builds the adapter. No method throws for a string key; a key that is not a string, from plain
-JavaScript, makes the adapter's `read` and `write` reject with a `TypeError`.
+program fails where it builds the adapter. No method throws: a key that is not a string, from plain JavaScript, is answered
+`failed` by the adapter's `read` and `write`.
 
 **Returned.** Every method answers `{ ok: false, kind }`. `failureKindOf`, in the order it tests:
 
