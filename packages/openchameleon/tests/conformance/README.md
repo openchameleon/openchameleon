@@ -103,7 +103,9 @@ modulo four bytes, and ids of exactly 256 bytes; digests above and below 2^31; f
 tables, including counts that are not whole percentages (`[5001, 4999]`, `[3334, 3333, 3333]`, `[101, 9899]`,
 `[10000, 0]`), the bucket on each side of every range edge (including a 0% control and a 0% middle arm), with
 the ids that were found by searching `edge-0`, `edge-1`, ... recorded in the file; the seeds 0, 1, 17, 299, 2^31 and 4,294,967,295, each with a
-UUID, `alice` and `user-6565`; and a bulk set over five seeds, including 0 and 4,294,967,295.
+UUID, `alice` and `user-6565`; one id whose digest is just below a bucket edge, which an implementation that
+scales by 2^32 - 1 in place of 2^32 puts in the next bucket and the other arm (about one id in 860,000 shows that
+slip, derived by counting the digests); and a bulk set over five seeds, including 0 and 4,294,967,295.
 
 One case has the id `-0`, written as that JSON literal in the file's text. An implementation treats it
 as the id `0` and expects the digest, bucket and arm of `0` with the same seed and splits. JSON text can
@@ -307,7 +309,7 @@ by the independent implementation before the change can merge.
 
 1. **One-place changes fail.** It runs the runner against copies of the implementation, each changed in
    one place, and requires at least one mismatch for each: seed 0 instead of the experiment's, the seed
-   written as text before the id, the digest taken modulo 10,000, its top bit flipped, the digest read as signed, a number hashed as `"123.0"`
+   written as text before the id, the digest taken modulo 10,000, the digest scaled by 2^32 - 1, its top bit flipped, the digest read as signed, a number hashed as `"123.0"`
    text, and the range scan inclusive at the end. An implementation that accepts an id it must refuse,
    and one that repairs a lone surrogate instead of refusing it, fail too.
 2. **The file is well-formed.** Every string in it, keys included, is well-formed Unicode and the text is

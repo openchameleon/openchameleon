@@ -27,6 +27,7 @@ interface Variant {
   ignoreSeed?: boolean
   seedInKey?: boolean
   modulo?: boolean
+  scale?: number
   xorDigest?: boolean
   signed?: boolean
   numberText?: (n: number) => string
@@ -86,7 +87,9 @@ function implementation(variant: Variant = {}): Implementation {
     let digest = murmur3_32(encoder.encode(key), variant.ignoreSeed ? 0 : seed)
     if (variant.xorDigest) digest = (digest ^ 0x80000000) >>> 0
     if (variant.signed) digest = digest | 0
-    const bucket = variant.modulo ? digest % N_BUCKETS : Math.floor((digest * N_BUCKETS) / 2 ** 32)
+    const bucket = variant.modulo
+      ? digest % N_BUCKETS
+      : Math.floor((digest * N_BUCKETS) / (variant.scale ?? 2 ** 32))
     const ranges = countsToRanges(arms, splits)
     const hit = ranges.find((r) =>
       variant.inclusiveEnd
@@ -201,6 +204,7 @@ describe('our implementation against the vectors', () => {
     ['seed 0 instead of the experiment seed', { ignoreSeed: true }],
     ['the seed as text before the id', { seedInKey: true }],
     ['the digest modulo 10,000 instead of scaled', { modulo: true }],
+    ['the digest scaled by 2^32 - 1', { scale: 2 ** 32 - 1 }],
     ['the digest with its top bit flipped', { xorDigest: true }],
     ['the digest read as signed', { signed: true }],
     ['a number hashed as "123.0" style text', { numberText: (n) => `${n}.0` }],
