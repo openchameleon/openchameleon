@@ -4,7 +4,7 @@
  */
 import { actionOf, foundOf, type Found } from './advice.js'
 import { convertInstance } from './convert.js'
-import { toKey, uniqueKeys, type MadeKey } from './keys.js'
+import { sharedKeys, uniqueKeys, type MadeKey } from './keys.js'
 import type { Expected } from './old-live.js'
 import {
   notBuilt,
@@ -16,8 +16,8 @@ import {
   type PlannedInstance,
   type Planning,
 } from './plan.js'
-import type { OldStore } from './read-old.js'
-import type { Blocker, Report, ReportInstance } from './report.js'
+import type { OldStore, ReadInstance } from './read-old.js'
+import type { Blocker, Reason, Report, ReportInstance } from './report.js'
 import { isLeft, type OfferFacts, type Theirs } from './skips.js'
 import { readExisting } from './target.js'
 import { failureOfError, NOT_ATTEMPTED, type WriteFailure } from './write.js'
@@ -105,16 +105,44 @@ function unreadableFolders(run: Run): {
 }
 
 /**
- * The new name of every old folder. A folder that cannot be read holds its name too when it is a
- * valid one, so that repairing it changes no other name.
+ * The new name of every old folder. A folder that cannot be read holds its name too, so that
+ * repairing it changes no other name.
  */
 function namesFor(old: OldStore): ReadonlyMap<string, MadeKey> {
   const folders = [
     ...old.instances.map((read) => read.old.folder),
-    ...old.unreadable.map(({ folder }) => folder).filter((folder) => toKey(folder) === folder),
-  ]
+    ...old.unreadable.map(({ folder }) => folder),
+  ].sort()
   const made = uniqueKeys(folders)
   return new Map(folders.map((folder, i) => [folder, made[i] as MadeKey]))
+}
+
+const CHANGED: Reason = {
+  code: 'OLD_STORE_CHANGED',
+  message: 'the old store changed while it was read: freeze edits and run again',
+}
+
+/** The live name-id the conversion took from an index, `null` when it saw none. */
+function convertedLive({ old }: ReadInstance): string | null {
+  const served = [...old.experiments, ...old.unreadable].some(
+    (one) => !one.inArchive && one.key === old.activeKey,
+  )
+  return served ? old.activeKey : null
+}
+
+/**
+ * The instances whose live experiment the conversion and the proof did not read the same: the index
+ * is read once for each, and the old store may have changed between. One the conversion did not read
+ * at all is left to the coverage check.
+ */
+function changedIn(run: Run): ReadonlySet<string> {
+  const proof = new Map(run.expected.map((one) => [one.folder, one.key]))
+  return new Set(
+    run.old.instances
+      .filter((one) => (proof.get(one.old.folder) ?? null) !== convertedLive(one))
+      .map((one) => one.old.folder)
+      .filter((folder) => !run.skip.has(folder)),
+  )
 }
 
 export async function planRun(run: Run): Promise<RunPlan> {
@@ -122,6 +150,7 @@ export async function planRun(run: Run): Promise<RunPlan> {
   const { reports, blockers } = unreadableFolders(run)
   let failure: WriteFailure | undefined
   const made = namesFor(old)
+  const sharedNames = sharedKeys([...made.values()])
   const theirs = new Map<string, Theirs>()
   // What the target serves in place of a live experiment that is left out.
   const note = async (folder: string, key: string): Promise<void> => {
@@ -143,6 +172,11 @@ export async function planRun(run: Run): Promise<RunPlan> {
     const entry: Entry = {
       read,
       made: made.get(folder) as MadeKey,
+      // A name that is not the old one can be another old name's, one that is gone included.
+      shared:
+        (made.get(folder) as MadeKey).renamed ||
+        sharedNames.has((made.get(folder) as MadeKey).plain),
+      mayBeAnothers: sharedNames.has((made.get(folder) as MadeKey).plain),
       // What --skip leaves out gets no overlays built, so it cannot count against the limits.
       converted: convertInstance(
         read.old,
@@ -177,10 +211,20 @@ export async function planRun(run: Run): Promise<RunPlan> {
       blockers.push(foundOf(read.old.folder, null, reason))
     }
   }
-  const coverage = coverageOf(expected, instances, isLeftOut, blockers)
+  const changed = changedIn(run)
+  // What else was found about them compares two different stores.
+  const settled = [
+    ...blockers.filter((one) => !changed.has(one.instance)),
+    ...[...changed].map((folder) => foundOf(folder, null, CHANGED)),
+  ]
+  const read = instances.map(({ entry, plan: one }) => ({
+    entry,
+    plan: changed.has(entry.read.old.folder) ? { ...one, proven: false } : one,
+  }))
+  const coverage = coverageOf(expected, read, isLeftOut, settled)
   const facts: OfferFacts = { names: run.names, served: run.served, theirs }
   // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
-  const found = [...blockers, ...(failure === undefined ? coverage.blockers : [])]
+  const found = [...settled, ...(failure === undefined ? coverage.blockers : [])]
   return {
     unreadable: reports,
     instances,

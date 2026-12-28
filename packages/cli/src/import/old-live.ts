@@ -19,20 +19,24 @@ export interface OldLive {
 
 export interface Expected {
   readonly folder: string
+  /** The name-id it served; `undefined` when the index cannot be read. */
+  readonly key: string | undefined
   /** `undefined` when what it served cannot be read. */
   readonly live: OldLive | undefined
 }
 
 /** `undefined` when the instance served nothing. */
 function expectedOf(folder: string, index: unknown): Expected | undefined {
-  if (!isTree(index) || !isTree(index.experiments)) return { folder, live: undefined }
+  if (!isTree(index) || !isTree(index.experiments)) {
+    return { folder, key: undefined, live: undefined }
+  }
   const { activeExperiment, experiments } = index
   if (typeof activeExperiment !== 'string' || !Object.hasOwn(experiments, activeExperiment)) {
     return undefined
   }
   const record = experiments[activeExperiment]
   if (!isTree(record) || !isTree(record.control) || !Array.isArray(record.variations)) {
-    return { folder, live: undefined }
+    return { folder, key: activeExperiment, live: undefined }
   }
   const arms = [record.control, ...(record.variations as unknown[])].map((arm) => {
     const one = isTree(arm) ? arm : {}
@@ -40,6 +44,7 @@ function expectedOf(folder: string, index: unknown): Expected | undefined {
   })
   return {
     folder,
+    key: activeExperiment,
     live: {
       seed: Object.hasOwn(index, 'hashSeed') ? index.hashSeed : 1,
       splits: Array.isArray(record.splits) ? (record.splits as unknown[]) : [],
@@ -49,28 +54,35 @@ function expectedOf(folder: string, index: unknown): Expected | undefined {
   }
 }
 
-/**
- * Every instance of the old store that served an experiment, or may have: those the root index
- * lists and every folder with an `index.json`.
- */
-export async function readOldLive(source: OldSource): Promise<readonly Expected[]> {
+export interface OldServed {
+  /** Every instance that served an experiment, or may have. */
+  readonly expected: readonly Expected[]
+  /** Instances the root index lists as live whose own index names no live experiment. */
+  readonly idle: readonly string[]
+}
+
+/** Reads those the root index lists and every folder with an `index.json`. */
+export async function readOldLive(source: OldSource): Promise<OldServed> {
   const keys = await source.list()
   const root = await readOldJson(source, INDEX)
   const listed = root !== undefined && 'value' in root ? activeInstancesOf(root.value) : undefined
+  const active = new Set(listed)
   const folders = new Set([
-    ...(listed ?? []),
+    ...active,
     ...keys
       .filter((key) => key.endsWith(`/${INDEX}`))
       .map((key) => key.slice(0, -INDEX.length - 1)),
   ])
   const found: Expected[] = []
+  const idle: string[] = []
   for (const folder of [...folders].sort()) {
     const index = await readOldJson(source, `${folder}/${INDEX}`)
     const one =
       index !== undefined && 'value' in index
         ? expectedOf(folder, index.value)
-        : { folder, live: undefined }
+        : { folder, key: undefined, live: undefined }
     if (one !== undefined) found.push(one)
+    else if (active.has(folder)) idle.push(folder)
   }
-  return found
+  return { expected: found, idle }
 }
