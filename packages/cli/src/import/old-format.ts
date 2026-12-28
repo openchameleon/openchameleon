@@ -1,4 +1,5 @@
 import type { JsonValue } from 'openchameleon'
+import { isTree } from './old-json.js'
 
 /** One arm of an old experiment: the control or a variation. */
 export interface OldArm {
@@ -27,10 +28,13 @@ export interface OldExperiment {
   readonly variations: readonly OldArm[]
   /** The stored percentages, whatever they were (empty, or not matching the arms, meant equal). */
   readonly splits: readonly unknown[]
-  /** Arm key to locale to the old `{ path: translated text }` map (`default` is skipped later). */
-  readonly translations: Readonly<
-    Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
-  >
+  /**
+   * Arm key to the locales it has texts for. A text with no finished translation in `served` was
+   * never shown to anyone; `default` is the base text.
+   */
+  readonly texts: Readonly<Record<string, readonly string[]>>
+  /** Arm key to locale to what the old library served for that locale (`null`: nothing). */
+  readonly served: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>
   readonly createdAt: number | undefined
   readonly activatedAt: number | undefined
   readonly archivedAt: number | undefined
@@ -55,14 +59,17 @@ export interface OldInstance {
   readonly hasTemplate: boolean
   /** True when every leaf of the template is blank (`''`, `0`, `false`, `null`, `[]` or `{}`). */
   readonly templateIsBlank: boolean
+  /**
+   * The seed the old library hashed with: the stored `hashSeed`, or 1 when none is stored. The old
+   * hash used any number as a 32-bit value, so a finite one is that value; `null` when the stored
+   * value is not a finite number, so it cannot be copied.
+   */
+  readonly seed: number | null
   readonly experiments: readonly OldExperiment[]
   readonly unreadable: readonly UnreadableExperiment[]
 }
 
 type Tree = Record<string, unknown>
-
-const isTree = (value: unknown): value is Tree =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Text or a number the old library accepted as a name or an id, as text; `undefined` when it is neither. */
 function textOf(value: unknown): string | undefined {
@@ -99,18 +106,36 @@ function periodsOf(map: unknown): OldPeriod[] {
   return periods.sort((a, b) => a.start - b.start)
 }
 
-function translationsOf(map: unknown): OldExperiment['translations'] {
-  const out: Record<string, Record<string, Record<string, unknown>>> = {}
+function textsOf(map: unknown): OldExperiment['texts'] {
+  if (!isTree(map)) return {}
+  return Object.fromEntries(
+    Object.entries(map).flatMap(([armKey, byLocale]) =>
+      isTree(byLocale)
+        ? [[armKey, Object.keys(byLocale).filter((locale) => locale !== 'default')]]
+        : [],
+    ),
+  )
+}
+
+/** The old library served `translatedVariationsMap[arm][locale].data`, and nothing for a falsy one. */
+function servedOf(map: unknown): OldExperiment['served'] {
+  const out: Record<string, Record<string, JsonValue>> = {}
   if (!isTree(map)) return out
   for (const [armKey, byLocale] of Object.entries(map)) {
     if (!isTree(byLocale)) continue
-    const locales: Record<string, Record<string, unknown>> = {}
-    for (const [locale, paths] of Object.entries(byLocale)) {
-      if (isTree(paths)) locales[locale] = paths
+    const locales: Record<string, JsonValue> = {}
+    for (const [locale, arm] of Object.entries(byLocale)) {
+      locales[locale] = ((isTree(arm) && arm.data) || null) as JsonValue
     }
     out[armKey] = locales
   }
   return out
+}
+
+function seedOf(index: Tree): number | null {
+  if (!Object.hasOwn(index, 'hashSeed')) return 1
+  const seed = index.hashSeed
+  return typeof seed === 'number' && Number.isFinite(seed) ? seed >>> 0 : null
 }
 
 const UNREADABLE =
@@ -144,7 +169,8 @@ function experimentOf(
     control,
     variations: variations as OldArm[],
     splits: Array.isArray(value.splits) ? (value.splits as unknown[]) : [],
-    translations: translationsOf(value.translationsMap),
+    texts: textsOf(value.translationsMap),
+    served: servedOf(value.translatedVariationsMap),
     createdAt: msOf(value.createdAt),
     activatedAt: msOf(value.activatedAt),
     archivedAt: msOf(value.archivedAt),
@@ -161,7 +187,8 @@ function leavesAreBlank(value: unknown): boolean {
     if (Array.isArray(node)) {
       if (node.length > 0) return false
     } else if (isTree(node)) {
-      stack.push(...Object.values(node))
+      // One at a time: a very wide object is too many arguments for one call.
+      for (const child of Object.values(node)) stack.push(child)
     } else if (node !== '' && node !== 0 && node !== false && node !== null) {
       return false
     }
@@ -193,6 +220,7 @@ export function readOldInstance(folder: string, index: unknown, archive: unknown
     activeKey: typeof index.activeExperiment === 'string' ? index.activeExperiment : null,
     hasTemplate: index.template !== undefined && index.template !== null,
     templateIsBlank: index.template !== undefined && leavesAreBlank(index.template),
+    seed: seedOf(index),
     experiments,
     unreadable,
   }

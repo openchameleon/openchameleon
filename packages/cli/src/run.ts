@@ -19,6 +19,9 @@ const IMPORT_ONLY = [
   ['fromDir', 'from-dir'],
   ['defaults', 'defaults'],
   ['map', 'map'],
+  ['skip', 'skip'],
+  ['checkIds', 'check-ids'],
+  ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]
 
 /** The operator the environment names; an empty or blank value counts as not set. */

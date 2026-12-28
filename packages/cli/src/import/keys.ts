@@ -38,13 +38,68 @@ export interface MadeKey {
  * the same names asked in the same order always get the same keys. A suffix never pushes a key past
  * 64 characters: the plain key is cut to make room.
  */
-export function uniqueKey(text: string, taken: Set<string>): MadeKey {
+export function uniqueKey(
+  text: string,
+  taken: Set<string>,
+  /** Per plain key, the last suffix tried: `taken` only grows, so none before it is free again. */
+  tried = new Map<string, number>(),
+): MadeKey {
   const plain = toKey(text)
   let key = plain
-  for (let n = 2; taken.has(key); n += 1) {
+  let n = tried.get(plain) ?? 1
+  while (taken.has(key)) {
+    n += 1
     const suffix = `-${n}`
     key = `${plain.slice(0, MOST_CHARACTERS - suffix.length)}${suffix}`
   }
+  tried.set(plain, n)
   taken.add(key)
   return { key, plain, renamed: key !== text, suffixed: key !== plain }
+}
+
+/**
+ * {@link uniqueKey} for a set of names, in their order: those that are valid keys already take
+ * theirs first, so no converted name can push one of them to a suffix.
+ */
+export function uniqueKeys(texts: readonly string[]): MadeKey[] {
+  const taken = new Set<string>()
+  const made = new Array<MadeKey>(texts.length)
+  const tried = new Map<string, number>()
+  for (const valid of [true, false]) {
+    texts.forEach((text, i) => {
+      if ((toKey(text) === text) === valid) made[i] = uniqueKey(text, taken, tried)
+    })
+  }
+  return made
+}
+
+/** True when `key` is what one of the plain keys gets with a suffix added, whether or not it is taken. */
+export function isSuffixedKey(key: string, plains: ReadonlySet<string>): boolean {
+  const suffix = /-[0-9]+$/.exec(key)?.[0]
+  if (suffix === undefined) return false
+  const stem = key.slice(0, -suffix.length)
+  // A plain key too long for the suffix was cut to make room.
+  return (
+    plains.has(stem) ||
+    (key.length === MOST_CHARACTERS && [...plains].some((plain) => plain.startsWith(stem)))
+  )
+}
+
+/**
+ * The keys that more than one of `names` can take when some of them come or go: a plain key several
+ * make, each key given to one of those, and a key that a changed name would get with a suffix.
+ */
+export function sharedKeys(
+  names: readonly Pick<MadeKey, 'key' | 'plain' | 'renamed'>[],
+): ReadonlySet<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const { plain } of names) {
+    if (seen.has(plain)) shared.add(plain)
+    seen.add(plain)
+  }
+  // A name that is a valid key already never gets a suffix from another one.
+  const changed = new Set(names.flatMap((one) => (one.renamed ? [one.plain] : [])))
+  const given = names.filter((one) => shared.has(one.plain) || isSuffixedKey(one.key, changed))
+  return new Set([...shared, ...given.map((one) => one.key)])
 }

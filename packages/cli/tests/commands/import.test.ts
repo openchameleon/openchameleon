@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OpenChameleon, type Experiment, type JsonValue, type Logger } from 'openchameleon'
@@ -200,7 +200,7 @@ describe('import: a dry run', () => {
       "instance 'Paywall' -> 'paywall' (renamed): ready, new document",
     )
     expect(outcome.stdout).toContain(
-      "experiment 'Big Test-12' -> 'big-test' (renamed) (was live, arrives stopped): ready",
+      "experiment 'Big Test-12' -> 'big-test' (renamed) (live): ready",
     )
     expect(outcome.stdout).toContain(
       "experiment 'Draft Idea-13' -> 'draft-idea' (renamed) (draft): ready",
@@ -240,7 +240,7 @@ describe('import: a dry run', () => {
     const paywall = report.instances.find((instance) => instance.oldName === 'Paywall')
     expect(paywall).toMatchObject({ newName: 'paywall', status: 'ready' })
     const big = paywall?.experiments.find((experiment) => experiment.oldKey === 'Big Test-12')
-    expect(big).toMatchObject({ newName: 'big-test', newState: 'stopped' })
+    expect(big).toMatchObject({ newName: 'big-test', newState: 'live' })
     expect(big?.arms).toEqual([
       { oldName: 'Control', oldId: '1', oldKey: 'Control-1', newName: 'control' },
       { oldName: 'Big Button', oldId: '2', oldKey: 'Big Button-2', newName: 'big-button' },
@@ -250,13 +250,16 @@ describe('import: a dry run', () => {
 
   it('lists every instance that has no default, with the reason, and imports none of their experiments', async () => {
     const outcome = await imp()
-    expect(outcome.code).toBe(0)
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('NOTHING CAN BE WRITTEN')
     expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): skipped")
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): skipped")
-    expect(outcome.stdout.match(/no default was given/g)).toHaveLength(2)
+    // Once per instance, and once more for the live experiment that stops the run.
+    expect(outcome.stdout.match(/no default was given/g)).toHaveLength(3)
     expect(
       outcome.stdout.match(/its instance was skipped: see the reason above \(NO_DEFAULT\)/g),
     ).toHaveLength(5)
+    expect(outcome.stdout).toContain('add the instance to the --defaults file')
     expect(outcome.stdout).toContain('(NO_DEFAULT)')
     expect(outcome.stdout).toContain('instances: 2 skipped')
     expect(outcome.stdout).toContain('experiments: 5 skipped')
@@ -329,8 +332,11 @@ describe('import: a dry run', () => {
       Search: { sort: 'date' },
     })
     const outcome = await imp('--defaults', 'defaults.json')
-    expect(outcome.code).toBe(0)
-    expect(outcome.stdout).toContain('does not match the shape of the default (INVALID_PAYLOAD)')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain(
+      "arm 'control' does not match the shape of the default: at 'extra' the default has text and the payload has nothing",
+    )
+    expect(outcome.stdout).toContain('(INVALID_PAYLOAD)')
     expect(outcome.stdout).toContain('instances: 1 ready, 1 nothing')
     expect(outcome.stdout).toContain('experiments: 1 ready, 4 skipped')
   })
@@ -343,7 +349,7 @@ describe('import: a dry run', () => {
           id: 1,
           control: oldArm('A', 1, { title: 'a' }),
           variations: [oldArm('B', 2, { title: 'b' })],
-          // The overlay turns a string into a number, which the default's shape refuses.
+          // The served translation holds a number where the default has text.
           translations: { 'A-1': { es: { title: 5 } } },
         },
       ],
@@ -353,8 +359,13 @@ describe('import: a dry run', () => {
     const overlay = (
       outcome.json() as { instances: { oldName: string; experiments: { status: string }[] }[] }
     ).instances.find((instance) => instance.oldName === 'Overlay')
-    // A path whose value is not text is not carried, so the overlay is empty and the payload fits.
-    expect(overlay?.experiments[0]?.status).toBe('ready')
+    expect(overlay?.experiments[0]).toMatchObject({
+      status: 'skipped',
+      reason: {
+        code: 'INVALID_PAYLOAD',
+        message: expect.stringContaining("arm 'a' locale es does not match") as string,
+      },
+    })
   })
 
   it('reports an experiment already in the target as exists, instead of overwriting it', async () => {
@@ -441,7 +452,9 @@ describe('import: converting the old format', () => {
     const withSuffix = report.instances[0]?.experiments.find((e) => e.newName === 'big-test-2')
     expect(withSuffix?.warnings.join(' ')).toContain("already has the key 'big-test'")
     // Two arms of one experiment that make the same key are told apart too.
-    expect(state.get('big-test-3')?.variations.map((v) => v.name)).toEqual(['same-2'])
+    // The arm that is a valid key already keeps it, though the other one comes first.
+    expect(state.get('big-test-3')?.control.name).toBe('same-2')
+    expect(state.get('big-test-3')?.variations.map((v) => v.name)).toEqual(['same'])
   })
 
   it('gives the same keys on every run, whatever order the old store lists in', async () => {
@@ -463,7 +476,8 @@ describe('import: converting the old format', () => {
     await defaults({ 'Pay Wall': { sort: 'date' }, 'pay-wall': { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
     expect(outcome.code).toBe(0)
-    expect(outcome.stdout).toContain("instance 'pay-wall' -> 'pay-wall-2' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'Pay Wall' -> 'pay-wall-2' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'pay-wall' -> 'pay-wall': created")
     expect(h.fake.stored('new/pay-wall.json')).toBeDefined()
     expect(h.fake.stored('new/pay-wall-2.json')).toBeDefined()
   })
@@ -485,29 +499,47 @@ describe('import: converting the old format', () => {
       return { splits: state?.splits, warnings: warnings?.join('\n') ?? '' }
     }
 
-    it('carries stored splits that were whole percentages summing to 100', async () => {
-      expect((await splitsOf([70, 30])).splits).toEqual([70, 30])
+    it('carries stored splits as the counts the old bounds gave', async () => {
+      expect((await splitsOf([70, 30])).splits).toEqual([70.01, 29.99])
     })
 
-    it('writes out an empty split as an equal one, and says so', async () => {
+    it('writes out an empty split as the equal one the old library ran, and says so', async () => {
       const { splits, warnings } = await splitsOf([])
-      expect(splits).toEqual([50, 50])
+      expect(splits).toEqual([50.01, 49.99])
       expect(warnings).toContain('no splits were stored')
     })
 
-    it('gives the extra points of an inexact equal split to the first arms, and says so', async () => {
-      const { splits, warnings } = await splitsOf(undefined, 3)
-      expect(splits).toEqual([34, 33, 33])
-      expect(warnings).toContain('34/33/33')
+    it('gives the positions of an equal split of three arms as the old library did', async () => {
+      expect((await splitsOf(undefined, 3)).splits).toEqual([33.34, 33.33, 33.33])
     })
 
-    it('treats splits that do not match the arms, do not sum to 100 or start with 0 as the equal split the old library ran', async () => {
-      for (const bad of [[100], [60, 50], [0, 100], [50.5, 49.5], ['50', '50']]) {
-        const { splits, warnings } = await splitsOf(bad)
-        expect(splits, JSON.stringify(bad)).toEqual([50, 50])
-        expect(warnings, JSON.stringify(bad)).toContain('not usable')
-      }
+    it('says in plain words that a table starting with 0 really ran an equal split', async () => {
+      const { splits, warnings } = await splitsOf([0, 100])
+      expect(splits).toEqual([50.01, 49.99])
+      expect(warnings).toContain('start with 0')
+      expect(warnings).toContain('really ran an equal split')
     })
+
+    it('carries percentages outside 0 to 100 that sum to 100', async () => {
+      expect((await splitsOf([150, -50])).splits).toEqual([100, 0])
+    })
+
+    it.each([[[60, 50]], [[50, 40]], [[50.5, 49.5]], [['50', '50']]])(
+      'leaves out a stopped experiment whose table cannot be carried: %j',
+      async (bad) => {
+        const experiment: OldExperimentSpec = {
+          name: 'S',
+          id: 1,
+          control: oldArm('A', 1, {}),
+          variations: [oldArm('V', 2, {})],
+          splits: bad,
+        }
+        const outcome = await applied({ experiments: [experiment] })
+        expect(outcome.stdout).toContain('SPLITS_NOT_CARRIED')
+        expect(outcome.code).toBe(1)
+        expect(h.fake.stored('new/paywall.json')).toBeUndefined()
+      },
+    )
   })
 
   describe('translations', () => {
@@ -589,32 +621,33 @@ describe('import: converting the old format', () => {
       expect(warnings?.join('\n')).toContain("arm 'other' had no translation for es, fr-CA")
     })
 
-    it('leave out a translation path that leads nowhere and a tag that is not a locale, and say how many', async () => {
-      const outcome = await applied(
-        {
-          experiments: [
-            {
-              ...(TRANSLATED.experiments[0] as OldExperimentSpec),
-              translations: {
-                'Control-1': {
-                  es: { 'headline.title': 'Hola', 'nowhere.at.all': 'x', 'cta[7].label': 'x' },
-                  not_a_locale: { 'headline.title': 'x' },
-                },
-              },
+    it('are not imported for a tag that is not a locale, or with texts no user was served', async () => {
+      seedOld(h, 'old/', 'Pages', {
+        experiments: [
+          {
+            ...(TRANSLATED.experiments[0] as OldExperimentSpec),
+            translations: {
+              'Control-1': { es: { 'headline.title': 'Hola' }, 'x-': { 'headline.title': 'x' } },
             },
-          ],
-        },
-        'Pages',
-        BASE,
-      )
+          },
+        ],
+      })
+      const key = 'old/Pages/index.json'
+      const index = JSON.parse(new TextDecoder().decode(h.fake.stored(key))) as {
+        experiments: Record<string, { translationsMap: Record<string, Record<string, unknown>> }>
+      }
+      // Texts uploaded for a locale that never got a finished translation.
+      const texts = index.experiments['Translated-1']?.translationsMap['Control-1']
+      ;(texts as Record<string, unknown>).de = { 'headline.title': 'Hallo' }
+      h.fake.seed(key, new TextEncoder().encode(JSON.stringify(index)))
+      await defaults({ Pages: BASE })
+      const outcome = await imp('--defaults', 'defaults.json', '--apply', '--json')
       const state = (await newState('pages')).get('translated')
       expect(Object.keys(state?.control.locales ?? {})).toEqual(['es'])
       const warnings = (
         outcome.json() as { instances: { experiments: { warnings: string[] }[] }[] }
       ).instances[0]?.experiments[0]?.warnings.join('\n')
-      expect(warnings).toContain(
-        'locale es: 2 translation paths did not lead to a place in the payload',
-      )
+      expect(warnings).toContain("arm 'control': de had texts but no finished translation")
       expect(warnings).toContain('not well-formed')
     })
 
@@ -651,17 +684,34 @@ describe('import: converting the old format', () => {
       expect(Object.keys(control?.locales ?? {})).toEqual(['en-US'])
     })
 
-    it('keep the first of two tags that are the same locale, and say so', async () => {
+    it.each(['en-us', 'en_US'])(
+      'are one locale when %s and en-US were served the same payload',
+      async (other) => {
+        const outcome = await applied(
+          spec({ [other]: { title: 'same' }, 'en-US': { title: 'same' } }),
+          'Paywall',
+          { title: '' },
+        )
+        expect(outcome.code, outcome.stdout).toBe(0)
+        const control = (await newState()).get('tagged')?.control
+        expect(control?.locales).toEqual({ 'en-US': { title: 'same' } })
+      },
+    )
+
+    it('block the run, naming both, when two tags of one locale were served different payloads', async () => {
       const outcome = await applied(
-        spec({ 'en-us': { title: 'lower' }, 'en-US': { title: 'upper' } }),
+        {
+          ...spec({ 'en-us': { title: 'lower' }, 'en-US': { title: 'upper' } }),
+          active: 'Tagged-1',
+        },
         'Paywall',
         { title: '' },
       )
-      const control = (await newState()).get('tagged')?.control
-      expect(control?.locales).toEqual({ 'en-US': { title: 'upper' } })
-      expect(report(outcome).instances[0]?.experiments[0]?.warnings.join('\n')).toContain(
-        'two locale tags are the same tag (en-US); the first was kept',
-      )
+      expect(outcome.code).toBe(1)
+      const { blockers } = outcome.json() as { blockers: { code: string; message: string }[] }
+      expect(blockers.map((one) => one.code)).toEqual(['LOCALES_COLLIDE'])
+      expect(blockers[0]?.message).toContain("'en-US' and 'en-us' (arm 'control')")
+      expect(puts()).toEqual([])
     })
 
     it('are reported per instance when the new library serves them differently from the old one', async () => {
@@ -701,13 +751,6 @@ describe('import: converting the old format', () => {
       )
     }
 
-    it('says how the old library served splits outside 0 to 100, and keeps the equal split', async () => {
-      const warnings = await warningsOf({ ...base, splits: [150, -50] })
-      expect((await newState()).get('w')?.splits).toEqual([50, 50])
-      expect(warnings).toContain('percentage outside 0 to 100')
-      expect(warnings).toContain('it gave users a 100%, b 0%')
-    })
-
     it('says an experiment that was never live but was archived and unarchived arrives stopped', async () => {
       const warnings = await warningsOf({
         ...base,
@@ -729,7 +772,7 @@ describe('import: converting the old format', () => {
       expect(warnings).not.toContain('it was live')
     })
 
-    it('does not carry an activation time later than the import time, and says so', async () => {
+    it('records the import time for an activation dated later than it, and keeps it live', async () => {
       const future = NOW + 86_400_000
       seedOld(h, 'old/', 'Paywall', {
         active: 'W-1',
@@ -740,11 +783,10 @@ describe('import: converting the old format', () => {
       const experiment = (
         outcome.json() as { instances: { experiments: { notCarried: string[] }[] }[] }
       ).instances[0]?.experiments[0]
-      const history = (await newState()).get('w')?.history ?? []
-      expect(history.map((entry) => entry.change)).toEqual(['create'])
-      expect(experiment?.notCarried.join(' ')).toContain(
-        'is later than the import time and was not carried',
-      )
+      const state = (await newState()).get('w')
+      expect(state?.state).toBe('live')
+      expect(state?.activatedAt).toBe(NOW_ISO)
+      expect(experiment?.notCarried.join(' ')).toContain('is later than the import time')
     })
 
     it('prints no more than a short part of a very long old title, and the JSON holds it whole', async () => {
@@ -766,14 +808,14 @@ describe('import: converting the old format', () => {
       await applied(PAYWALL, 'Paywall', { title: 'Welcome', cta: [] })
     })
 
-    it('never imports a live experiment: the one that was live arrives stopped, a draft stays a draft, an archived one stays archived', async () => {
+    it('leaves each experiment in the state it was in: the live one stays live', async () => {
       const state = await newState()
-      expect(state.get('big-test')?.state).toBe('stopped')
+      expect(state.get('big-test')?.state).toBe('live')
       expect(state.get('draft-idea')?.state).toBe('draft')
       expect(state.get('earlier-test')?.state).toBe('stopped')
       expect(state.get('old-one')?.state).toBe('archived')
       const handle = await h.manage('paywall', 'new/')
-      expect(handle.getActiveExperiment()).toBeNull()
+      expect(handle.getActiveExperiment()?.name).toBe('big-test')
     })
 
     it('carries the old creation, activation and deactivation times into the history', async () => {
@@ -790,12 +832,11 @@ describe('import: converting the old format', () => {
       })
     })
 
-    it('records the pause of the experiment that was live at the import time', async () => {
+    it('records the live experiment with its activation time and no entry of the import', async () => {
       const big = (await newState()).get('big-test')
       expect(big?.history).toEqual([
         { change: 'create', at: '2021-01-05T10:00:00.123Z', revision: 1 },
         { change: 'activate', at: '2021-01-06T09:30:00.000Z', revision: 1 },
-        { change: 'deactivate', at: NOW_ISO, revision: 1 },
       ])
     })
 
@@ -832,21 +873,6 @@ describe('import: converting the old format', () => {
     })
   })
 
-  it('records --operator on the entry the import itself makes, and on no carried one', async () => {
-    seedOld(h, 'old/', 'Paywall', PAYWALL)
-    await defaults({ Paywall: { title: 'Welcome', cta: [] } })
-    await imp('--defaults', 'defaults.json', '--apply', '--operator', 'migrator')
-    const state = await newState()
-    expect(state.get('big-test')?.history.map((entry) => entry.operator)).toEqual([
-      undefined,
-      undefined,
-      'migrator',
-    ])
-    expect(state.get('earlier-test')?.history.every((entry) => entry.operator === undefined)).toBe(
-      true,
-    )
-  })
-
   it('skips an experiment record it cannot read and imports the rest of the instance', async () => {
     const files = oldFiles('Paywall', SEARCH)
     const index = JSON.parse(files['Paywall/index.json'] as string) as {
@@ -854,6 +880,7 @@ describe('import: converting the old format', () => {
     }
     index.experiments['Broken-5'] = { name: 'Broken', id: 5 }
     index.experiments['Number-6'] = 7
+    h.fake.seed('old/index.json', new TextEncoder().encode('{"activeInstances":[]}'))
     h.fake.seed('old/Paywall/index.json', new TextEncoder().encode(JSON.stringify(index)))
     await defaults({ Paywall: { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
@@ -874,15 +901,22 @@ describe('import: converting the old format', () => {
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): ready")
   })
 
-  it('imports the experiments of an instance whose archive.json cannot be read, and warns', async () => {
+  it.each([
+    ['is not JSON', 'nope', 'archive.json is not valid JSON'],
+    ['is not an archive', '{"experiments":[]}', 'archive.json does not hold experiments'],
+    ['is over the size limit', ' '.repeat(32 * 1024 * 1024 + 1), 'is over the size limit'],
+  ])('writes nothing while an archive.json %s', async (_, text, reason) => {
     seedOld(h, 'old/', 'Search', SEARCH)
-    h.fake.seed('old/Search/archive.json', new TextEncoder().encode('nope'))
+    h.fake.seed('old/Search/archive.json', new TextEncoder().encode(text))
     await defaults({ Search: { sort: 'date' } })
-    const outcome = await imp('--defaults', 'defaults.json')
-    expect(outcome.stdout).toContain(
-      'archive.json is not valid JSON: the archived experiments of this instance are not imported',
-    )
-    expect(outcome.stdout).toContain('experiments: 1 ready')
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain(reason)
+    expect(outcome.stdout).toContain('(ARCHIVE_UNREADABLE)')
+    expect(outcome.stdout).toContain('or remove it from the copy')
+    expect(puts()).toEqual([])
+    const skipped = await imp('--defaults', 'defaults.json', '--apply', '--skip', 'Search')
+    expect(skipped.code, skipped.stdout).toBe(0)
   })
 
   it('imports an experiment filed in both files once, from index.json', async () => {
@@ -894,24 +928,91 @@ describe('import: converting the old format', () => {
     expect(outcome.stdout).toContain('experiments: 1 ready, 1 skipped')
   })
 
-  it('ignores the files that are not an instance: the bucket index, variation files and a lone archive.json', async () => {
+  it('does not read the variation files, which repeat what the index holds', async () => {
     seedOld(h, 'old/', 'Search', SEARCH)
-    h.fake.seed('old/index.json', new TextEncoder().encode('{"activeInstances":["Search"]}'))
-    h.fake.seed(
-      'old/Search/Result Order-1/Control-1.json',
-      new TextEncoder().encode('{"sort":"date"}'),
-    )
-    h.fake.seed('old/Stray/archive.json', new TextEncoder().encode('{}'))
+    h.fake.seed('old/Search/Result Order-1/Control-1.json', new TextEncoder().encode('{'))
     await defaults({ Search: { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json')
+    expect(outcome.code, outcome.stdout).toBe(0)
     expect(outcome.stdout).toContain('instances: 1 ready')
-    expect(outcome.stdout).toContain('1 folder has an archive.json but no index.json')
+  })
+})
+
+describe('import: nothing goes missing quietly', () => {
+  const live = { ...SEARCH, active: 'Result Order-1' }
+  const DATE = { sort: 'date' }
+
+  beforeEach(async () => {
+    seedOld(h, 'old/', 'Paywall', live)
+    seedOld(h, 'old/', 'Search', live)
+    await defaults({ Paywall: DATE, Search: DATE, paywall: DATE })
   })
 
-  it('says so when the old store holds no instance at all', async () => {
-    const outcome = await imp()
-    expect(outcome.code).toBe(0)
-    expect(outcome.stdout).toContain('no folder with an index.json was found')
+  it('blocks an instance the root index lists and the copy lacks, unless it is skipped', async () => {
+    h.fake.seed(
+      'old/index.json',
+      new TextEncoder().encode('{"activeInstances":["Paywall","paywall","Search"]}'),
+    )
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("'paywall': the index at the root lists it as live")
+    expect(outcome.stdout).toContain('the copy is incomplete')
+    expect(outcome.stdout).toContain('(INSTANCE_MISSING)')
+    expect(puts()).toEqual([])
+    const skipped = await imp('--defaults', 'defaults.json', '--apply', '--skip', 'paywall')
+    expect(skipped.code, skipped.stdout).toBe(0)
+    expect(skipped.stdout).toContain('proof: 3 live in the old store, 2 proven, 1 left out')
+  })
+
+  it.each([
+    ['an archive', 'old/Stray/archive.json'],
+    ['variation files', 'old/Stray/Result Order-1/Control-1.json'],
+  ])('blocks a folder with %s and no index.json', async (_, key) => {
+    h.fake.seed(key, new TextEncoder().encode('{}'))
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("'Stray': it has files and no index.json")
+    expect(puts()).toEqual([])
+  })
+
+  it('blocks a folder whose index.json names another instance, as a folded case leaves it', async () => {
+    const files = oldFiles('paywall', live)
+    h.fake.seed('old/Paywall/index.json', new TextEncoder().encode(files['paywall/index.json']))
+    const outcome = await imp('--defaults', 'defaults.json', '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain('index.json belongs to another instance')
+    expect(puts()).toEqual([])
+  })
+
+  it.each([
+    ['there is none', undefined],
+    ['it is not JSON', '{'],
+    ['it lists no instances, as the index of one instance does', '{"instanceName":"Paywall"}'],
+  ])('refuses a source with no root index: %s', async (_, text) => {
+    const source = join(h.dir, 'copy')
+    await writeOldDir(source, 'Paywall', live)
+    if (text === undefined) await rm(join(source, 'index.json'))
+    else await writeFile(join(source, 'index.json'), text)
+    const outcome = await h.run('import', '--from-dir', 'copy', ...TO, '--apply')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stderr).toContain('at its root listing activeInstances')
+    expect(outcome.stderr).toContain('wrong, or the copy is incomplete')
+    expect(puts()).toEqual([])
+  })
+
+  it('refuses a source that holds no instance at all', async () => {
+    h.fake.seed('empty/index.json', new TextEncoder().encode('{"activeInstances":[]}'))
+    const outcome = await h.run(
+      'import',
+      '--from-bucket',
+      FAKE_BUCKET,
+      '--from-prefix',
+      'empty/',
+      ...TO,
+    )
+    expect(outcome.code).toBe(1)
+    expect(outcome.stderr).toContain('no folder with an index.json was found')
+    expect(outcome.stderr).toContain('wrong, or the copy is incomplete')
   })
 })
 
@@ -949,14 +1050,14 @@ describe('import: --apply', () => {
     ).toBe(true)
   })
 
-  it('refuses a second run: every experiment exists, nothing is written, the documents are unchanged, exit 1', async () => {
+  it('reports a second run as already imported: success, nothing written', async () => {
     await imp('--defaults', 'defaults.json', '--apply')
     const before = [h.fake.stored('new/paywall.json'), h.fake.stored('new/search.json')]
     const putsBefore = puts().length
     const second = await imp('--defaults', 'defaults.json', '--apply')
-    expect(second.code).toBe(1)
-    expect(second.stdout).toContain('instances: 2 nothing')
-    expect(second.stdout).toContain('experiments: 5 exists')
+    expect(second.code).toBe(0)
+    expect(second.stdout).toContain('instances: 2 alreadyImported')
+    expect(second.stdout).toContain('experiments: 5 alreadyImported')
     expect(puts()).toHaveLength(putsBefore)
     expect([h.fake.stored('new/paywall.json'), h.fake.stored('new/search.json')]).toEqual(before)
   })
@@ -970,6 +1071,7 @@ describe('import: --apply', () => {
       [50, 50],
     )
     await existing.activateExperiment({ name: 'hand-made' })
+    await existing.deactivateExperiment({ name: 'hand-made' })
     const before = (await newState()).get('hand-made')
     const put = puts().length
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
@@ -977,7 +1079,7 @@ describe('import: --apply', () => {
     expect(outcome.stdout).toContain('added to the existing document')
     const state = await newState()
     expect(state.get('hand-made')).toEqual(before)
-    expect(state.get('hand-made')?.state).toBe('live')
+    expect(state.get('hand-made')?.state).toBe('stopped')
     expect([...state.keys()].sort()).toEqual([
       'big-test',
       'draft-idea',
@@ -991,29 +1093,29 @@ describe('import: --apply', () => {
     expect(added?.input.IfMatch).toBeDefined()
   })
 
-  it('refuses an experiment whose name the target already uses, adds the others, and exits 1', async () => {
+  it('refuses a name the target uses for a stopped or draft one, adds the others, and exits 1', async () => {
     const existing = await h.manage('paywall', 'new/')
     await existing.createExperiment(
-      { name: 'big-test', label: 'Mine' },
+      { name: 'draft-idea', label: 'Mine' },
       arm('control', page('x')),
       [arm('b', page('y'))],
       [50, 50],
     )
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
     expect(outcome.code).toBe(1)
-    expect(outcome.stdout).toContain("'big-test' (renamed) (was live, arrives stopped): exists")
+    expect(outcome.stdout).toContain("'draft-idea' (renamed) (draft): exists")
     const state = await newState()
-    expect(state.get('big-test')?.label).toBe('Mine')
-    expect(state.get('draft-idea')).toBeDefined()
+    expect(state.get('draft-idea')?.label).toBe('Mine')
+    expect(state.get('big-test')?.state).toBe('live')
   })
 
-  it('exits 1 when an instance was skipped, after creating the rest', async () => {
-    await defaults({ Search: { sort: 'date' } })
+  it('exits 1 when an instance with nothing live was skipped, after creating the rest', async () => {
+    seedOld(h, 'old/', 'Quiet', { experiments: SEARCH.experiments })
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
     expect(outcome.code).toBe(1)
-    expect(outcome.stdout).toContain('instances: 1 created, 1 skipped')
+    expect(outcome.stdout).toContain('instances: 2 created, 1 skipped')
     expect(h.fake.stored('new/search.json')).toBeDefined()
-    expect(h.fake.stored('new/paywall.json')).toBeUndefined()
+    expect(h.fake.stored('new/quiet.json')).toBeUndefined()
   })
 
   it('builds again from the document that is there now when another writer lands first', async () => {
@@ -1161,10 +1263,12 @@ describe('import: --apply', () => {
     expect(outcome.stdout).toContain('STORE_UNREACHABLE')
     expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): failed")
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): notAttempted")
+    // The store being down is not a bug of the import, and must not be reported as one.
+    expect(outcome.stdout).not.toContain('LIVE_NOT_PROVEN')
     expect(puts()).toEqual([])
   })
 
-  it('keeps the report of what was written when a later instance cannot be read, and writes the map', async () => {
+  it('writes nothing when a later instance cannot be read, and still writes the map', async () => {
     const real = createStorage({ bucket: FAKE_BUCKET, prefix: 'new/' }, { client: h.fake.client })
     const down: IStorageAdapter = {
       capabilities: real.capabilities,
@@ -1188,15 +1292,15 @@ describe('import: --apply', () => {
     )
     expect(outcome.code).toBe(4)
     expect(outcome.stderr).toBe('')
-    expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): notAttempted")
     expect(outcome.stdout).toContain("instance 'Search' -> 'search' (renamed): failed")
-    expect(outcome.stdout).toContain('instances: 1 created, 1 failed')
-    expect(puts().map((call) => call.input.Key)).toEqual(['new/paywall.json'])
+    expect(outcome.stdout).toContain('instances: 1 failed, 1 notAttempted')
+    expect(puts()).toEqual([])
     const map = JSON.parse(await readFile(join(h.dir, 'later.json'), 'utf8')) as {
       instances: { oldName: string; status: string }[]
     }
     expect(map.instances.map((instance) => `${instance.oldName}:${instance.status}`)).toEqual([
-      'Paywall:created',
+      'Paywall:notAttempted',
       'Search:failed',
     ])
   })
@@ -1221,8 +1325,9 @@ describe('import: --apply', () => {
     )
     expect(outcome.code).toBe(1)
     expect(outcome.stdout).toContain('UNEXPECTED')
-    expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'Paywall' -> 'paywall' (renamed): notAttempted")
     expect(outcome.stdout).not.toContain('boom')
+    expect(puts()).toEqual([])
   })
 })
 
@@ -1312,7 +1417,7 @@ describe('import: a local copy of the old bucket', () => {
       'old-one',
     ])
     const again = await h.run('import', '--from-dir', 'copy', ...TO, '--defaults', 'defaults.json')
-    expect(again.stdout).toContain('exists')
+    expect(again.stdout).toContain('experiments: 5 alreadyImported')
   })
 
   it('says a folder that is not there is a store problem (exit 4)', async () => {
@@ -1370,14 +1475,14 @@ describe('import: the map of old names to new', () => {
     await imp('--defaults', 'defaults.json', '--map', 'map')
     const lines = (await readFile(join(h.dir, 'map.csv'), 'utf8')).trimEnd().split('\n')
     expect(lines[0]).toBe(
-      'kind,old_instance,old_experiment_id,old_experiment_name,old_variation_id,old_variation_name,old_composite,new_instance,new_experiment,new_arm,status',
+      'kind,old_instance,old_experiment_id,old_experiment_name,old_variation_id,old_variation_name,old_composite,new_instance,new_experiment,new_arm,status,seed,counts,shares',
     )
-    expect(lines).toContain('"instance","Paywall","","","","","","paywall","","","ready"')
+    expect(lines).toContain('"instance","Paywall","","","","","","paywall","","","ready","","",""')
     expect(lines).toContain(
-      '"experiment","Paywall","12","Big Test","","","Big Test-12","paywall","big-test","","ready"',
+      '"experiment","Paywall","12","Big Test","","","Big Test-12","paywall","big-test","","ready","17","6001/3999","60.01/39.99"',
     )
     expect(lines).toContain(
-      '"arm","Paywall","12","Big Test","2","Big Button","Big Button-2","paywall","big-test","big-button","ready"',
+      '"arm","Paywall","12","Big Test","2","Big Button","Big Button-2","paywall","big-test","big-button","ready","","",""',
     )
     // 1 instance + 4 experiments + 8 arms.
     expect(lines).toHaveLength(1 + 1 + 4 + 8)

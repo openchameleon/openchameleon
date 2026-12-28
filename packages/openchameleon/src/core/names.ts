@@ -42,13 +42,14 @@ export function isNonEmptyText(value: unknown): value is string {
 
 /**
  * The canonical form of a well-formed locale tag, or `null` when the tag is not well-formed. A tag
- * is well-formed when `Intl.getCanonicalLocales` accepts it and returns exactly one tag.
+ * is well-formed when `Intl.getCanonicalLocales` accepts it and returns exactly one tag. An
+ * underscore is read as a hyphen first (`en_US` is `en-US`), since many platforms write tags so.
  */
 export function canonicalLocale(tag: unknown): string | null {
   if (typeof tag !== 'string') return null
   try {
     // For one string, this gives exactly one tag or throws.
-    return Intl.getCanonicalLocales(tag)[0] ?? null
+    return Intl.getCanonicalLocales(tag.replaceAll('_', '-'))[0] ?? null
   } catch {
     return null
   }
