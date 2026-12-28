@@ -72,7 +72,7 @@ export function readPullRequest(repo, number) {
   return pullRequestTexts(number, view, inline)
 }
 
-/** The texts in a `gh pr view --json` result and the inline review comments. Pure, so tests feed it directly. */
+/** The texts in a `gh pr view --json` result and the inline review comments. */
 export function pullRequestTexts(number, view, inline = []) {
   const pr = `pr ${number}`
   const out = [
@@ -174,7 +174,7 @@ export function readCommits(base, head, cwd = process.cwd()) {
 
 /**
  * The texts of `--env` mode: the title, body and branch name from `env`, then each commit's message, author and
- * committer. Pure, so tests feed it directly. Throws when a required input is missing: the title, the branch
+ * committer. Throws when a required input is missing: the title, the branch
  * name, `BASE_SHA` and `HEAD_SHA` must be non-empty, and `PR_BODY` must be set (an empty body is allowed).
  */
 export function environmentTexts(env, commits) {

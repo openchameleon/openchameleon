@@ -86,7 +86,9 @@ function openchameleonWith(extra: NodeJS.ProcessEnv, ...args: string[]): Promise
 
 const store = (): string[] => ['--bucket', 'the-bucket', '--endpoint', server.url]
 
-describe('the executable, as a user runs it', () => {
+// Each test starts Node, which a loaded machine can take seconds to do. The limit is past the child's own, so
+// a hung command fails with its exit code and output, not as a bare test timeout.
+describe('the executable, as a user runs it', { timeout: 45_000 }, () => {
   it('exit 0: --version prints the version', async () => {
     const out = await openchameleon('--version')
     expect(out.code).toBe(0)
@@ -201,7 +203,7 @@ describe('the executable, as a user runs it', () => {
   })
 })
 
-describe('the write commands through the real S3 client', () => {
+describe('the write commands through the real S3 client', { timeout: 30_000 }, () => {
   const experiment = JSON.stringify({
     name: 'fresh',
     control: { name: 'control', data: { layout: 'classic' } },

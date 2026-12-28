@@ -53,6 +53,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
 - The `STORE_UNREACHABLE` message says the bucket or folder may be missing, and that the file adapter never creates its folder.
+- The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for about half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
 
 ### Security
 

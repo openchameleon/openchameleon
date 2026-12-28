@@ -142,13 +142,14 @@ declined with the reason.
 
 ## Merging
 
-Three more jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (on Node 22 and 24, so two
-checks) and `pull request text`. The last reads the pull request's title, description, branch name and each commit's message, author
+More jobs run on every pull request: `dependency audit (prod, high)`, `consumer install` (Node 22.0.0, the oldest version
+`engines` admits, and 24) and `pull request text`. A pull request that changes a package also gets `windows` and `s3 conformance (MinIO)`. To run
+the S3 one yourself, start Docker and run `pnpm test:s3:minio`; it is not part of `pnpm check`. The `pull request text` check reads the pull request's title, description, branch name and each commit's message, author
 and committer, and fails on a credential, a local path, a private reference, an email address (a GitHub noreply address is
 fine) or a private name; editing the title or description re-runs it, and a hit names the rule and the place, never the text.
 
-`main` is protected: a pull request merges only when the three CI checks pass (`build & test (node 22)`, `build & test (node 24)`
-and `build & test (node 26)`). The protection requires no approving review, so there is no approval to wait for: when CI is green
+`main` is protected: a pull request merges only when the required checks pass. They are `build & test` on Node 22, 24 and 26,
+`consumer install` on Node 22 and 24, `dependency audit (prod, high)`, `pull request text` and `public signatures against the base branch`. The protection requires no approving review, so there is no approval to wait for: when CI is green
 and the review comments are answered, the maintainer merges. Pull requests are squash-merged, so the pull request's title and
 description become the commit on `main`; the branch is then deleted.
 

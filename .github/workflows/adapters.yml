@@ -1,0 +1,72 @@
+name: Storage adapters
+
+# The two storage adapters where they really run: the file adapter on Windows, and the S3 adapter against a real
+# S3-compatible server. Both need something `ci.yml` does not (a Windows machine, an image from another registry), so
+# they run only when a package or what builds it changes, and a failure outside this repository cannot hold up any other pull request.
+on:
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'scripts/**'
+      - '*.json' # these two at the root only
+      - '*.ts'
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .nvmrc
+      - .gitattributes
+      - .github/workflows/adapters.yml
+      - '!**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: windows
+    # Build, load under ESM and CommonJS, install the tarballs as a user would, and run the file adapter's tests.
+    # Tests that need POSIX permission bits or a device file are skipped, and the runner prints how many.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash # Windows runners default to PowerShell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pnpm
+        run: |
+          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm smoke
+      - run: node scripts/scan/install-check.mjs .
+      - run: pnpm exec vitest run --maxWorkers=2 file-adapter
+
+  s3-conformance:
+    name: s3 conformance (MinIO)
+    # The adapter conformance suite and the stale-write probe against MinIO in Docker, its image pinned by digest.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pnpm
+        run: |
+          version="$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          npm install --prefix "$RUNNER_TEMP/pnpm" --no-save --no-audit --no-fund "pnpm@$version"
+          echo "$RUNNER_TEMP/pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:s3:minio
