@@ -3,8 +3,8 @@
  *
  * This entry exports the runtime (`OpenChameleon.create` and the static `OpenChameleon.manage`, with
  * `getInstance`, `getVariation` and the management calls), the file storage adapter `file()`, the
- * typed errors and their codes, and the types of all of them. Storage adapter authors import `openchameleon/adapter-kit`, and their tests
- * `openchameleon/testing`.
+ * typed errors and their codes, and the types of all of them. Storage adapter authors import
+ * `openchameleon/adapter-kit`, and their tests `openchameleon/testing`.
  */
 export {
   ChameleonError,
