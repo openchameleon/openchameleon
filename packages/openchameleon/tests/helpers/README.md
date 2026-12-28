@@ -70,10 +70,10 @@ in the log (the child's standard error is passed through). Read it like this:
 
 - a rejected call with an unnamed code (`EMFILE`, `EBUSY`, `EAGAIN`, `EIO`) in the list is the
   cause: the adapter reported it as `'failed'`;
-- a current streak of 6 (the adapter's retry count of 5, plus the first attempt) with an empty list
+- a current streak of 51 (the adapter's retry count of 50, plus the first attempt) with an empty list
   means one read saw a replaced file on every attempt and ran out of retries; a high maximum streak
-  below 6 only means mismatches happened and were survived, and the total says nothing on its own;
-- no rejected call and a streak below 6 means the path was not a regular file, or the failure came
+  below 51 only means mismatches happened and were survived, and the total says nothing on its own;
+- no rejected call and a streak below 51 means the path was not a regular file, or the failure came
   from the adapter's outer error handler.
 
 The stack trace Node prints under the message holds the checkout's absolute paths; the message itself

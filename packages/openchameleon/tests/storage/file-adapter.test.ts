@@ -555,6 +555,8 @@ describe('a file that changes after the listing looked at it', () => {
     const read = await adapter.read('x.json', { maxBytes: 1024 })
     expect(read).toMatchObject({ ok: true, version: sha256('real') })
     expect(staleLstat.replaced.opens).toBe(2)
+    staleLstat.replaced = { path, wrongFor: 20, opens: 0 }
+    expect(await adapter.read('x.json', { maxBytes: 1024 })).toMatchObject({ ok: true })
   })
 
   it('refuses a file that is replaced again on every attempt, after a bounded number of opens', async () => {
@@ -568,10 +570,10 @@ describe('a file that changes after the listing looked at it', () => {
       entries: [],
       skipped: ['x.json'],
     })
-    expect(staleLstat.replaced.opens).toBe(6)
+    expect(staleLstat.replaced.opens).toBe(51)
     staleLstat.replaced = { path, wrongFor: Infinity, opens: 0 }
     expect(await adapter.read('x.json', { maxBytes: 1024 })).toEqual({ ok: false, kind: 'failed' })
-    expect(staleLstat.replaced.opens).toBe(6)
+    expect(staleLstat.replaced.opens).toBe(51)
   })
 })
 

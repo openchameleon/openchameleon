@@ -127,8 +127,11 @@ async function currentVersion(path: string): Promise<string | null> {
   }
 }
 
-/** How many times a read is tried again when a writer replaced the file between the open and the check. */
-const REPLACED_RETRIES = 5
+/**
+ * How many times a read is tried again when a writer replaced the file between the open and the check.
+ * Several processes writing one document without a pause can do that a few times in a row.
+ */
+const REPLACED_RETRIES = 50
 
 /**
  * The first `limit` bytes of a regular file, or `null` when the path is not one. Where the platform
