@@ -752,6 +752,8 @@ imported, and `--skip` of that `name-id` leaves out the archived copy alone, whi
 
 A `do:` line offers a `--skip` only when it leaves out what the line is about. When no value does (the `index.json`
 record of a pair that cannot be carried, or a value that would also mean something else), the line says to edit a copy.
+Where the text report has to print a character of a `--skip` value as `?`,
+the line says to take the value from `--json`.
 A line that offers to skip a whole instance with a live experiment names that experiment:
 `--skip 'paywall' (this also leaves out the live 'Main-10': its users get the default)`.
 Every instance is worked out and checked before the first write.
@@ -925,9 +927,9 @@ a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by
 own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
 `DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE` and so on).
 An experiment that does not fit the instance's 1 MiB document is `DOCUMENT_TOO_LARGE`, the live one being placed
-first. An instance whose translations would multiply past 500,000 payload values across locales, or past 1 MiB (every
-arm gets an overlay for every locale of its experiment), is refused whole with the same code: cut locales or payload
-size in a copy, or leave it out with `--skip`. After the import, `openchameleon show <instance>` lists what
+first. So is one whose translations would take the instance past 500,000 payload values across locales, or past 1 MiB
+(every arm gets an overlay for every locale of its experiment). It is left out alone, and blocks the run only when it is
+the live one: cut locales or payload size in a copy, or leave it out with `--skip`. After the import, `openchameleon show <instance>` lists what
 was created.
 
 ## Output

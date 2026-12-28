@@ -1,7 +1,7 @@
 /** An instance the import cannot take is refused by name, and --skip gets the run past it. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
-import { T, seedOld, type OldExperimentSpec } from '../helpers/old-bucket.js'
+import { T, overSize, seedOld, type OldExperimentSpec } from '../helpers/old-bucket.js'
 
 const running = { activations: { [String(T.activated)]: null }, activatedAt: T.activated }
 
@@ -25,7 +25,9 @@ beforeEach(async () => {
 afterEach(() => h.cleanup())
 
 interface Summed {
-  blockers: { instance: string; code: string; action: string }[]
+  blockers: { instance: string; experiment: string | null; code: string; action: string }[]
+  instances: { oldName: string; status: string; experiments: { oldKey: string }[] }[]
+  summary: { leftOut: { experiment: string; code: string; do: string }[] }
 }
 
 const imp = (...extra: string[]) =>
@@ -50,21 +52,16 @@ async function refusedThenSkipped(code: string): Promise<void> {
 }
 
 describe('import: an instance that cannot be taken', () => {
-  it('translations that would multiply past the limit', async () => {
-    const list = Array.from({ length: 1000 }, () => 1)
-    const locales = Object.fromEntries(
-      Array.from({ length: 600 }, (_, i) => [`en-x-l${i}`, { '0': 'z' }]),
-    )
+  it('a live experiment whose translations would multiply past the limit', async () => {
     seedOld(h, 'old/', 'p', {
       active: 'Test-1',
-      experiments: [
-        experiment({
-          control: { name: 'Control', id: 1, data: ['a'] },
-          variations: [{ name: 'B', id: 2, data: list }],
-          translations: { 'Control-1': locales },
-        }),
-      ],
+      experiments: [experiment({ name: 'Also' }), overSize('Test', running)],
     })
+    const { instances } = (await imp('--json')).json() as Summed
+    expect(instances.map((one) => [one.oldName, one.status])).toEqual([
+      ['p', 'skipped'],
+      ['q', 'ready'],
+    ])
     await refusedThenSkipped('DOCUMENT_TOO_LARGE')
   })
 
@@ -83,5 +80,40 @@ describe('import: an instance that cannot be taken', () => {
       experiments: [experiment({ translations: { 'Control-1': { [tag]: { title: 'z' } } } })],
     })
     await refusedThenSkipped('PAYLOAD_DIFFERS')
+  })
+})
+
+describe('import: an experiment nobody is in whose translations are past the limit', () => {
+  const stopped = { activations: { [String(T.activated)]: T.deactivated } }
+
+  // Experiments are taken in the order of their names, so these stand before and after the live one.
+  it.each([
+    ['Alpha', 'Beta'],
+    ['Yak', 'Zulu'],
+    ['Alpha', 'Zulu'],
+    ['Zulu', 'Alpha'],
+  ])('leaves the live one to be written: %s archived, %s stopped', async (old, halted) => {
+    seedOld(h, 'old/', 'p', {
+      active: 'Test-1',
+      experiments: [overSize(halted, stopped), experiment()],
+      archived: [overSize(old)],
+    })
+    const first = await imp('--apply', '--json')
+    expect(first.code, first.stdout).toBe(1)
+    const { blockers, instances, summary } = first.json() as Summed
+    expect(blockers).toEqual([])
+    const names = [`${old}-1`, `${halted}-1`].sort()
+    expect(summary.leftOut.map((one) => [one.experiment, one.code])).toEqual(
+      names.map((name) => [name, 'DOCUMENT_TOO_LARGE']),
+    )
+    expect(instances[0]?.experiments.map((one) => one.oldKey)).toEqual([...names, 'Test-1'].sort())
+    expect(new TextDecoder().decode(h.fake.stored('new/p.json'))).toContain('"activate"')
+
+    const flags = summary.leftOut.flatMap((one) => [
+      '--skip',
+      /--skip '([^']*)'/.exec(one.do)?.[1] ?? '',
+    ])
+    const followed = await imp('--apply', ...flags)
+    expect(followed.code, followed.stdout).toBe(0)
   })
 })

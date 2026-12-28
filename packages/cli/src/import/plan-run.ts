@@ -134,7 +134,7 @@ export async function planRun(run: Run): Promise<RunPlan> {
   }
   for (const { folder } of old.unreadable) {
     const key = made.get(folder)?.key
-    if (key !== undefined && skip.has(folder)) await note(folder, key)
+    if (key !== undefined) await note(folder, key)
   }
   const instances: PlannedInstance[] = []
   for (const read of old.instances) {

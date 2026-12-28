@@ -20,7 +20,7 @@ const REMEDIES: Readonly<Record<string, string>> = {
   INDEX_UNREADABLE: `repair or restore its index.json ${COPY}`,
   ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments`,
   EXPERIMENT_UNREADABLE: `repair the record ${COPY}`,
-  DUPLICATE_RECORD: `keep the record you want ${COPY}`,
+  DUPLICATE_RECORD: `keep the record you want ${COPY} (if you take out the archived copy, drop any skip flag you gave for this pair: the same flag then means the live record)`,
   DOCUMENT_TOO_LARGE: `make room ${COPY}: take out experiments nobody is in, or use fewer locales or smaller payloads`,
   SEED_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   SPLITS_NOT_CARRIED: 'stop the experiment in the old library and start a new one',

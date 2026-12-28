@@ -196,6 +196,38 @@ describe('import: who gets the default', () => {
     expect(text).toContain("which goes on serving:\n  'p' 'Main-1': 'mine'\n")
   })
 
+  it('looks in the new store for an instance that cannot be read and is not left out', async () => {
+    await seed({ q: live('Main') })
+    h.fake.seed('old/p/index.json', new TextEncoder().encode('{'))
+    await theirs('p')
+    expect((await json()).blockers[0]?.action).toContain("'mine' stays live in the new store")
+  })
+
+  it('says to take a --skip value from --json where the text prints it changed', async () => {
+    const hidden = 'p\u200b'
+    await seed({ [hidden]: { active: 'Short-1', experiments: [{ ...uncarried, ...running }] } })
+    const said = 'take the --skip value from --json'
+    expect((await imp()).stdout).toContain(said)
+    const [blocker] = (await json()).blockers
+    expect(blocker?.action).toContain(`--skip '${hidden}'`)
+    expect(blocker?.action).not.toContain(said)
+  })
+
+  it('says it of what is left out and of what is not read, too', async () => {
+    const hidden = 'p\u200b'
+    await writeOldDir(join(h.dir, 'old'), hidden, { ...live('Main'), archived: [uncarried] })
+    await defaultsFor([hidden])
+    await h.write(join('old', hidden, 'Old-3/Control-1.json'), '{}')
+    const lines = (await fromDir()).stdout.split('\n').filter((line) => line.includes('do: '))
+    expect(lines).toHaveLength(2)
+    for (const line of lines) expect(line).toContain('take the --skip value from --json')
+  })
+
+  it('does not say so for a flag printed as it is, whatever else on the line is changed', async () => {
+    await seed({ p: { active: 'Short-1', experiments: [{ ...uncarried, ...running }] } })
+    expect((await imp()).stdout).not.toContain('from --json')
+  })
+
   it('looks in the new store for a left-out instance that cannot be read, too', async () => {
     await seed({ q: live('Main') })
     h.fake.seed('old/p/index.json', new TextEncoder().encode('{'))
@@ -233,6 +265,28 @@ describe('import: names', () => {
     await seed({ 'Pay Wall': live('Main'), 'pay.wall': live('Main') })
     const { instances } = await json('--skip', 'Pay Wall')
     expect(instances.map((one) => one.newName)).toEqual(['pay-wall', 'pay-wall-2'])
+  })
+
+  it('says one of two arms became the second name, whichever of them it was', async () => {
+    await seed({
+      p: {
+        experiments: [
+          experiment('Test', {
+            control: { name: 'B', id: 1, data: { title: 'a' } },
+            variations: [{ name: 'b', id: 2, data: { title: 'b' } }],
+          }),
+        ],
+      },
+    })
+    expect((await imp()).stdout).toContain("two arms make the key 'b': one became 'b-2'")
+  })
+
+  it('reports a folder with files and no index though an instance is inside it', async () => {
+    await seed({ 'a/b': live('Main') })
+    h.fake.seed('old/a/archive.json', new TextEncoder().encode('{}'))
+    const { blockers, instances } = await json()
+    expect(blockers.map((one) => one.code)).toEqual(['INSTANCE_MISSING'])
+    expect(instances.map((one) => one.oldName).sort()).toEqual(['a', 'a/b'])
   })
 
   it('counts a live experiment the root index does not list', async () => {

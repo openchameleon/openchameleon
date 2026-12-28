@@ -54,8 +54,16 @@ function experiment(
   return { name, id: 1, control, variations, translations }
 }
 
-const instanceOf = (experiments: OldExperimentSpec[], archived?: OldExperimentSpec[]) => {
-  const files = oldFiles('p', { experiments, ...(archived === undefined ? {} : { archived }) })
+const instanceOf = (
+  experiments: OldExperimentSpec[],
+  archived?: OldExperimentSpec[],
+  active?: string,
+) => {
+  const files = oldFiles('p', {
+    experiments,
+    ...(archived === undefined ? {} : { archived }),
+    ...(active === undefined ? {} : { active }),
+  })
   const archive = files['p/archive.json']
   return readOldInstance(
     'p',
@@ -65,6 +73,12 @@ const instanceOf = (experiments: OldExperimentSpec[], archived?: OldExperimentSp
 }
 
 const list = Array.from({ length: 1000 }, () => 1)
+
+/** The experiments refused for their size, by name. */
+const refused = (converted: ReturnType<typeof convertInstance>) =>
+  converted.experiments
+    .filter((one) => one.refused?.code === 'DOCUMENT_TOO_LARGE')
+    .map((one) => one.newName)
 
 describe('a locale tag', () => {
   it('over 35 characters is not read, and never reaches Intl', () => {
@@ -83,7 +97,7 @@ describe('translations that would multiply past what a document holds', () => {
     // The second arm has no translation, so the whole list is its overlay for every locale.
     const old = instanceOf([experiment('e', [['a'], list], [600])])
     const converted = convertInstance(old, NOW)
-    expect(converted.tooLarge).toContain('500,000')
+    expect(converted.experiments[0]?.refused?.message).toContain('500,000')
     expect(converted.experiments[0]?.variations[0]?.locales).toBeUndefined()
   })
 
@@ -97,12 +111,12 @@ describe('translations that would multiply past what a document holds', () => {
         { title: 'z' },
       ),
     ])
-    expect(convertInstance(old, NOW).tooLarge).toBeDefined()
+    expect(refused(convertInstance(old, NOW))).toEqual(['e'])
   })
 
   it('counts the bytes of a payload repeated as an overlay', () => {
     const old = instanceOf([experiment('e', ['a', 'x'.repeat(100_000)], [20])])
-    expect(convertInstance(old, NOW).tooLarge).toBeDefined()
+    expect(refused(convertInstance(old, NOW))).toEqual(['e'])
   })
 
   it('adds up the experiments of the instance, but no values of an archived one', () => {
@@ -111,14 +125,36 @@ describe('translations that would multiply past what a document holds', () => {
       const data = { title: 'a', list }
       return experiment(name, [data, data], [150, 150], { title: 'z' })
     }
-    expect(convertInstance(instanceOf([half('e')]), NOW).tooLarge).toBeUndefined()
-    expect(convertInstance(instanceOf([half('e'), half('f')]), NOW).tooLarge).toBeDefined()
-    expect(convertInstance(instanceOf([half('e')], [half('f')]), NOW).tooLarge).toBeUndefined()
+    expect(refused(convertInstance(instanceOf([half('e')]), NOW))).toEqual([])
+    expect(refused(convertInstance(instanceOf([half('e'), half('f')]), NOW))).toEqual(['f'])
+    expect(refused(convertInstance(instanceOf([half('e')], [half('f')]), NOW))).toEqual([])
+  })
+
+  it('counts the live experiment first, wherever its name stands', () => {
+    const half = (name: string) => {
+      const data = { title: 'a', list }
+      return experiment(name, [data, data], [150, 150], { title: 'z' })
+    }
+    const old = instanceOf([half('e'), half('f')], undefined, 'f-1')
+    expect(refused(convertInstance(old, NOW))).toEqual(['e'])
+  })
+
+  it('takes back what a refused experiment counted', () => {
+    // 'a' alone is over, so it must leave no count behind for 'e' and 'f'.
+    const half = (name: string, locales: number) => {
+      const data = { title: 'a', list }
+      return experiment(name, [data, data], [locales, locales], { title: 'z' })
+    }
+    const old = instanceOf([half('a', 300), half('e', 150), half('f', 90)])
+    const converted = convertInstance(old, NOW)
+    expect(refused(converted)).toEqual(['a'])
+    expect(converted.experiments[0]?.variations[0]?.locales).toBeUndefined()
+    expect(converted.experiments[1]?.variations[0]?.locales).toBeDefined()
   })
 
   it('counts nothing for what --skip leaves out', () => {
     const old = instanceOf([experiment('e', [['a'], list], [600])])
-    expect(convertInstance(old, NOW, () => true).tooLarge).toBeUndefined()
+    expect(refused(convertInstance(old, NOW, () => true))).toEqual([])
   })
 })
 

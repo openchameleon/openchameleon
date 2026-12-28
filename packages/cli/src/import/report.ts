@@ -259,6 +259,16 @@ const quoted = (text: string): string => {
   return `'${clean.length > MOST_SHOWN ? `${clean.slice(0, MOST_SHOWN)}...` : clean}'`
 }
 
+const SKIP_FLAG = /--skip '(?:[^']|'\\'')*'/g
+
+/** A `do:` line made safe to print, saying so when a flag on it can then no longer be pasted. */
+function advice(text: string): string {
+  const changed = (text.match(SKIP_FLAG) ?? []).some((flag) => safe(flag) !== flag)
+  return changed
+    ? `${safe(text)} (a name is printed here with a replacement: take the --skip value from --json)`
+    : safe(text)
+}
+
 function experimentLines(experiment: ReportExperiment): string[] {
   const name =
     experiment.newName === null
@@ -340,7 +350,7 @@ function blockerLines(blockers: readonly Blocker[]): string[] {
     'NOTHING CAN BE WRITTEN until each of these is dealt with:',
     ...blockers.flatMap((one) => [
       `  ${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}: ${safe(one.message)} (${safe(one.code)})`,
-      `    do: ${safe(one.action)}`,
+      `    do: ${advice(one.action)}`,
     ]),
     `  ${WAY_FORWARD}`,
   ]
@@ -420,7 +430,7 @@ function unreadLines(unread: Summary['unread']): string[] {
     'WARNING, not read from the folder (the run exits 1 until each is dealt with):',
     ...unread.flatMap((one) => [
       `  ${quoted(one.path)}: ${what[one.kind]}`,
-      `    do: ${safe(one.do)}`,
+      `    do: ${advice(one.do)}`,
     ]),
   ]
 }
@@ -451,7 +461,7 @@ function summaryLines(report: Report): string[] {
           'LEFT OUT without being asked (nothing serves them; the run exits 1 until each is dealt with):',
           ...summary.leftOut.flatMap((one) => [
             `  ${named(one)} (${safe(one.code)})`,
-            `    do: ${safe(one.do)}`,
+            `    do: ${advice(one.do)}`,
           ]),
         ]),
     ...unreadLines(summary.unread),

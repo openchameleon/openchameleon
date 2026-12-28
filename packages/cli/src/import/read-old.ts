@@ -51,18 +51,20 @@ async function readRoot(source: OldSource): Promise<readonly string[]> {
   return active
 }
 
-/** Folders that hold files an instance leaves (an archive, or variation files) but no index. */
+/**
+ * Folders that hold files an instance leaves (an archive, or variation files) but no index. A file
+ * inside a folder that has an index belongs to that instance.
+ */
 function withoutIndex(keys: readonly string[], folders: readonly string[]): string[] {
-  const found = keys.flatMap((key) => {
+  const known = new Set(folders)
+  return keys.flatMap((key) => {
     const parts = key.split('/')
     const belongs =
       (parts.length === 2 && parts[1] === ARCHIVE) ||
       (parts.length === 3 && key.endsWith('.json') && parts[2] !== INDEX)
-    return belongs ? [parts[0] as string] : []
+    const inside = parts.some((_, i) => i > 0 && known.has(parts.slice(0, i).join('/')))
+    return belongs && !inside ? [parts[0] as string] : []
   })
-  return [...new Set(found)].filter(
-    (folder) => !folders.some((one) => one === folder || one.startsWith(`${folder}/`)),
-  )
 }
 
 /**

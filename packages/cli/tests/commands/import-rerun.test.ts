@@ -325,6 +325,8 @@ describe('import: a name-id filed in both files', () => {
     expect(before.summary.leftOut.map((one) => [one.code, one.do])).toEqual([
       ['DUPLICATE_RECORD', expect.stringContaining("--skip 'paywall/Test-1'")],
     ])
+    // The same flag means the live record once the archived copy is gone.
+    expect(before.summary.leftOut[0]?.do).toContain('the same flag then means the live record')
     const outcome = await imp('--apply', '--skip', 'paywall/Test-1')
     expect(outcome.code, outcome.stdout).toBe(0)
     expect(outcome.stdout).toContain('the archived copy is what is lost')

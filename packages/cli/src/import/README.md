@@ -145,24 +145,24 @@ that keeps upper and lower case), edit the copy, and import with `--from-dir`; t
 instance, or one experiment of it, can be left out on purpose with `--skip`, and the summary names every live
 experiment left out, whose users will get the default.
 
-| Code                      | When it happens                                                                | The operator sees                          | What to do                                                        |
-| ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------- |
-| `INSTANCE_MISSING`        | listed as live in the root index, or files left, with no `index.json`          | the instance and the cases                 | skip it if unused or not an instance, else copy the bucket again  |
-| `INDEX_UNREADABLE`        | `index.json` not UTF-8 JSON, not an instance, another's, too big or too deep   | the instance and which                     | repair or restore it in a copy                                    |
-| `ARCHIVE_UNREADABLE`      | `archive.json` not UTF-8 JSON, without experiments, too big or too deep        | the file and why                           | repair it, or remove it from the copy to go on without it         |
-| `EXPERIMENT_UNREADABLE`   | the live record lacks the old format's fields                                  | the `name-id`                              | repair the record in a copy                                       |
-| `SEED_NOT_CARRIED`        | `hashSeed` is not a number                                                     | the experiment                             | stop it in the old library and start a new one                    |
-| `SPLITS_NOT_CARRIED`      | the table does not sum to 100 or is not whole numbers                          | the experiment and why                     | the same                                                          |
-| `NO_DEFAULT`              | `--defaults` has no entry                                                      | the instance                               | add it                                                            |
-| `INVALID_PAYLOAD`         | a payload, or an overlay merged over it, is not the default's shape or refused | arm, locale, first differing path, 2 kinds | change the default, or `validate` in code and `--custom-validate` |
-| `DOCUMENT_TOO_LARGE`      | the live experiment, or the instance's translations, do not fit one document   | the instance and the limit                 | take experiments, locales or payload out in a copy                |
-| `LOCALES_COLLIDE`         | two tags of one arm are one locale and served different payloads               | both tags and the arm                      | keep one, or make them the same, in a copy                        |
-| `PAYLOAD_DIFFERS`         | the new document would serve another payload                                   | arm and locale                             | change that payload or translation in a copy                      |
-| `EXPERIMENT_EXISTS`       | the target holds a different experiment under the name                         | the experiment and the steps for its state | a new empty prefix, or replace it there                           |
-| `ANOTHER_EXPERIMENT_LIVE` | the target has a live experiment and the old store serves none, or another     | both, by name                              | deactivate it in the new store, or a new empty prefix             |
-| `ASSIGNMENT_DIFFERS`      | the seed, the arms or a position differs: a bug in the import                  | what differs                               | report it; `--skip` imports the rest                              |
-| `LIVE_NOT_PROVEN`         | the old store served something the import did not prove: a bug                 | the instance                               | the same                                                          |
-| a library code            | the library refuses the document in the target (`INVALID_DOCUMENT` and so on)  | the library's message                      | fix the target                                                    |
+| Code                      | When it happens                                                                 | The operator sees                          | What to do                                                        |
+| ------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------- |
+| `INSTANCE_MISSING`        | listed as live in the root index, or files left, with no `index.json`           | the instance and the cases                 | skip it if unused or not an instance, else copy the bucket again  |
+| `INDEX_UNREADABLE`        | `index.json` not UTF-8 JSON, not an instance, another's, too big or too deep    | the instance and which                     | repair or restore it in a copy                                    |
+| `ARCHIVE_UNREADABLE`      | `archive.json` not UTF-8 JSON, without experiments, too big or too deep         | the file and why                           | repair it, or remove it from the copy to go on without it         |
+| `EXPERIMENT_UNREADABLE`   | the live record lacks the old format's fields                                   | the `name-id`                              | repair the record in a copy                                       |
+| `SEED_NOT_CARRIED`        | `hashSeed` is not a number                                                      | the experiment                             | stop it in the old library and start a new one                    |
+| `SPLITS_NOT_CARRIED`      | the table does not sum to 100 or is not whole numbers                           | the experiment and why                     | the same                                                          |
+| `NO_DEFAULT`              | `--defaults` has no entry                                                       | the instance                               | add it                                                            |
+| `INVALID_PAYLOAD`         | a payload, or an overlay merged over it, is not the default's shape or refused  | arm, locale, first differing path, 2 kinds | change the default, or `validate` in code and `--custom-validate` |
+| `DOCUMENT_TOO_LARGE`      | an experiment does not fit one document; it blocks only when it is the live one | the experiment and the limit               | take experiments, locales or payload out in a copy                |
+| `LOCALES_COLLIDE`         | two tags of one arm are one locale and served different payloads                | both tags and the arm                      | keep one, or make them the same, in a copy                        |
+| `PAYLOAD_DIFFERS`         | the new document would serve another payload                                    | arm and locale                             | change that payload or translation in a copy                      |
+| `EXPERIMENT_EXISTS`       | the target holds a different experiment under the name                          | the experiment and the steps for its state | a new empty prefix, or replace it there                           |
+| `ANOTHER_EXPERIMENT_LIVE` | the target has a live experiment and the old store serves none, or another      | both, by name                              | deactivate it in the new store, or a new empty prefix             |
+| `ASSIGNMENT_DIFFERS`      | the seed, the arms or a position differs: a bug in the import                   | what differs                               | report it; `--skip` imports the rest                              |
+| `LIVE_NOT_PROVEN`         | the old store served something the import did not prove: a bug                  | the instance                               | the same                                                          |
+| a library code            | the library refuses the document in the target (`INVALID_DOCUMENT` and so on)   | the library's message                      | fix the target                                                    |
 
 Not a blocker but left out (the rest is written, and the run exits 1 until `--skip <instance>/<name-id>` or a fix): an
 experiment that is not live and cannot be carried, and a name-id filed in both files (`DUPLICATE_RECORD`). One that the
@@ -174,6 +174,9 @@ could be two experiments (`a/b/x-1`: `b/x-1` of `a`, or `x-1` of `a/b`) is a usa
 
 `skipOffer` is the only place a flag is offered, so that following a `do:` line never loses a live experiment it did
 not name:
+
+The text report prints an invisible or control character as `?`. A `do:` line whose `--skip` value was printed that way
+says to take the value from `--json`, which holds it exactly.
 
 ```text
  what the line is about                       flag offered
@@ -225,10 +228,11 @@ store after it was read, and an instance deleted from the old store after an imp
   notes the tags concerned per instance. A request with `locale: undefined` or `null` got nothing from the old library
   and now gets the arm.
 - **Limits.** An old file is at most 32 MiB and nested at most 100 levels. Before any overlay is filled in,
-  `convertInstance` counts what an instance's experiments would come to, leaving out what `--skip` names: over 500,000
-  payload values across locales (the library's limit, counted as it counts: not the archived ones), or overlays of
-  more than 1 MiB, refuses the whole instance. An experiment that then does not fit the 1 MiB document is left out
-  alone, or blocks the run when it is live.
+  `convertInstance` counts what an instance's experiments would come to, the live one first, leaving out what `--skip`
+  names. An experiment that would take the count over 500,000 payload values across locales (the library's limit,
+  counted as it counts: not the archived ones), or its overlays over 1 MiB, is refused alone and counts for nothing;
+  its overlays are not built. Then each experiment has to fit the 1 MiB document. Either way it is left out, or, when it
+  is the live one, blocks the run. An experiment nobody is in never blocks the live one.
 - **History.** `create` at `createdAt`; per live span `activate`/`deactivate`; per archived span `archive`/`unarchive`;
   events sorted by time (ties in the order added), each checked against the lifecycle's state table and dropped with a
   note when it does not fit; a span left open on an experiment that is not live (or not archived) is dropped. The one

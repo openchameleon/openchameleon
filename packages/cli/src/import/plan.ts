@@ -366,10 +366,9 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   }
   if (!Object.hasOwn(planning.defaults, folder)) return stopped(noDefault(read.old))
   const defaultValue = planning.defaults[folder] as JsonValue
-  // Its overlays were not all built, so nothing of it can be compared or written.
-  if (converted.tooLarge !== undefined) {
-    return stopped({ code: 'DOCUMENT_TOO_LARGE', message: converted.tooLarge })
-  }
+  // A live experiment past the size limits stops its instance; any other is left out alone.
+  const refused = liveOf(converted)?.refused
+  if (refused?.code === 'DOCUMENT_TOO_LARGE') return stopped(refused)
   const wanted = converted.experiments.filter(
     (experiment) => !isLeft(left, experiment.oldKey, experiment.source.inArchive),
   )

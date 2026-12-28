@@ -6,7 +6,13 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
-import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
+import {
+  T,
+  overSize,
+  seedOld,
+  type OldExperimentSpec,
+  type OldInstanceSpec,
+} from '../helpers/old-bucket.js'
 
 // One fixed seed so every run, and every machine, explores the same stores.
 const FC = { seed: 20261227, numRuns: 60 }
@@ -14,7 +20,7 @@ const FC = { seed: 20261227, numRuns: 60 }
 const INSTANCES = ['a', 'a/b', 'web', 'web/x-1', 'Shop', 'shop'] as const
 const EXPERIMENTS = ['x', 'b/x', 'X', 'x y'] as const
 
-type Kind = 'good' | 'badSplits' | 'badPayload' | 'unreadable'
+type Kind = 'good' | 'badSplits' | 'badPayload' | 'unreadable' | 'tooLarge'
 
 interface Filed {
   readonly name: (typeof EXPERIMENTS)[number]
@@ -35,7 +41,10 @@ interface Spec {
 
 const kind = fc.oneof(
   { weight: 5, arbitrary: fc.constant<Kind>('good') },
-  { weight: 1, arbitrary: fc.constantFrom<Kind>('badSplits', 'badPayload', 'unreadable') },
+  {
+    weight: 1,
+    arbitrary: fc.constantFrom<Kind>('badSplits', 'badPayload', 'unreadable', 'tooLarge'),
+  },
 )
 const filed: fc.Arbitrary<Filed> = fc
   .record({
@@ -60,14 +69,25 @@ const store: fc.Arbitrary<readonly Spec[]> = fc.uniqueArray(
   { minLength: 1, maxLength: 3, selector: (one) => one.name },
 )
 
-const record = (name: string, what: Kind): OldExperimentSpec => ({
-  name,
-  id: 1,
-  control: { name: 'Control', id: 1, data: what === 'badPayload' ? { other: 1 } : { title: 'a' } },
-  variations: [{ name: 'B', id: 2, data: { title: 'b' } }],
-  splits: what === 'badSplits' ? [50, 40] : [50, 50],
-  ...(what === 'unreadable' ? { variations: [] } : {}),
-})
+const record = (name: string, what: Kind): OldExperimentSpec =>
+  what === 'tooLarge'
+    ? overSize(name)
+    : {
+        name,
+        id: 1,
+        control: {
+          name: 'Control',
+          id: 1,
+          data: what === 'badPayload' ? { other: 1 } : { title: 'a' },
+        },
+        variations: [{ name: 'B', id: 2, data: { title: 'b' } }],
+        splits: what === 'badSplits' ? [50, 40] : [50, 50],
+        ...(what === 'unreadable' ? { variations: [] } : {}),
+      }
+
+/** A live record is never the over-size one here: that one is meant to block its instance. */
+const liveRecord = (name: string, what: Kind): OldExperimentSpec =>
+  record(name, what === 'tooLarge' ? 'good' : what)
 
 const liveName = (spec: Spec): string | undefined => {
   const indexed = spec.experiments.filter((one) => one.index !== undefined)
@@ -82,7 +102,9 @@ function oldInstance(spec: Spec): OldInstanceSpec {
     experiments: spec.experiments.flatMap((one) =>
       one.index === undefined
         ? []
-        : [{ ...record(one.name, one.index), ...(one.name === active ? running : {}) }],
+        : one.name === active
+          ? [{ ...liveRecord(one.name, one.index), ...running }]
+          : [record(one.name, one.index)],
     ),
     archived: spec.experiments.flatMap((one) =>
       one.archive === undefined ? [] : [record(one.name, one.archive)],
@@ -102,8 +124,8 @@ interface Read {
   }[]
   readonly blockers: readonly unknown[]
   readonly summary: {
-    readonly blocked: readonly { readonly do: string }[]
-    readonly leftOut: readonly { readonly do: string }[]
+    readonly blocked: readonly { readonly do: string; readonly code: string }[]
+    readonly leftOut: readonly { readonly do: string; readonly code: string }[]
   }
 }
 
@@ -154,11 +176,16 @@ async function follow(h: Harness, specs: readonly Spec[]) {
 describe('import: following the printed --skip advice', () => {
   it('loses no proven live experiment that the line offering the flag did not name', async () => {
     let skippedLive = 0
+    let overSized = 0
     await fc.assert(
       fc.asyncProperty(store, async (specs) => {
         const h = await harness()
         try {
           const { first, followed, applied } = await follow(h, specs)
+          // Only experiments nobody is in are over the size limit, so none of them stops the run.
+          const codes = (list: Read['summary']['blocked']) => list.map((one) => one.code)
+          expect(codes(first.summary.blocked)).not.toContain('DOCUMENT_TOO_LARGE')
+          overSized += codes(first.summary.leftOut).filter((c) => c === 'DOCUMENT_TOO_LARGE').length
           // Every blocker offers a way past it, so the followed run writes.
           expect(applied.blockers).toEqual([])
           for (const instance of first.instances) {
@@ -189,5 +216,6 @@ describe('import: following the printed --skip advice', () => {
     )
     // The property is about lines that do leave a proven live one out: there must be some.
     expect(skippedLive).toBeGreaterThan(0)
+    expect(overSized).toBeGreaterThan(0)
   }, 30_000)
 })
