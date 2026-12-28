@@ -119,6 +119,9 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 6. **Rehearse** steps 2 and 3 with a throwaway prefix, such as `rehearsal-2026-01-08/`, and its own map name,
    `--map rehearsal`: the map file never overwrites, and the release must not ship the rehearsal's (for step 3 of the rehearsal,
    point the mapping module at `rehearsal.json`). Fix what it reports.
+   **Change the names your code asks for now:** an instance whose old name is not a valid key arrives under a new
+   one, and the old name would serve only the default. The `SUMMARY` lists those that had a live experiment under
+   `renamed instances with a live experiment`; `migration.json` has every one.
 
 ### The day
 
@@ -145,8 +148,23 @@ written the map even when it failed, and the map never overwrites, so give a rer
 writes `<instance>/index.json` at the root of its bucket. Add `--from-prefix` only if you read a copy that sits under
 one.
 
-**`--skip` on a live experiment gives its users the default.** The report may suggest a `--skip`; before you paste
-it, check the name against the old library's own list, below, and be sure the experiment is one you can lose.
+**Wait for these lines** in the dry run and again after `--apply` (with `N` the number of live experiments you expect):
+
+```text
+proof: N live in the old store, N proven, 0 left out with --skip, 0 not proven
+check: passed, 0 assignments and 0 payloads differ
+live experiments: N in the old store, N proven, 0 blocked, 0 left out with --skip
+exit: 0
+```
+
+`--apply` also says `written:` where the dry run says `to be written:`. A live experiment you left out with `--skip`
+was not compared, so the `check:` line says how many instead of `passed`. Compare the list under
+`renamed instances with a live experiment` with the names your branch asks for.
+
+**`--skip` on a live experiment gives its users the default**, unless the new store has its own live experiment there,
+which keeps serving. The report may suggest a `--skip`, and says on the same line when the flag also takes a live
+experiment with it. Before you paste it, check the name against the old library's own list, below, and be sure the
+experiment is one you can lose.
 
 Then compare what arrived with what the old library has. **Exit 0 alone does not show an instance the old store no
 longer lists**, for example one whose files were removed while running servers still hold it in memory.
@@ -359,15 +377,16 @@ any numeric id column before you create the first one. The mapping can go when t
 
 ### What can go wrong
 
-| What you see                                     | Why                                                                                                                                     | What to do                                                              |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| the import exits 64: the map file exists         | an earlier run, or the rehearsal, wrote it                                                                                              | give another `--map` name, and deploy the day's map                     |
-| the import exits 1 and lists blockers            | a live experiment cannot be carried exactly; nothing was written                                                                        | do what each `do:` line says; you are still on the old library          |
-| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE` | the prefix holds an earlier run                                                                                                         | take a new prefix                                                       |
-| an instance is missing from `openchameleon list` | the old store no longer lists it, it has no default, or it never had an experiment                                                      | find its files or its default, then run again before deploying          |
-| step 3 prints an arm that differs                | numeric ids, a wrong prefix, an edit since you saved the answers, a `--skip`, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
-| everyone gets the default after the deploy       | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
-| events carry new names                           | the mapping is missing or reads another file                                                                                            | deploy the fix; rename the events already recorded with `migration.csv` |
+| What you see                                         | Why                                                                                                                                     | What to do                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| the import exits 64: the map file exists             | an earlier run, or the rehearsal, wrote it                                                                                              | give another `--map` name, and deploy the day's map                     |
+| the import exits 1 with a `WARNING` about the folder | with `--from-dir`, an experiment folder that no index lists, or a symbolic link, was not read; the rest is written                      | do what the `do:` line says, or `--skip` its path                       |
+| the import exits 1 and lists blockers                | a live experiment cannot be carried exactly; nothing was written                                                                        | do what each `do:` line says; you are still on the old library          |
+| `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE`     | the prefix holds an earlier run                                                                                                         | take a new prefix                                                       |
+| an instance is missing from `openchameleon list`     | the old store no longer lists it, it has no default, or it never had an experiment                                                      | find its files or its default, then run again before deploying          |
+| step 3 prints an arm that differs                    | numeric ids, a wrong prefix, an edit since you saved the answers, a `--skip`, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
+| everyone gets the default after the deploy           | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
+| events carry new names                               | the mapping is missing or reads another file                                                                                            | deploy the fix; rename the events already recorded with `migration.csv` |
 
 ## What changes at a glance
 
@@ -448,7 +467,7 @@ store enforces the condition every write carries.
 
 `create()` is asynchronous: it lists the store, reads every instance's document and resolves only when the
 configuration is in memory, so there is no window in which `getVariation` returns nothing useful. If the
-store cannot be reached or a document is invalid it rejects with a `StartupError`; the opt-in `startup: 'serve-defaults'`
+store cannot be reached or a document is refused (invalid, or another format version) it rejects with a `StartupError`; the opt-in `startup: 'serve-defaults'`
 boots anyway and serves what it can read ([section 2](#2-handles-created-at-module-load-in-commonjs)).
 
 ```ts
@@ -646,7 +665,9 @@ export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
 While the store has not been read, every `getVariation` answers your default and **no exposure is recorded**; the refresh keeps trying by itself
-([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down)).
+([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down)). `ready` stays false
+until then, so do not gate traffic on it if serving defaults is acceptable: new servers would be held back for as long
+as the outage lasts.
 
 A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
 instance serves its default, so alert on that code.
@@ -803,7 +824,7 @@ Some applications compute the payload from the request (a price for the user's c
 plan) and used that as the template. The default in OpenChameleon is fixed when `getInstance` is called
 (there is no default function), and it does two jobs: it is what users get when no experiment is live, and
 it fixes the shape every stored payload must have. So branch on `variation`: it is `null` whenever the user is in no experiment: nothing live,
-an invalid id, a user outside every range. Use the computed default exactly then, and keep a
+or an invalid id. Use the computed default exactly then, and keep a
 representative default for the shape, built by the same function so the two cannot drift:
 
 ```ts
@@ -1012,7 +1033,7 @@ imported, so there is nothing to mock. Test with the real library on the file ad
 written only when some condition held (a user's analytics consent, an opt-out flag), behind a switch of their
 own, and de-duplicated so one user counted once. OpenChameleon records by construction, and it is in one
 place: `onExposure` is called when a user is put in a variation and shown it, which is when `getVariation` puts an
-id in an arm. The default, a forced view, an invalid id and a user in no range record nothing. Send it to your
+id in an arm. The default, a forced view and an invalid id record nothing. Send it to your
 analytics; the library sends nothing anywhere itself.
 
 | What the application built                        | What it becomes                                                                                                                                            |
@@ -1099,7 +1120,7 @@ After the unfreeze, remove `s3:CreateBucket` and the write permission from the r
 is the point of the move. The S3 adapter's [permissions](../packages/s3/README.md#permissions) and `expectedBucketOwner`
 option are the reference.
 
-**Watching it.** Pass a `logger` and the three hooks, and alert on `DOCUMENT_REFUSED` and `CONFIG_STALE` at least
+**Watching it.** Pass a `logger` and the three hooks, and alert on `STORE_EMPTY`, `DOCUMENT_REFUSED` and `CONFIG_STALE` at least
 ([the usage guide](usage.md#9-watch-it-run)). The old library wrote to the console only, and its failures were
 silent.
 
@@ -1163,7 +1184,7 @@ never activated a `draft`, except that one archived and then unarchived is `stop
 **What it does not carry.** The `template` and `skipTemplateValidation` (the default comes from `--defaults`), the ids
 (the name is the id; they are in the map), the variation files (they repeat what the instance index holds), any old
 time the new format cannot hold, the operator of an old change, the arm of an id passed as a number or over 256 bytes,
-and a locale that had texts but no finished translation, which nobody was served.
+a locale tag over 35 characters, and a locale that had texts but no finished translation, which nobody was served.
 
 **Payload shapes.** A payload must have the shape of the default, unless your code passes its own `validate` to
 `getInstance`; say so with `--custom-validate <old instance>`, and then the code must pass it or every user gets the
@@ -1174,7 +1195,10 @@ finished documents: every live experiment keeps the same arm for every text id o
 payload for the base and every old locale tag. While any live experiment cannot be carried exactly, nothing is written
 and the report says what to do. It only reads the old bucket, and a rerun never changes, stops or overwrites anything in
 the new store. To change anything old first, copy the bucket to a folder on a disk that keeps upper and lower case, edit
-the copy and import it with `--from-dir`; every later run then reads that copy too.
+the copy and import it with `--from-dir`; every later run then reads that copy too. Old data past a limit (a file nested
+more than 100 levels deep, translations that multiply past 500,000 payload values or 1 MiB, a document over 1 MiB) is
+refused by name, stops the run only when it is the live experiment, and `--skip` gets past it
+([nothing by halves](../packages/cli/README.md#nothing-by-halves)).
 
 **A store the command cannot read.** Write each experiment as an experiment file (`name`, `label`, `control`,
 `variations`, `splits`, optional `locales` on each arm), `openchameleon validate` it, then

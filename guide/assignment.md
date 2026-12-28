@@ -84,7 +84,8 @@ When you want users to stay where they are, use `continueFrom`:
 Every experiment has its own seed: a whole number from 0 to 4,294,967,295, the starting state of the hash. It is drawn when the
 experiment is created (verified in code: `randomInt` from `node:crypto`, every value equally likely) and stored in the
 experiment's document as `seed`. A document whose seed is missing, is not a number, is a fraction, is negative (`-0` included) or
-is above 4,294,967,295 is refused when it is read; nothing is rounded, wrapped or converted.
+is above 4,294,967,295 is refused when it is read; nothing is wrapped or converted. The check is on the number that JSON
+parsing gives.
 
 - The seed never changes for the life of the experiment, so revising a payload moves nobody.
 - A new experiment draws a fresh random seed, so users are drawn independently of every other experiment. There is no
@@ -157,7 +158,7 @@ The id is the stable identifier of one unit: a user, an account, a device or a s
 - **An id longer than 256 UTF-8 bytes** (bytes, not characters) is invalid.
 
 An invalid id is never bucketed. In this library `getVariation` does not throw for one: it serves the default, records no exposure
-and writes an `INVALID_ID` log line; the assignment function returns an invalid result with a reason (`NOT_A_STRING_OR_NUMBER`,
+and writes an `INVALID_ID` log line; inside the library the id rule has a reason for each refusal (`NOT_A_STRING_OR_NUMBER`,
 `UNSAFE_NUMBER`, `EMPTY`, `NOT_WELL_FORMED` or `TOO_LONG`). How a port reports a refusal is its own choice; the vectors only
 require that it does not return a bucket.
 

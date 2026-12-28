@@ -5,7 +5,8 @@ find the code for a task.
 
 > **Scope:** the source of the three packages, and in one table everything around it. How each part behaves is in the
 > README of its folder, linked from each section. **Status:** living; it describes the code it sits beside.
-> `pnpm check:docs` fails when a source file is missing from this page or a listed one is gone.
+> `pnpm check:docs` fails when a source file is missing from this page or a listed one is gone, except under
+> `packages/cli/src/import`, which that folder's README lists.
 
 ## Table of contents
 
@@ -105,6 +106,7 @@ Figure — `openchameleon activate <instance> <experiment>`, from the command to
    ├─ prompt.ts, handed in by bin.ts  show the difference and ask                        (skipped with --yes)
    └─ handle.activateExperiment, naming the version that was shown
         │                             the document changed since the plan? ─► plan and ask again
+        │                                                             (with --yes: CONFLICT, exit 2)
         ▼
  runtime/management.ts  #change
    ├─ runtime/documents.ts   read the document        ── GetObject ──►  the bucket
@@ -132,9 +134,9 @@ fails when what it exports differs from the recorded public surface; code that i
 `openchameleon`. **Tests:** `tests/runtime/*.types.test.ts` (the public types), and `pnpm smoke` on the built package.
 Rules: the [package README](../packages/openchameleon/README.md).
 
-| File       | What it does                                                            | Imported by              |
-| ---------- | ----------------------------------------------------------------------- | ------------------------ |
-| `index.ts` | Exports `OpenChameleon`, `file()`, the errors, split helpers and types. | the CLI and applications |
+| File       | What it does                                             | Imported by              |
+| ---------- | -------------------------------------------------------- | ------------------------ |
+| `index.ts` | Exports `OpenChameleon`, `file()`, the errors and types. | the CLI and applications |
 
 ## `packages/openchameleon/src/api`
 
@@ -198,7 +200,8 @@ process module, no npm package and not the file adapter. It does not see a globa
 ## `packages/openchameleon/src/storage`
 
 **Job:** what a store has to offer, the local-folder adapter, and the hash that names a document's content.
-**Never:** throw out of an adapter, overwrite a document that changed since it was read, or delete one. **Enforced by:**
+**Never:** throw out of an adapter (for a string key), overwrite a document that changed since it was read (the file
+adapter has [one narrow gap](../packages/openchameleon/src/storage/README.md#a-write-lock-compare-write-rename) after a crashed writer), or delete one. **Enforced by:**
 the adapter interface has no delete; the conformance suite, run over the file adapter in
 `tests/storage/file-adapter.test.ts`, holds the rest. **Tests:** `tests/storage/`. Rules:
 [storage README](../packages/openchameleon/src/storage/README.md).
@@ -314,7 +317,7 @@ or `s3Reader`, which has no write). **Imported by:** `commands/import.ts` and `i
 
 | Folder                 | What it is for                                                                                                              |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `packages/*/tests/`    | Each package's tests, in folders that mirror `src/`.                                                                        |
+| `packages/*/tests/`    | Each package's tests, in folders that mostly mirror `src/`.                                                                 |
 | `packages/s3/scripts/` | The run of the conformance suite against a real S3-compatible store in Docker ([README](../packages/s3/scripts/README.md)). |
 | `scripts/`             | Build, release, benchmark and smoke scripts ([README](../scripts/README.md)).                                               |
 | `scripts/checks/`      | The checks behind `pnpm check`, this page's included ([README](../scripts/checks/README.md)).                               |

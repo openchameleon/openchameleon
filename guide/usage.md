@@ -398,9 +398,9 @@ What to know about it:
   request. A missing `onExposure` logs one `EXPOSURES_NOT_RECORDED` warning at startup.
 - Nothing is retried: an event your code loses is gone, unless that user is served again. Repeats of one
   exposure share an `exposureKey`.
-- It runs inside the request, so it must only hand the event over. Do no network call or file write
-  in it (an `async` function still runs up to its first `await` inside the request); queue the event
-  and send it elsewhere:
+- It runs inside the request, so it must only hand the event over and do no slow or blocking work. The
+  request does not wait for a promise it returns, but an `async` function runs up to its first `await`
+  inside the request. Queue the event and send it elsewhere:
 
 ```ts
 import { OpenChameleon, type ExposureEvent } from 'openchameleon'
@@ -426,8 +426,9 @@ export const chameleon = await OpenChameleon.create({
 })
 ```
 
-This sketch drops a batch that fails and whatever is queued at shutdown; use your analytics client's
-own queue if it has one.
+This sketch sends at most 500 events a second. Above that the queue fills and new events are dropped with no
+line, as are a batch that fails and whatever is queued at shutdown; use your analytics client's own queue if
+it has one.
 
 The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
 `revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
@@ -682,7 +683,12 @@ export const versions = () => chameleon.status().instances
 store or a file, or refused one, does not move it. Alert on its age and never take servers out on it: one
 refused document stops it on every server at once while the other experiments stay current. After you change an
 experiment, the change is out when every server reports a `configVersion` for that instance other than the one
-before the change, all of them the same, and none has logged `INVALID_PAYLOAD`.
+before the change, all of them the same, and none has logged `INVALID_PAYLOAD`. That last part holds only for
+servers that have called `getInstance` for the instance: a server checks payloads for no other.
+
+With `startup: 'serve-defaults'` a server that boots while the store is down stays not ready until the store
+answers. If serving the default is acceptable, do not gate traffic on `ready`. A wrong prefix lists as empty, so
+`ready` turns true there: alert on `STORE_EMPTY`, or check `instances`.
 
 ### 10. Shut down
 
@@ -1003,6 +1009,10 @@ interval), then delete.** Servers then already serve the default. A store whose 
 keeps serving what servers hold: a server cannot tell that from a wrong bucket, so it logs
 `STORE_EMPTY` until it restarts.
 
+**If the last file is gone while its experiment was live**, servers go on putting users in it, and `deactivate`
+answers `NOT_FOUND`. Restart them, or write any instance's file (`create`): the next refresh then drops the one that
+is gone.
+
 On a versioned bucket this leaves a delete marker and keeps the older versions, so the file can be
 recovered. Where other files remain, servers drop the instance at their next refresh; code that still asks for it serves its
 default. If you only want one experiment gone, not the instance, use `archive` and then `delete` on
@@ -1293,12 +1303,12 @@ same instance name, wait 33 seconds, and look for `INVALID_PAYLOAD`, `INVALID_ID
 
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
 
-| Code                     | Usual cause                                                                                                                                                                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                               |
-| `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                              |
-| `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) |
-| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                       |
+| Code                     | Usual cause                                                                                                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                                                                                    |
+| `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                                                                                   |
+| `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) under new names, so that their exposure keys are new |
+| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                                                                            |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
