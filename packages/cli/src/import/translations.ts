@@ -12,12 +12,22 @@ export function unchanged(base: JsonValue): JsonValue {
 /** `overlay` merged over `base` by the library's rule, for what has to be looked at here. */
 export function mergedOver(base: JsonValue, overlay: JsonValue): JsonValue {
   if (!isTree(base) || !isTree(overlay)) return overlay
+  if (Object.keys(overlay).length === 0) return base
   const entries = new Map<string, JsonValue>(Object.entries(base as Tree))
   for (const [key, value] of Object.entries(overlay as Tree)) {
     const under = entries.get(key)
     entries.set(key, under === undefined ? value : mergedOver(under, value))
   }
   return Object.fromEntries(entries)
+}
+
+const keysSeen = new WeakMap<object, readonly string[]>()
+
+/** The keys of `base`, listed once however many locales are compared with it. */
+function keysOf(base: object): readonly string[] {
+  let keys = keysSeen.get(base)
+  if (keys === undefined) keysSeen.set(base, (keys = Object.keys(base)))
+  return keys
 }
 
 /**
@@ -27,7 +37,7 @@ export function mergedOver(base: JsonValue, overlay: JsonValue): JsonValue {
  */
 export function overlayFor(base: JsonValue, served: JsonValue): JsonValue | undefined {
   if (!isTree(base) || !isTree(served)) return isTree(base) ? served : structuredClone(served)
-  if (Object.keys(base).some((key) => !Object.hasOwn(served, key))) return undefined
+  if (keysOf(base).some((key) => !Object.hasOwn(served, key))) return undefined
   const overlay: [string, JsonValue][] = []
   for (const [key, value] of Object.entries(served as Tree)) {
     if (!Object.hasOwn(base, key)) {

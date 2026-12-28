@@ -172,7 +172,9 @@ describe('planning the history of an imported experiment', () => {
       NOW,
     )
     expect(plan.notCarried.length).toBeGreaterThan(0)
-    expect(plan.notCarried.join(' ')).toContain('did not fit the order of states')
+    expect(plan.notCarried.join(' ')).toMatch(
+      /the change '\w+' at \S+ did not fit the order of states/,
+    )
     expect(plan.finalState).toBe('stopped')
   })
 
@@ -181,7 +183,9 @@ describe('planning the history of an imported experiment', () => {
     const plan = planHistory(old({ activations: [{ start: later, end: null }] }), true, NOW)
     expect(changes(plan)).toEqual(['create@2021-01-05T10:00:00.123Z', `activate@${NOW}`])
     expect(plan.finalState).toBe('live')
-    expect(plan.notCarried.join(' ')).toContain('is later than the import time')
+    expect(plan.notCarried.join(' ')).toMatch(
+      /the change '\w+' at \S+ is later than the import time/,
+    )
   })
 
   it('never leaves an experiment live that was not: the deactivate is later than the import', () => {

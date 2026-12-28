@@ -106,16 +106,13 @@ async function open(target: Checkable): Promise<Opened> {
 }
 
 /** The arm's payload the new library serves for a request, or `undefined` when it cannot. */
-function served(opened: Opened, arm: string, locale: string | null): unknown {
+function servedData(opened: Opened, arm: string, locale: string | null): unknown {
   try {
     const result = opened.instance?.getVariation('check', {
       force: { experiment: opened.experiment, variation: arm },
       ...(locale === null ? {} : { locale }),
     })
-    // Merged overlays have no prototype: compare them as the JSON they are.
-    return result === undefined
-      ? undefined
-      : (JSON.parse(JSON.stringify((result as { readonly data: unknown }).data)) as unknown)
+    return (result as { readonly data: unknown } | undefined)?.data
   } catch {
     return undefined
   }
@@ -144,36 +141,68 @@ function nearTags(tag: string): { readonly request: string; readonly shown: stri
   return near
 }
 
+/** For each locale one arm has a translation for, the first of its tags that reads as it. */
+function byCanonical(byLocale: Record<string, unknown>): ReadonlyMap<string, string> {
+  const first = new Map<string, string>()
+  for (const tag of Object.keys(byLocale)) {
+    const locale = tag === '' ? undefined : localeOf(tag)
+    if (locale !== undefined && !first.has(locale)) first.set(locale, tag)
+  }
+  return first
+}
+
+/**
+ * Whether a request is answered with `was`, worked out once per payload object: many locales of an
+ * arm are answered with the same one, which can be large.
+ */
+function comparer(opened: Opened): (arm: string, locale: string | null, was: unknown) => boolean {
+  const results = new WeakMap<object, Map<unknown, boolean>>()
+  return (arm, locale, was) => {
+    const data = servedData(opened, arm, locale)
+    if (typeof data !== 'object' || data === null) return isDeepStrictEqual(data, was)
+    let known = results.get(data)
+    if (known === undefined) results.set(data, (known = new Map()))
+    let same = known.get(was)
+    // Merged overlays have no prototype: compare them as the JSON they are.
+    if (same === undefined) {
+      known.set(was, (same = isDeepStrictEqual(JSON.parse(JSON.stringify(data)), was)))
+    }
+    return same
+  }
+}
+
 /** Every arm's payload, for the base and every stored locale, old against new. */
 function comparePayloads(old: OldLive, opened: Opened, defaultValue: JsonValue): Payloads {
   const stored = storedLocales(old)
   const different: PayloadDifference[] = []
   const known: PayloadDifference[] = []
+  const storedSet = new Set(stored)
+  const serves = comparer(opened)
   old.arms.forEach((oldArm, i) => {
     const arm = opened.arms[i] ?? `#${i}`
     // The old library answered `null`, so the app served its default, for a falsy payload.
     const what = (entry: unknown): unknown => (isTree(entry) && entry.data) || defaultValue
     const base = oldArm.data || defaultValue
     const byLocale = translationsOf(old, oldArm.key)
+    const sameLocale = byCanonical(byLocale)
     for (const locale of [null, ...stored]) {
       let was: unknown = base
       if (locale !== null && Object.hasOwn(byLocale, locale) && byLocale[locale]) {
         was = what(byLocale[locale])
       } else if (locale !== null) {
         // The same locale written another way is one locale now, so it gets that translation.
-        const other = Object.keys(byLocale).find(
-          (tag) => tag !== '' && localeOf(tag) !== undefined && localeOf(tag) === localeOf(locale),
-        )
+        const canonical = localeOf(locale)
+        const other = canonical === undefined ? undefined : sameLocale.get(canonical)
         if (other !== undefined) {
           was = what(byLocale[other])
           if (!isDeepStrictEqual(was, base)) known.push({ arm, locale })
         }
       }
-      if (!isDeepStrictEqual(served(opened, arm, locale), was)) different.push({ arm, locale })
+      if (!serves(arm, locale, was)) different.push({ arm, locale })
     }
     for (const { request, shown } of stored.flatMap(nearTags)) {
-      if (stored.includes(request)) continue
-      if (!isDeepStrictEqual(served(opened, arm, request), base)) known.push({ arm, locale: shown })
+      if (storedSet.has(request)) continue
+      if (!serves(arm, request, base)) known.push({ arm, locale: shown })
     }
   })
   return { different, known }

@@ -12,12 +12,12 @@ const text = (value: Uint8Array | undefined) =>
   value === undefined ? undefined : new TextDecoder().decode(value)
 
 describe('the old store as a read-only source', () => {
-  it('has no way to write: its surface is a list and a read', () => {
+  it('has no way to write: its surface is a list, a read and, for a folder, its links', () => {
     const fake = fakeS3()
     expect(
       Object.keys(sourceOfBucket({ bucket: FAKE_BUCKET, prefix: '' }, fake.client)).sort(),
     ).toEqual(['list', 'read'])
-    expect(Object.keys(sourceOfDirectory('.')).sort()).toEqual(['list', 'read'])
+    expect(Object.keys(sourceOfDirectory('.')).sort()).toEqual(['links', 'list', 'read'])
   })
 })
 
