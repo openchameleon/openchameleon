@@ -39,13 +39,13 @@ Status: built; living.
   the value. An environment's own name is not checked, so an environment called `secret-sandbox`
   is fine. Credentials come from the AWS SDK's usual sources only.
 - Unknown fields (top level or in an environment) are refused, so a typo is an error.
-- **An endpoint is read as a URL and refused when it is not a plain one.** A malformed URL, a scheme
-  other than `http:` or `https:`, and a URL with a user name or password are usage errors; the check
-  covers the `--endpoint` flag and the `endpoint` of every environment in the file, chosen or not. No
-  message repeats the text it was given (a mistyped endpoint can hold a password and an error goes
-  to logs), and the HTTPS warning names only the URL's origin: scheme, host and port, never a path,
-  query or fragment. An `http:` endpoint that is not `localhost`, `127.0.0.1`, `[::1]` or
-  `*.localhost` gets that warning, never an error.
+- **An endpoint is read as a URL and refused when it is not a plain one.** A malformed URL, a scheme other than
+  `http:` or `https:`, and a URL with a user name or password are usage errors. These are checked on the endpoint in
+  use (the flag's, else the chosen environment's); a user name or password is also refused in the `endpoint` of every
+  other environment in the file. No message repeats the text it was given (a mistyped endpoint can hold a password and
+  an error goes to logs), and the HTTPS warning names only the URL's origin: scheme, host and port, never a path, query
+  or fragment. An `http:` endpoint that is not `localhost`, `127.0.0.1`, `[::1]` or `*.localhost` gets that warning,
+  never an error.
 
 ## What it stores
 

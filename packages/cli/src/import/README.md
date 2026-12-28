@@ -46,7 +46,7 @@ The library itself never reads old data, and nothing here is reachable from it.
    │
  writeAll: --apply, no blocker, check passed?
    ├─ no  ─► nothing written
-   └─ yes ─► target.write(key, bytes, version | create-only) per instance ─► conflict: plan again (3 times)
+   └─ yes ─► target.write(key, bytes, version | create-only) per instance ─► conflict: plan again (3 tries in all)
              then, with --check-ids, check again against the stored documents
    ▼
  --map ─► writeMap (temporary name, then its own) ─► exitCodeOf + summaryOf ─► Report ─► reportText / --json
@@ -175,9 +175,6 @@ could be two experiments (`a/b/x-1`: `b/x-1` of `a`, or `x-1` of `a/b`) is a usa
 `skipOffer` is the only place a flag is offered, so that following a `do:` line never loses a live experiment it did
 not name:
 
-The text report prints an invisible or control character as `?`. A `do:` line whose `--skip` value was printed that way
-says to take the value from `--json`, which holds it exactly.
-
 ```text
  what the line is about                       flag offered
  a whole instance, nothing live       ─►  --skip 'p'
@@ -188,6 +185,9 @@ says to take the value from `--json`, which holds it exactly.
  one record no value names alone      ─►  none: edit it in a copy (the index.json one of a pair; a value that is
                                           also an instance's name, or two experiments)
 ```
+
+The text report prints an invisible or control character as `?`. A `do:` line whose `--skip` value was printed that way
+says to take the value from `--json`, which holds it exactly.
 
 With a folder copy, `readOldStore` also lists what is not read: a folder with `.json` files that neither index file
 lists, and every symbolic link (never followed; a bucket has none). An instance whose files cannot be read is not
