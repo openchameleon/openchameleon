@@ -100,6 +100,26 @@ export function oldExperiment(instance: string, spec: OldExperimentSpec) {
   }
 }
 
+/**
+ * An experiment whose translations multiply past both limits: its second arm is a long list with no
+ * translation of its own, so the whole list would be repeated for each of the control's locales.
+ */
+export function overSize(name: string, more: Partial<OldExperimentSpec> = {}): OldExperimentSpec {
+  return {
+    name,
+    id: 1,
+    control: { name: 'Control', id: 1, data: ['a'] },
+    variations: [{ name: 'B', id: 2, data: Array.from({ length: 1000 }, () => 1) }],
+    splits: [50, 50],
+    translations: {
+      'Control-1': Object.fromEntries(
+        Array.from({ length: 600 }, (_, i) => [`en-x-l${i}`, { '0': 'z' }]),
+      ),
+    },
+    ...more,
+  }
+}
+
 export interface OldInstanceSpec {
   readonly template?: unknown
   /** The stored seed; `'none'` leaves the field out, as an instance made without options does. */

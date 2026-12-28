@@ -4,17 +4,15 @@ import type { Instance, JsonValue } from 'openchameleon'
 import { instanceKey } from 'openchameleon/adapter-kit'
 import { scratchStore } from '../scratch-store.js'
 import { SILENT } from './silent.js'
-import type { ConvertedExperiment } from './convert.js'
-
-type Stopped = 'stopped' | 'stopped and started again'
+import { MOST_DOCUMENT_BYTES, type ConvertedExperiment } from './convert.js'
 
 /** What building one experiment into a document came to. */
 export type BuildOutcome =
   | { readonly status: 'ready' }
   /** The target already holds exactly this experiment. */
   | { readonly status: 'imported' }
-  /** The target holds a different experiment under that name; `since` when only a stop made it so. */
-  | { readonly status: 'exists'; readonly since: Stopped | undefined }
+  /** The target holds a different experiment under that name; `live` when it serves it. */
+  | { readonly status: 'exists'; readonly live: boolean }
   | { readonly status: 'skipped'; readonly code: string; readonly message: string }
 
 /** What `buildDocument` hands back. */
@@ -41,12 +39,6 @@ export interface BuildInput {
 /** More than any document the library accepts; the scratch store is in memory. */
 const READ_LIMIT = 64 * 1024 * 1024
 
-class LifecycleFailed extends Error {
-  constructor(readonly oldKey: string) {
-    super('a lifecycle call on the throwaway copy was refused')
-  }
-}
-
 /** Whole-number percentages for `arms` arms, the extra points going to the first arms. */
 function equalSplits(arms: number): number[] {
   const each = Math.floor(100 / arms)
@@ -64,25 +56,21 @@ async function drive(
 ): Promise<void> {
   const ref = { name: experiment.newName }
   for (const entry of experiment.plan.entries.slice(1)) {
-    try {
-      switch (entry.change) {
-        case 'activate':
-          await instance.activateExperiment(ref)
-          break
-        case 'deactivate':
-          await instance.deactivateExperiment(ref)
-          break
-        case 'archive':
-          await instance.archiveExperiment(ref)
-          break
-        case 'unarchive':
-          await instance.unarchiveExperiment(ref)
-          break
-        case 'create':
-          break
-      }
-    } catch {
-      throw new LifecycleFailed(experiment.oldKey)
+    switch (entry.change) {
+      case 'activate':
+        await instance.activateExperiment(ref)
+        break
+      case 'deactivate':
+        await instance.deactivateExperiment(ref)
+        break
+      case 'archive':
+        await instance.archiveExperiment(ref)
+        break
+      case 'unarchive':
+        await instance.unarchiveExperiment(ref)
+        break
+      case 'create':
+        break
     }
   }
 }
@@ -101,12 +89,14 @@ interface StoredShape {
 const parsed = (bytes: Uint8Array): StoredShape =>
   JSON.parse(new TextDecoder().decode(bytes)) as StoredShape
 
+const encoded = (document: StoredShape): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(document))
+
 /**
  * Put into the experiments the library just wrote what its public calls cannot say: the old seed,
  * the exact counts and the old times, entry for entry.
  */
-function withOldValues(bytes: Uint8Array, added: readonly ConvertedExperiment[]): StoredShape {
-  const document = parsed(bytes)
+function withOldValues(document: StoredShape, added: readonly ConvertedExperiment[]): StoredShape {
   for (const experiment of added) {
     const stored = document.experiments.find((candidate) => candidate.name === experiment.newName)
     const wanted = changesOf(experiment)
@@ -139,38 +129,11 @@ function sameAsPlanned(
   return isDeepStrictEqual(held, { ...planned, history })
 }
 
-/** Whether the target's experiment is the planned one, stopped (and perhaps started) since. */
-function stoppedSince(
-  held: StoredExperimentShape,
-  planned: StoredExperimentShape,
-  experiment: ConvertedExperiment,
-): Stopped | undefined {
-  const later = held.history.slice(planned.history.length).map((entry) => entry.change)
-  const before = { ...held, history: held.history.slice(0, planned.history.length) }
-  if (
-    !later.includes('deactivate') ||
-    later.some((change) => change !== 'activate' && change !== 'deactivate') ||
-    !sameAsPlanned(before, planned, experiment)
-  ) {
-    return undefined
-  }
-  return later.at(-1) === 'activate' ? 'stopped and started again' : 'stopped'
-}
-
-interface Held {
-  readonly names: ReadonlySet<string>
-  readonly live: string | undefined
-}
-
-/** What a document holds, as the library reads it; throws what opening it throws. */
-export async function heldIn(instance: string, bytes: Uint8Array): Promise<Held> {
+/** The live experiment of a document, as the library reads it; throws what opening it throws. */
+export async function liveIn(instance: string, bytes: Uint8Array): Promise<string | undefined> {
   const key = instanceKey(instance) as string
   const handle = await OpenChameleon.manage(instance, { storage: scratchStore({ key, bytes }) })
-  const all = [...handle.getAllExperiments(), ...(await handle.getAllArchivedExperiments())]
-  return {
-    names: new Set(all.map((experiment) => experiment.name)),
-    live: all.find((experiment) => experiment.state === 'live')?.name,
-  }
+  return handle.getAllExperiments().find((experiment) => experiment.state === 'live')?.name
 }
 
 /** Open the finished document with the library, which reads it as any server would, and check the states. */
@@ -195,11 +158,11 @@ async function proveReadable(
 
 const isLive = (experiment: ConvertedExperiment): boolean => experiment.newState === 'live'
 
-/** Create the experiments with the library on an empty throwaway store and give each its state. */
-async function createOnScratch(
+/** One experiment created by the library and given its state, on a throwaway store of its own. */
+async function createAlone(
   input: BuildInput,
-  outcomes: Map<string, BuildOutcome>,
-): Promise<{ readonly made: ConvertedExperiment[]; readonly bytes: Uint8Array | undefined }> {
+  experiment: ConvertedExperiment,
+): Promise<Uint8Array> {
   const key = instanceKey(input.instance) as string
   const store = scratchStore()
   const chameleon = await OpenChameleon.create({ storage: store, logger: SILENT })
@@ -208,46 +171,69 @@ async function createOnScratch(
       default: input.defaultValue,
       ...(input.ownValidate ? { validate: (_: unknown): _ is JsonValue => true } : {}),
     })
-    const made: ConvertedExperiment[] = []
-    // The live one is created first, so it has room when the document reaches its size limit.
-    for (const experiment of [...input.experiments].sort(
-      (a, b) => Number(isLive(b)) - Number(isLive(a)),
-    )) {
-      try {
-        await instance.createExperiment(
-          {
-            name: experiment.newName,
-            ...(experiment.label === undefined ? {} : { label: experiment.label }),
-          },
-          experiment.control,
-          experiment.variations,
-          // Any valid table: the old counts replace it below.
-          equalSplits(experiment.arms.length),
-        )
-      } catch (error) {
-        if (!(error instanceof ValidationError)) throw error
-        outcomes.set(experiment.oldKey, {
-          status: 'skipped',
-          code: error.code,
-          message: error.message,
-        })
-        continue
-      }
-      made.push(experiment)
-    }
-    // The live one is activated last, so no earlier span of another finds it in the way.
-    for (const experiment of [...made].sort((a, b) => Number(isLive(a)) - Number(isLive(b)))) {
-      await drive(instance, experiment)
-    }
-    if (made.length === 0) return { made, bytes: undefined }
+    await instance.createExperiment(
+      {
+        name: experiment.newName,
+        ...(experiment.label === undefined ? {} : { label: experiment.label }),
+      },
+      experiment.control,
+      experiment.variations,
+      // Any valid table: the old counts replace it below.
+      equalSplits(experiment.arms.length),
+    )
+    await drive(instance, experiment)
     const written = await store.read(key, { maxBytes: READ_LIMIT })
     if (!written.ok || written.status !== 'found') {
       throw new Error('the throwaway copy lost its document')
     }
-    return { made, bytes: written.bytes }
+    return written.bytes
   } finally {
     await chameleon.close()
   }
+}
+
+/**
+ * Create every experiment the library accepts and put them in one document while it stays inside the
+ * size limit. Each is built alone, so the time grows with their number and not with its square.
+ */
+async function createOnScratch(
+  input: BuildInput,
+  outcomes: Map<string, BuildOutcome>,
+): Promise<{ readonly made: ConvertedExperiment[]; readonly document: StoredShape | undefined }> {
+  const made: ConvertedExperiment[] = []
+  const experiments: StoredExperimentShape[] = []
+  let envelope: StoredShape | undefined
+  let size = 0
+  const refuse = (experiment: ConvertedExperiment, code: string, message: string): void => {
+    outcomes.set(experiment.oldKey, { status: 'skipped', code, message })
+  }
+  // The live one comes first, so it has room when the document reaches its size limit.
+  for (const experiment of [...input.experiments].sort(
+    (a, b) => Number(isLive(b)) - Number(isLive(a)),
+  )) {
+    let bytes
+    try {
+      bytes = await createAlone(input, experiment)
+    } catch (error) {
+      if (!(error instanceof ValidationError)) throw error
+      refuse(experiment, error.code, error.message)
+      continue
+    }
+    const alone = parsed(bytes)
+    const empty = { ...alone, experiments: [] }
+    const around = encoded(empty).length
+    // What it adds to the document: itself, and the comma before it.
+    const adds = bytes.length - around + (made.length === 0 ? 0 : 1)
+    if (around + size + adds > MOST_DOCUMENT_BYTES) {
+      refuse(experiment, 'DOCUMENT_TOO_LARGE', 'the document would be over the size limit')
+      continue
+    }
+    size += adds
+    envelope ??= empty
+    experiments.push(alone.experiments[0] as StoredExperimentShape)
+    made.push(experiment)
+  }
+  return { made, document: envelope === undefined ? undefined : { ...envelope, experiments } }
 }
 
 async function attempt(
@@ -256,11 +242,11 @@ async function attempt(
 ): Promise<Uint8Array | undefined> {
   // The document the target already holds is opened with the library first: one that is invalid
   // stops the instance.
-  const held =
-    input.existing === undefined ? undefined : await heldIn(input.instance, input.existing)
+  const served =
+    input.existing === undefined ? undefined : await liveIn(input.instance, input.existing)
   const scratch = await createOnScratch(input, outcomes)
-  if (scratch.bytes === undefined) return undefined
-  const ours = withOldValues(scratch.bytes, scratch.made)
+  if (scratch.document === undefined) return undefined
+  const ours = withOldValues(scratch.document, scratch.made)
   const theirs = input.existing === undefined ? [] : parsed(input.existing).experiments
   const added: ConvertedExperiment[] = []
   const fresh: StoredExperimentShape[] = []
@@ -272,8 +258,8 @@ async function attempt(
     if (stored !== undefined) {
       outcome = sameAsPlanned(stored, planned, experiment)
         ? { status: 'imported' }
-        : { status: 'exists', since: stoppedSince(stored, planned, experiment) }
-    } else if (isLive(experiment) && held?.live !== undefined) {
+        : { status: 'exists', live: served === experiment.newName }
+    } else if (isLive(experiment) && served !== undefined) {
       outcome = {
         status: 'skipped',
         code: 'ANOTHER_EXPERIMENT_LIVE',
@@ -293,7 +279,7 @@ async function attempt(
     ...base,
     experiments: input.existing === undefined ? fresh : [...base.experiments, ...fresh],
   }
-  const bytes = new TextEncoder().encode(JSON.stringify(document))
+  const bytes = encoded(document)
   await proveReadable(input.instance, bytes, added)
   return bytes
 }
@@ -310,22 +296,5 @@ async function attempt(
  */
 export async function buildDocument(input: BuildInput): Promise<BuiltDocument> {
   const outcomes = new Map<string, BuildOutcome>()
-  try {
-    const bytes = await attempt(input, outcomes)
-    return { bytes, outcomes }
-  } catch (error) {
-    // A lifecycle call the library refused on one experiment: build again without that experiment.
-    if (!(error instanceof LifecycleFailed)) throw error
-    const rest = await buildDocument({
-      ...input,
-      experiments: input.experiments.filter((experiment) => experiment.oldKey !== error.oldKey),
-    })
-    const merged = new Map(rest.outcomes)
-    merged.set(error.oldKey, {
-      status: 'skipped',
-      code: 'LIFECYCLE_REFUSED',
-      message: 'the library refused a change to the experiment on the throwaway copy',
-    })
-    return { bytes: rest.bytes, outcomes: merged }
-  }
+  return { bytes: await attempt(input, outcomes), outcomes }
 }
