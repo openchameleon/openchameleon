@@ -29,7 +29,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - **Breaking: documents written by 0.2.0 are refused.** The document format is now 2, so `create()` rejects with `UNKNOWN_FORMAT_VERSION` until each 0.2.0 document is moved out of the store's folder (with `startup: 'serve-defaults'` it starts, and those instances serve their defaults).
 - **Breaking: `continueFrom` takes no splits.** It copies the earlier experiment's seed and stored split, including one that whole percentages cannot express (such as 50.01 and 49.99). Pass `undefined` for `splits` (leave it out of the CLI's experiment file); giving splits as well is refused with `CONTINUE_FROM_MISMATCH`.
 - `updateExperiment` accepts a result's `splits` handed back exactly, as unchanged.
-- **`startup: 'serve-defaults'` serves what it can.** A refused or unread document no longer rejects `create()` or keeps every instance on its default: what loaded is served, and the rest serve their defaults and record no exposure. `onStart` is called at the first listing of the store that answers. The default, `'fail-fast'`, still rejects.
+- **Breaking: `startup: 'serve-defaults'` serves what it can.** A refused (bad or other-format) or unread document no longer rejects `create()` or keeps every instance on its default: what loaded is served, and the rest serve their defaults and record no exposure. `onStart` is called at the first listing of the store that answers. The default, `'fail-fast'`, still rejects.
+- `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are measured from the start of the last refresh that fully succeeded.
 - `CONFIG_STALE` names the instances that are refused or unread when only some are, also in a new `instances` field.
 
 ### Added
@@ -39,14 +40,14 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
-- `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.
+- `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. It is a new method of the `Chameleon` interface, so a hand-written one, such as a test double, needs it.
 - `openchameleon explain <instance> <id>`: which arm an id gets, recording no exposure.
 - `openchameleon list` shows each live experiment's split, since when it is live and who made it so (`arms`, `activatedAt` and `activatedBy` with `--json`).
 - `OPENCHAMELEON_OPERATOR` names the operator when `--operator` is not given. For scripts: a write that records a history and names nobody now writes one line on standard error, with the same exit code and output; `import` and `delete` write none.
 
 ### Performance
 
-- **`getVariation` is faster**, with the same assignments, payloads and exposure events: about 3.5 times for a live experiment with ASCII ids over many instances (more on one instance or with short ids), and about 1.5 times with a requested locale such as `es-MX` or an id that is not ASCII. Other calls take about as long as before (measured side by side on one Apple M3 Pro core). One thing to know: the frozen result object is now shared per arm and language until that instance's document changes, and a forced view still makes a new one, so do not use the object's identity to tell calls apart.
+- **`getVariation` is faster**, with the same assignments, payloads and exposure events: about 3.5 times for a live experiment with ASCII ids over many instances (more on one instance or with short ids), and about 1.5 times with a requested locale such as `es-MX` or an id that is not ASCII. Other calls take about as long as before (measured side by side on one Apple M3 Pro core), except that a long id whose first non-ASCII character comes late is slower when there is no `onExposure`. One thing to know: the frozen result object is now shared per arm and language until that instance's document changes, and a forced view still makes a new one, so do not use the object's identity to tell calls apart.
 
 ### Fixed
 
@@ -65,7 +66,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 - A locale tag may have at most 35 characters, stored, written or requested.
 - The file adapter's `write` answers `failed` for anything at a document's name that is not a regular file, and opening a file never waits on a FIFO.
-- The CLI does not print back an unknown command, config path or experiment name that holds `=`, `@` or `://`, and `explain` names no instance when it finds none.
+- The CLI does not print back an unknown command, config path or experiment name that holds `=`, `@` or `://`.
 - Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
 
 ### Upgrading from 0.2.0
