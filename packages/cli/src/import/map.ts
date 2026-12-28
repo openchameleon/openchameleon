@@ -177,11 +177,23 @@ export interface ReservedMap {
   readonly csv: string
 }
 
-const exists = (path: string): Promise<boolean> =>
-  lstat(path).then(
-    () => true,
-    () => false,
-  )
+/** Whether anything, a link included, is at `path`. */
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function isFolder(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory()
+  } catch {
+    return false
+  }
+}
 
 /**
  * Check, before anything is read or written, that `<path>.json` and `<path>.csv` can be made: the
@@ -190,11 +202,7 @@ const exists = (path: string): Promise<boolean> =>
 export async function reserveMap(cwd: string, base: string): Promise<ReservedMap> {
   const stem = resolve(cwd, base.replace(/\.(json|csv)$/i, ''))
   const folder = dirname(stem)
-  const isFolder = await stat(folder).then(
-    (info) => info.isDirectory(),
-    () => false,
-  )
-  if (!isFolder) {
+  if (!(await isFolder(folder))) {
     throw new UsageError(`the folder of the map path '${folder}' is not there or is not a folder`)
   }
   const refuse = (path: string): UsageError =>
