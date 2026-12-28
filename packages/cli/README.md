@@ -959,6 +959,7 @@ first. So is one whose translations would take the instance past 500,000 payload
 the live one: cut locales or payload size in a copy, or leave it out with `--skip`. Both limits count what the target's
 document already holds: one that fits alone and not beside it is `NO_ROOM`, and the way on is a new empty prefix. After the import, `openchameleon show <instance>` lists what
 was created.
+Both limits are fixed in the command: the library options `maxDocumentBytes` and `maxLocaleValues` have no flag.
 
 ## Output
 

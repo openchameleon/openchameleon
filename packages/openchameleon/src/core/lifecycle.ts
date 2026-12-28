@@ -1,6 +1,6 @@
 import { ALGORITHM_VERSION } from './bucket.js'
 import { assertValidDocument, armsCoverSameLocales, FORMAT_VERSION } from './document.js'
-import type { StoredArm, StoredDocument, StoredExperiment } from './document.js'
+import type { DocumentOptions, StoredArm, StoredDocument, StoredExperiment } from './document.js'
 import { isNonEmptyText } from './names.js'
 import { NotFoundError, ValidationError } from './errors.js'
 import { applyChange, replayHistory } from './history.js'
@@ -73,11 +73,12 @@ function replaced(
   document: StoredDocument,
   index: number,
   next: StoredExperiment | null,
+  limits: DocumentOptions,
 ): StoredDocument {
   const experiments = [...document.experiments]
   if (next === null) experiments.splice(index, 1)
   else experiments[index] = next
-  return assertValidDocument({ formatVersion: FORMAT_VERSION, experiments })
+  return assertValidDocument({ formatVersion: FORMAT_VERSION, experiments }, limits)
 }
 
 function appended(
@@ -163,6 +164,7 @@ export function createExperiment(
   document: StoredDocument,
   input: CreateInput,
   meta: ChangeMeta,
+  limits: DocumentOptions = {},
 ): StoredDocument {
   if (document.experiments.some((experiment) => experiment.name === input.name)) {
     throw new ValidationError('EXPERIMENT_EXISTS', 'an experiment with that name already exists')
@@ -182,10 +184,10 @@ export function createExperiment(
     variations: input.variations,
     history: [entry('create', 1, meta)],
   }
-  return assertValidDocument({
-    formatVersion: FORMAT_VERSION,
-    experiments: [...document.experiments, created],
-  })
+  return assertValidDocument(
+    { formatVersion: FORMAT_VERSION, experiments: [...document.experiments, created] },
+    limits,
+  )
 }
 
 /** Make a draft or stopped experiment live. Refused while another one is live. */
@@ -193,6 +195,7 @@ export function activateExperiment(
   document: StoredDocument,
   name: string,
   meta: ChangeMeta,
+  limits: DocumentOptions = {},
 ): StoredDocument {
   const index = find(document, name)
   const experiment = document.experiments[index] as StoredExperiment
@@ -208,7 +211,8 @@ export function activateExperiment(
     )
   }
   assertLocales([experiment.control, ...experiment.variations])
-  return replaced(document, index, appended(experiment, entry('activate', view.revision, meta)))
+  const activated = appended(experiment, entry('activate', view.revision, meta))
+  return replaced(document, index, activated, limits)
 }
 
 /**
@@ -225,6 +229,7 @@ export function swapExperiment(
   from: string,
   to: string,
   meta: ChangeMeta,
+  limits: DocumentOptions = {},
 ): StoredDocument {
   const fromIndex = find(document, from)
   const toIndex = find(document, to)
@@ -247,18 +252,24 @@ export function swapExperiment(
     ...entry('swap', secondView.revision, meta),
     with: from,
   })
-  return assertValidDocument({ formatVersion: FORMAT_VERSION, experiments })
+  return assertValidDocument({ formatVersion: FORMAT_VERSION, experiments }, limits)
 }
 
 function simple(
   change: 'deactivate' | 'archive' | 'unarchive',
-): (document: StoredDocument, name: string, meta: ChangeMeta) => StoredDocument {
-  return (document, name, meta) => {
+): (
+  document: StoredDocument,
+  name: string,
+  meta: ChangeMeta,
+  limits?: DocumentOptions,
+) => StoredDocument {
+  return (document, name, meta, limits = {}) => {
     const index = find(document, name)
     const experiment = document.experiments[index] as StoredExperiment
     const view = viewOf(experiment)
     applyChange(view.state, change)
-    return replaced(document, index, appended(experiment, entry(change, view.revision, meta)))
+    const changed = appended(experiment, entry(change, view.revision, meta))
+    return replaced(document, index, changed, limits)
   }
 }
 
@@ -272,10 +283,14 @@ export const archiveExperiment = simple('archive')
 export const unarchiveExperiment = simple('unarchive')
 
 /** Remove an archived experiment from the document, history included. */
-export function deleteExperiment(document: StoredDocument, name: string): StoredDocument {
+export function deleteExperiment(
+  document: StoredDocument,
+  name: string,
+  limits: DocumentOptions = {},
+): StoredDocument {
   const index = find(document, name)
   applyChange(viewOf(document.experiments[index] as StoredExperiment).state, 'delete')
-  return replaced(document, index, null)
+  return replaced(document, index, null, limits)
 }
 
 /** True when two JSON values hold the same data, object key order ignored. Walks without recursion. */
@@ -338,6 +353,7 @@ export function updateExperiment(
   name: string,
   changes: UpdateInput,
   meta: ChangeMeta,
+  limits: DocumentOptions = {},
 ): StoredDocument {
   const index = find(document, name)
   const experiment = document.experiments[index] as StoredExperiment
@@ -405,5 +421,5 @@ export function updateExperiment(
     splits,
     history: [...experiment.history, ...entries],
   }
-  return replaced(document, index, next)
+  return replaced(document, index, next, limits)
 }

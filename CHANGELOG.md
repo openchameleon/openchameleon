@@ -37,6 +37,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Added
 
+- `maxLocaleValues`, an option of `OpenChameleon.create` and `OpenChameleon.manage`: the most payload values one document may hold across its locales (default 500,000).
 - `--default <file.json>` on `openchameleon validate`, `create`, `update` and `explain`: give the value your code passes to `getInstance` as `default`, and a payload a server would refuse is reported before it is written (exit 1, naming the arm, locale, path and kinds, never a value); `explain` says when the user would get the default. Without the flag, `create`, and an `update` that changes a payload, now write one line on standard error saying the payload was not checked. See [Checking against your code's default](https://github.com/openchameleon/openchameleon/blob/main/packages/cli/README.md#checking-against-your-codes-default).
 - A [code map](https://github.com/openchameleon/openchameleon/blob/main/guide/code-map.md): every folder and source file, and where to look for a task. The library README's first example now runs as pasted, with no bucket, and shows its output.
 - A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
@@ -72,7 +73,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - A locale tag may have at most 35 characters, stored, written or requested.
 - The file adapter's `write` answers `failed` for anything at a document's name that is not a regular file, and opening a file never waits on a FIFO.
 - The CLI does not print back an unknown command, config path or experiment name that holds `=`, `@` or `://`.
-- Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
+- Stored documents have a tighter limit: by default (the `maxLocaleValues` option) at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
 
 ### Upgrading from 0.2.0
 

@@ -108,6 +108,14 @@ export interface CreateOptions extends Hooks {
   /** The largest document read, in bytes. Default 1,048,576. */
   readonly maxDocumentBytes?: number
   /**
+   * The most payload values one document may hold across its locales: every object member and array
+   * element of each arm's payload, times that arm's locales that have keys, archived experiments not
+   * counted. A server keeps each arm in each language in memory, so this bounds the memory and the
+   * load time of a document. Default 500,000. Give every server and tool on one store the same
+   * value: one with a lower value refuses the document.
+   */
+  readonly maxLocaleValues?: number
+  /**
    * What `create` does when the store or a document cannot be read at startup. `'fail-fast'` (the
    * default) rejects, also for a document that is invalid or of a newer or an earlier release.
    * `'serve-defaults'` resolves anyway and serves what it could read: an instance
@@ -353,6 +361,14 @@ export interface ManageOptions {
   readonly storage: IStorageAdapter
   /** The largest document read or written, in bytes. Default 1,048,576. */
   readonly maxDocumentBytes?: number
+  /**
+   * The most payload values one document may hold across its locales: every object member and array
+   * element of each arm's payload, times that arm's locales that have keys, archived experiments not
+   * counted. A server keeps each arm in each language in memory, so this bounds the memory and the
+   * load time of a document. Default 500,000. Give every server and tool on one store the same
+   * value: one with a lower value refuses the document.
+   */
+  readonly maxLocaleValues?: number
 }
 
 /** What this server holds and how old it is, for a readiness probe or an alert. */

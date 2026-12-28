@@ -8,7 +8,10 @@ import {
   FakeClock,
   startHarness,
   OLD_FORMAT_ADVICE,
+  translatedBytes,
 } from '../helpers/runtime-kit.js'
+import type { Harness } from '../helpers/runtime-kit.js'
+import { OpenChameleon } from '@/api/open-chameleon.js'
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
   const error = await promise.then(
@@ -238,5 +241,57 @@ describe('create() resolves once the configuration is in memory', () => {
       { code: 'EXPOSURES_NOT_RECORDED' },
       { code: 'STORE_EMPTY' },
     ])
+  })
+})
+
+describe('the maxLocaleValues option of create', () => {
+  const start = (keys: number, locales: number, maxLocaleValues?: number): Promise<Harness> =>
+    startHarness(async (a) => a.put('paywall', translatedBytes(keys, locales)), { maxLocaleValues })
+  const loaded = async (starting: Promise<Harness>): Promise<string[]> =>
+    (await starting).chameleon.status().instances.map((instance) => instance.name)
+
+  it('loads a document over 500,000 values when raised, and refuses it by default', async () => {
+    expect(await loaded(start(1000, 251, 502_000))).toEqual(['paywall'])
+    expect(await codeOf(start(1000, 251))).toBe('INVALID_DOCUMENT')
+  })
+
+  it('refuses at load a document over a lowered limit, naming that limit', async () => {
+    await expect(start(10, 3, 59)).rejects.toThrow('over the limit of 59:')
+    expect(await loaded(start(10, 3, 60))).toEqual(['paywall'])
+  })
+
+  it('keeps the last good copy when a refresh brings a document over the limit, and takes one under a raised limit', async () => {
+    for (const [maxLocaleValues, changes] of [
+      [59, false],
+      [60, true],
+    ] as const) {
+      const h = await start(10, 2, maxLocaleValues)
+      const before = h.chameleon.status().instances[0]?.configVersion
+      await h.adapter.put('paywall', translatedBytes(10, 3))
+      await h.clock.advance(30_000)
+      expect(h.chameleon.status().instances[0]?.configVersion !== before).toBe(changes)
+      expect(h.lines('DOCUMENT_REFUSED').map((line) => line.fields.check)).toEqual(
+        changes ? [] : ['mergedSize'],
+      )
+    }
+  })
+
+  it('takes a refreshed document over 500,000 values when raised', async () => {
+    const h = await start(10, 2, 502_000)
+    const before = h.chameleon.status().instances[0]?.configVersion
+    await h.adapter.put('paywall', translatedBytes(1000, 251))
+    await h.clock.advance(30_000)
+    expect(h.chameleon.status().instances[0]?.configVersion).not.toBe(before)
+    expect(h.lines('DOCUMENT_REFUSED')).toEqual([])
+  })
+
+  it('rejects a value that is not a positive integer, in create and in the static manage', async () => {
+    const storage = controlledAdapter()
+    const error = new RangeError('maxLocaleValues must be a positive integer')
+    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY]) {
+      const options = { storage, maxLocaleValues: bad as number }
+      await expect(Runtime.start(options)).rejects.toThrow(error)
+      await expect(OpenChameleon.manage('paywall', options)).rejects.toThrow(error)
+    }
   })
 })

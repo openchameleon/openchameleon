@@ -42,5 +42,13 @@
   {
     "entry": "openchameleon SplitTable",
     "reason": "removed with the split-table functions: no other public signature names it"
+  },
+  {
+    "entry": "openchameleon CreateOptions.maxLocaleValues",
+    "reason": "added, optional: the limit on payload values across a document's locales can now be set, as the size limit can"
+  },
+  {
+    "entry": "openchameleon ManageOptions.maxLocaleValues",
+    "reason": "added, optional: the limit on payload values across a document's locales can now be set, as the size limit can"
   }
 ]

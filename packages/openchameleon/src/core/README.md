@@ -273,7 +273,8 @@ the hash). Locale tags are stored and written exactly as given; only the compari
 the result, so payload values times locales is what its load time and memory grow with, and this limit
 bounds both. For every experiment that is not archived, each arm's payload values are multiplied by the number of
 its overlays that have at least one key, and the products are summed; over
-`MAX_LOCALE_PAYLOAD_VALUES` (500,000) the document is refused, on read and on write. A payload value
+`maxLocaleValues` (500,000 by default) the document is refused, on read and on write. Every change
+`lifecycle.ts` makes takes the limit, so a write is held to the same one as a read. A payload value
 is a member of an object or an element of an array, at any depth. The values inside the overlays are
 not counted: each is in the document once, so `maxDocumentBytes` bounds them. An overlay of `{}` is
 not counted either, because nothing is copied for it. Example: two arms of 1,000 keys with 250

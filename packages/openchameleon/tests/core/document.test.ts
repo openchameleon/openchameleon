@@ -991,7 +991,52 @@ describe('mergedSize: the payload values across locales, summed over every arm a
       message: expect.stringContaining('502000 payload values, over the limit of 500000'),
     })
     // Archived experiments are not counted, so that frees room too.
-    expect(problemOf(sized(1000, 251)).message).toMatch(/or archive old experiments$/)
+    expect(problemOf(sized(1000, 251)).message).toMatch(
+      /archive old experiments, or raise maxLocaleValues in code \(the openchameleon command is capped at 500000\)$/,
+    )
+  })
+
+  it('refuses one value over the default of 500,000', () => {
+    const values = (count: number): Raw =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, 1]))
+    const overlays = (count: number): Raw =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`en-x-${i}`, { k0: 2 }]))
+    // 1,000 values in 250 locales, then 2,809 values in 89: 250,000 + 250,001.
+    const over = withExperiment((experiment) => {
+      Object.assign(experiment.control, { data: values(1000), locales: overlays(250) })
+      Object.assign((experiment.variations as Raw[])[0]!, {
+        data: values(2809),
+        locales: overlays(89),
+      })
+    })
+    expect(problemOf(over).message).toContain('500001 payload values, over the limit of 500000')
+  })
+
+  it('holds a document to the maxLocaleValues given, on read and on write, and names it', () => {
+    const raised = sized(1000, 251)
+    const bytes = new TextEncoder().encode(JSON.stringify(raised))
+    expect(parseDocument(bytes, { maxLocaleValues: 502_000 }).ok).toBe(true)
+    expect(serializeDocument(raised as never, { maxLocaleValues: 502_000 }).length).toBeGreaterThan(
+      0,
+    )
+    const lowered = sized(10, 3)
+    expect(validateDocument(lowered, { maxLocaleValues: 60 }).ok).toBe(true)
+    const refused = validateDocument(lowered, { maxLocaleValues: 59 })
+    expect(refused).toMatchObject({ ok: false, problem: { rule: 'mergedSize' } })
+    expect(!refused.ok && refused.problem.message).toContain(
+      '60 payload values, over the limit of 59:',
+    )
+    expect(() => serializeDocument(lowered as never, { maxLocaleValues: 59 })).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+
+  it('refuses a maxLocaleValues that is not a positive integer', () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY]) {
+      expect(() => parseDocument(encode('{}'), { maxLocaleValues: bad as number })).toThrow(
+        new RangeError('maxLocaleValues must be a positive integer'),
+      )
+    }
   })
 
   it('counts array elements, on read and on write', () => {

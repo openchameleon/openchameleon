@@ -205,6 +205,30 @@ export function doc(spec: DocSpec = {}): StoredDocument {
 
 export const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text)
 
+/**
+ * The stored bytes of a document whose locales multiply into `2 * keys * locales` payload values:
+ * two arms of `keys` values each, translated into `locales` languages. Bytes, because a document
+ * over the default limit is one `doc` and the adapter's `put` of a document would refuse.
+ */
+export function translatedBytes(
+  keys: number,
+  locales: number,
+  state: NonNullable<DocSpec['state']> = 'draft',
+): Uint8Array {
+  const data = Object.fromEntries(Array.from({ length: keys }, (_, i) => [`k${i}`, 1]))
+  const tags = Object.fromEntries(
+    Array.from({ length: locales }, (_, i) => [`en-x-${i}`, { k0: 2 }]),
+  )
+  const small = arm('control', { k0: 1 })
+  const raw = JSON.parse(
+    JSON.stringify(doc({ state, control: small, variations: [arm('slideshow', { k0: 1 })] })),
+  ) as { experiments: { control: object; variations: object[] }[] }
+  const experiment = raw.experiments[0] as (typeof raw.experiments)[number]
+  Object.assign(experiment.control, { data, locales: tags })
+  Object.assign(experiment.variations[0] as object, { data, locales: tags })
+  return bytesOf(JSON.stringify(raw))
+}
+
 export interface Recorded {
   readonly logs: { level: 'info' | 'warn' | 'error'; message: string; fields: LogFields }[]
   readonly errors: ErrorInfo[]

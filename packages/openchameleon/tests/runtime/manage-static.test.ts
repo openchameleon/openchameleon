@@ -3,7 +3,14 @@ import { StartupError } from '@/core/errors.js'
 import type { StartupErrorCode } from '@/core/errors.js'
 import { OpenChameleon } from '@/api/open-chameleon.js'
 import { serializeDocument } from '@/core/document.js'
-import { arm, bytesOf, controlledAdapter, doc, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
+import {
+  arm,
+  bytesOf,
+  controlledAdapter,
+  doc,
+  OLD_FORMAT_ADVICE,
+  translatedBytes,
+} from '../helpers/runtime-kit.js'
 import type { ControlledAdapter } from '../helpers/runtime-kit.js'
 import { control, slideshow } from '../helpers/management-kit.js'
 
@@ -199,6 +206,23 @@ describe('OpenChameleon.manage(name, { storage })', () => {
       ),
     ).toBe('INVALID_DOCUMENT')
     expect(await startupCode(OpenChameleon.manage('paywall', { storage: between }))).toBeUndefined()
+  })
+
+  it('honours a custom maxLocaleValues: at open and on a write', async () => {
+    const big = await store(async (a) => a.put('paywall', translatedBytes(1000, 251)))
+    expect(await startupCode(OpenChameleon.manage('paywall', { storage: big }))).toBe(
+      'INVALID_DOCUMENT',
+    )
+    const admin = await OpenChameleon.manage('paywall', {
+      storage: big,
+      maxLocaleValues: 502_000,
+    })
+    await admin.createExperiment({ name: 'second' }, control, [slideshow], [50, 50])
+    expect(admin.getAllExperiments().map((e) => e.name)).toEqual(['paywall-2026', 'second'])
+    const small = await store(async (a) => a.put('paywall', translatedBytes(10, 3)))
+    await expect(
+      OpenChameleon.manage('paywall', { storage: small, maxLocaleValues: 59 }),
+    ).rejects.toThrow('over the limit of 59:')
   })
 
   it('rejects a missing storage adapter', async () => {

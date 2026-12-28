@@ -1131,3 +1131,31 @@ describe('property: random changes follow the figure', () => {
     )
   }, 30_000)
 })
+
+describe('every change holds the document it makes to the maxLocaleValues given', () => {
+  const translated = (name: string): CreateInput =>
+    input(name, {
+      control: arm('control', { n: 1 }, { es: { n: 2 } }),
+      variations: [arm('slideshow', { n: 1 }, { es: { n: 2 } })],
+    })
+  /** \`kept\` is a translated draft, so any change to \`other\` leaves payload values to count. */
+  const withKept = (other: StoredDocument): StoredDocument =>
+    createExperiment(other, translated('kept'), meta())
+  const limits = { maxLocaleValues: 1 }
+
+  it.each<[string, () => unknown]>([
+    ['create', () => createExperiment(EMPTY_DOCUMENT, translated('new'), meta(), limits)],
+    ['activate', () => activateExperiment(withKept(made()), 'paywall-2026', meta(), limits)],
+    ['swap', () => swapExperiment(withKept(live()), 'paywall-2026', 'kept', meta(), limits)],
+    ['deactivate', () => deactivateExperiment(withKept(live()), 'paywall-2026', meta(), limits)],
+    ['archive', () => archiveExperiment(withKept(made()), 'paywall-2026', meta(), limits)],
+    ['unarchive', () => unarchiveExperiment(withKept(archived()), 'paywall-2026', meta(), limits)],
+    ['delete', () => deleteExperiment(withKept(archived()), 'paywall-2026', limits)],
+    [
+      'update',
+      () => updateExperiment(withKept(made()), 'paywall-2026', { label: 'x' }, meta(), limits),
+    ],
+  ])('%s', (_, change) => {
+    expect(codeOf(change)).toBe('DOCUMENT_TOO_LARGE')
+  })
+})

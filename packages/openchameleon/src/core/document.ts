@@ -20,10 +20,11 @@ export const FORMAT_VERSION = 2
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
 
 /**
- * The most payload values across a document's locales. A server builds, checks and keeps a merged
- * payload per arm and locale, so this bounds the time and memory a document takes to load.
+ * The default `maxLocaleValues`: the most payload values across a document's locales. A server
+ * builds, checks and keeps a merged payload per arm and locale, so this bounds the time and memory a
+ * document takes to load.
  */
-export const MAX_LOCALE_PAYLOAD_VALUES = 500_000
+export const DEFAULT_MAX_LOCALE_VALUES = 500_000
 
 /** One arm: its name, its base payload and its locale overlays. */
 export interface StoredArm {
@@ -96,7 +97,12 @@ export type ParseResult =
 export interface DocumentOptions {
   /** The size ceiling in bytes. Defaults to {@link DEFAULT_MAX_DOCUMENT_BYTES}. */
   readonly maxDocumentBytes?: number
+  /** The payload values allowed across locales. Defaults to {@link DEFAULT_MAX_LOCALE_VALUES}. */
+  readonly maxLocaleValues?: number
 }
+
+/** Both limits of a document, checked and filled in. */
+export type DocumentLimits = Readonly<Required<DocumentOptions>>
 
 const AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{3}Z$/
 
@@ -340,7 +346,8 @@ function otherFormat(version: number): string | null {
  * return the frozen document it describes. Fields the format does not know are dropped. Never
  * throws for bad input.
  */
-export function validateDocument(raw: unknown): ParseResult {
+export function validateDocument(raw: unknown, options: DocumentOptions = {}): ParseResult {
+  const { maxLocaleValues } = checkedLimits(options)
   // Another format is reported as such even when the rest of it breaks this format's rules, so the
   // caller can tell "another release wrote this" from "this document is broken".
   if (typeof raw === 'object' && raw !== null && Object.hasOwn(raw, 'formatVersion')) {
@@ -395,11 +402,11 @@ export function validateDocument(raw: unknown): ParseResult {
         replay.views[i]?.state === 'archived' ? sum : sum + localePayloadValues(experiment),
       0,
     )
-    if (localeValues > MAX_LOCALE_PAYLOAD_VALUES) {
+    if (localeValues > maxLocaleValues) {
       refuse(
         'mergedSize',
         '',
-        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads, or archive old experiments`,
+        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${maxLocaleValues}: use fewer locales or smaller payloads, archive old experiments, or raise maxLocaleValues in code (the openchameleon command is capped at ${DEFAULT_MAX_LOCALE_VALUES})`,
       )
     }
     let live = -1
@@ -430,13 +437,23 @@ export function validateDocument(raw: unknown): ParseResult {
   }
 }
 
-/** The `maxDocumentBytes` option, checked: a positive integer, the default when absent. */
-export function checkedMaxDocumentBytes(maxDocumentBytes: number | undefined): number {
-  const limit = maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES
-  if (!Number.isSafeInteger(limit) || limit < 1) {
-    throw new RangeError('maxDocumentBytes must be a positive integer')
+function checkedLimit(option: keyof DocumentOptions, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`${option} must be a positive integer`)
   }
-  return limit
+  return value
+}
+
+/** The limit options, checked: each a positive integer, its default when absent. */
+export function checkedLimits(options: DocumentOptions = {}): DocumentLimits {
+  const { maxDocumentBytes, maxLocaleValues } = options
+  return Object.freeze({
+    maxDocumentBytes: checkedLimit(
+      'maxDocumentBytes',
+      maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
+    ),
+    maxLocaleValues: checkedLimit('maxLocaleValues', maxLocaleValues ?? DEFAULT_MAX_LOCALE_VALUES),
+  })
 }
 
 function problem(rule: DocumentRule, message: string): ParseResult {
@@ -449,7 +466,7 @@ function problem(rule: DocumentRule, message: string): ParseResult {
  * of the history is checked (see the README). Returns a problem and never throws for bad bytes.
  */
 export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}): ParseResult {
-  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
+  const { maxDocumentBytes: limit } = checkedLimits(options)
   if (bytes.byteLength > limit) {
     return problem('size', `the document is ${bytes.byteLength} bytes, over the limit of ${limit}`)
   }
@@ -465,7 +482,7 @@ export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}):
   } catch {
     return problem('json', 'the text is not valid JSON')
   }
-  return validateDocument(raw)
+  return validateDocument(raw, options)
 }
 
 const REFUSAL_CODES: Partial<Record<DocumentRule, ValidationErrorCode>> = {
@@ -498,8 +515,11 @@ function refusedWrite(found: DocumentProblem): Error {
  * Check a document with the rules a read applies and return it frozen. Throws what a write would:
  * a `ValidationError` for a caller's mistake, a `RangeError` for a defect in the library's own code.
  */
-export function assertValidDocument(document: StoredDocument): StoredDocument {
-  const checked = validateDocument(document)
+export function assertValidDocument(
+  document: StoredDocument,
+  options: DocumentOptions = {},
+): StoredDocument {
+  const checked = validateDocument(document, options)
   if (!checked.ok) throw refusedWrite(checked.problem)
   return checked.document
 }
@@ -509,15 +529,16 @@ export function assertValidDocument(document: StoredDocument): StoredDocument {
  * fields left out when absent. The document is checked first with the same rules as a read, so a
  * document that would not read back is never written. Throws `ValidationError` (`INVALID_NAME`,
  * `INVALID_PAYLOAD`, `INVALID_SPLIT_TABLE`, `EXPERIMENT_EXISTS`) for a caller's mistake, and
- * `DOCUMENT_TOO_LARGE` when the bytes exceed `maxDocumentBytes`.
+ * `DOCUMENT_TOO_LARGE` when the bytes exceed `maxDocumentBytes` or the locales pass
+ * `maxLocaleValues`.
  */
 export function serializeDocument(
   document: StoredDocument,
   options: DocumentOptions = {},
 ): Uint8Array {
-  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
+  const { maxDocumentBytes: limit } = checkedLimits(options)
   const bytes = new TextEncoder().encode(
-    stringifyJson(orderedDocument(assertValidDocument(document))),
+    stringifyJson(orderedDocument(assertValidDocument(document, options))),
   )
   if (bytes.byteLength > limit) {
     throw new ValidationError(
