@@ -33,7 +33,7 @@ Status: built; living.
 ```
 src/core/
 ├── types.ts    shared types: VariationKey, SplitRange, SplitTable
-├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges
+├── splits.ts   N_BUCKETS, percentagesToCounts, countsToPercentages, assertValidCounts, countsToRanges
 ├── hash.ts     murmur3_32 over bytes, murmur3_32Ascii over an ASCII string
 ├── bucket.ts   normalizeId, bucketFor, placeId: from an id and a seed to a bucket
 ├── exposure-key.ts  exposureKeyPrefix, exposureKey: the text that is the same for every repeat

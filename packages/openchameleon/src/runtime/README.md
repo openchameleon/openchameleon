@@ -138,7 +138,8 @@ document; an instance document is a listed `<name>.json`. A name the listing rep
 link, say) counts as something there only when it is the name of a held document: a listing of no
 documents and an unrelated skipped name is still an empty one, and then only `STORE_EMPTY` is logged.
 
-A store whose last file is deleted therefore keeps serving what servers hold. To retire an
+The guard covers only a listing with no document: a location that holds other `<name>.json` files drops every held
+instance, with `INSTANCE_REMOVED` for each. A store whose last file is deleted therefore keeps serving what servers hold. To retire an
 experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default
 interval), then delete the file.
 
@@ -291,7 +292,8 @@ probe it would be false on every new store, and on every server at once when tha
 on age reads `lastGoodRefreshAt` (`null` counts as old); it is no reason to take a server out, since one refused
 document stops that time on every server at once while the other experiments stay current. After a change, it is
 out when every server reports a `configVersion` for that instance other than the one before the change, all the
-same, and none has logged `INVALID_PAYLOAD`.
+same, and none has logged `INVALID_PAYLOAD`; a server logs that only for an instance it has asked for with
+`getInstance`.
 
 ## The snapshot and what `getVariation` reads
 
@@ -421,11 +423,9 @@ what each call may do; this class only moves documents between the store and tho
 - **The static `manage` reads one document.** Opening reads `<name>.json` and nothing else: no listing,
   no other instance, no timer (it uses the clock only for `now`), no log line and no exposure warning,
   so a refused document elsewhere cannot stop it. It rejects with `StartupError` when that document
-  cannot be read, with the codes `create` uses. It accepts `maxDocumentBytes` as `create` does, and a `logger` that it never
-  uses.
+  cannot be read, with the codes `create` uses. It accepts `maxDocumentBytes` as `create` does.
 - **Results.** Each write resolves to an `Experiment` built by `toExperiment`: the stored fields, the
-  state and the five times found by replaying the history, the splits as the percentages the caller
-  gave, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
+  state and the five times found by replaying the history, the splits as the stored counts divided by 100, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
   `deleteExperiment` resolves to the experiment as it was.
 - **The time of a change** is the clock's `now` when the call starts applying, as ISO 8601 in UTC; the
   operator is recorded as given.
@@ -473,7 +473,6 @@ does not resolve.
    │ yes
    ├─ placeId(seed, id): the id rule and the bucket, once
    │     invalid ─► log INVALID_ID ─► default, nulls
-   │     unassigned (no range holds the bucket) ─► default, nulls
    │     assigned to the first arm whose end is above the bucket ─► the one place an assignment is made
    │                           ─► the arm's prepared result for the locale ─► exposure ─► return it
    ▼
@@ -485,7 +484,6 @@ What each case returns and logs:
 | Case                                                          | `data`                | `variation`, `experiment` | Logs                                        |
 | ------------------------------------------------------------- | --------------------- | ------------------------- | ------------------------------------------- |
 | user assigned to an arm                                       | that arm's payload    | the arm, the experiment   | nothing                                     |
-| user in no range (a split under 100 %)                        | the default           | `null`, `null`            | nothing                                     |
 | no live experiment, or the live one failed the instance check | the default           | `null`, `null`            | nothing (`INVALID_PAYLOAD` was logged once) |
 | invalid id                                                    | the default           | `null`, `null`            | `INVALID_ID`, field `idType`                |
 | `force` that resolves                                         | the forced arm's data | the arm, the experiment   | nothing; result has `forced: true`          |
@@ -573,7 +571,6 @@ shown it. Send it to your analytics.** The library sends nothing anywhere itself
    ├─ force given ───────────────────────────────────────► forced view         no exposure
    ├─ no live, servable experiment ──────────────────────► default             no exposure
    ├─ invalid id ────────────────────────────────────────► default, INVALID_ID no exposure
-   ├─ no range holds the bucket (not in v1) ─────────────► default             no exposure
    └─ assign: arm A
         │  serveAssigned (the one place an id is put in an arm)
         ├─ build the result { data, variation, experiment }

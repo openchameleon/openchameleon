@@ -159,9 +159,11 @@ const chameleon = await OpenChameleon.create({
   storage: file({ dir: './experiments' }),
   onExposure: (event) => analytics.track('exposure', event),
   startup: 'serve-defaults',
-  onStart: ({ instances }) => console.info('experiments are live', instances.length),
-  onError: ({ code }) => {
-    if (code === 'REFRESH_FAILED') console.warn('booted on defaults: the store is down')
+  onStart: ({ instances }) => console.info('instances loaded', instances.length),
+  onError: ({ code, instance }) => {
+    if (code === 'REFRESH_FAILED') console.warn('the store or a document could not be read')
+    if (code === 'DOCUMENT_REFUSED') console.warn('a document was refused', instance)
+    if (code === 'STORE_EMPTY') console.warn('the store lists no document')
   },
 })
 ```
@@ -237,8 +239,8 @@ view.forced // true on a QA override; absent otherwise
   exposure to your analytics, so hash personal data such as an email address before passing it.
 - **The result.** `data` is the arm's payload, or the default, deep-frozen, so changing it throws in
   strict mode and cannot change what the next request gets. `variation` and `experiment` are the arm
-  and the experiment the user is in, or `null` and `null` when no experiment is live or the id is
-  invalid. The object is frozen too, and calls that get one arm in one language return the same one, so
+  and the experiment the user is in, or `null` and `null` when no experiment is live, the instance has no
+  document, the live experiment's payload fails the check on this server, or the id is invalid. The object is frozen too, and calls that get one arm in one language return the same one, so
   do not use it to tell two calls apart.
 - **Assignment** is a pure function of the id, the experiment's seed and the split table, so a user
   keeps their arm across servers, restarts and revisions of a payload. Any change of id can change the
@@ -289,7 +291,7 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 library sends nothing anywhere itself.
 
 An exposure is recorded by construction, in exactly one place: when `getVariation` puts an id in an
-arm. The default, a forced view, an invalid id and a user in no range record none. The event has these
+arm. The default, a forced view and an invalid id record none. The event has these
 fields and nothing else; it never carries the payload, the locale or anything else about the user:
 
 ```ts
@@ -472,7 +474,8 @@ chameleon.status()
   loaded, or it showed none. From then on it stays true: a later bad document, failed read or outage
   changes nothing the server already serves. So one that starts and can read none of its documents is not ready; one that starts with a
   new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
-  says nothing about one particular instance: if one must be there, look for it in `instances`.
+  says nothing about one particular instance: if one must be there, look for it in `instances`. Nor does it say that your
+  code accepts the stored payloads: that is the `INVALID_PAYLOAD` line.
 - **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
   refresh that could not read the store, listed nothing while documents are held, or refused or could not
   read a document does not move it. Alert on its age, at several times your refresh interval, and do not take

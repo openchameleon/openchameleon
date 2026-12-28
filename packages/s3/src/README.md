@@ -59,7 +59,7 @@ document nor the probe file, or a read with a `maxBytes` that is not a positive 
 
 **Thrown.** Only when `s3()` or `s3Reader()` is called with options that cannot work, a `TypeError`: an empty or missing
 `bucket`; an empty `region`, `endpoint` or `expectedBucketOwner`; `client` together with `region` or `endpoint`. The
-program fails where it builds the adapter. No method throws.
+program fails where it builds the adapter. No method throws for a string key; a key that is not a string, from plain JavaScript, rejects with a `TypeError`.
 
 **Returned.** Every method answers `{ ok: false, kind }`. `failureKindOf`, in the order it tests:
 
@@ -76,14 +76,14 @@ A read answered 304 to its `IfNoneMatch` is not a failure: it is `unchanged`.
 
 What the person running the library sees for each:
 
-| Kind           | At startup (`create`, `manage`)    | At a refresh                                      | From a management call                                     |
-| -------------- | ---------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
-| `accessDenied` | `StartupError STORE_ACCESS_DENIED` | log `REFRESH_FAILED`, the last good copy serves   | `StorageError STORAGE_FAILED`                              |
-| `unreachable`  | `StartupError STORE_UNREACHABLE`   | the same                                          | `StorageError STORAGE_FAILED`                              |
-| `failed`       | `StartupError STORE_UNREACHABLE`   | the same                                          | `StorageError STORAGE_FAILED`                              |
-| `notFound`     | the instance serves its default    | log `INSTANCE_REMOVED` if it was held             | an empty document, so a named experiment is `NOT_FOUND`    |
-| `tooLarge`     | `StartupError INVALID_DOCUMENT`    | log `DOCUMENT_REFUSED`, the last good copy serves | `ValidationError DOCUMENT_TOO_LARGE`, on a read or a write |
-| `conflict`     | does not happen (no write)         | does not happen                                   | `ConflictError CONFLICT`: read again and retry             |
+| Kind           | At startup (`create`, `manage`)                                                   | At a refresh                                      | From a management call                                     |
+| -------------- | --------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| `accessDenied` | `StartupError STORE_ACCESS_DENIED`                                                | log `REFRESH_FAILED`, the last good copy serves   | `StorageError STORAGE_FAILED`                              |
+| `unreachable`  | `StartupError STORE_UNREACHABLE`                                                  | the same                                          | `StorageError STORAGE_FAILED`                              |
+| `failed`       | `StartupError STORE_UNREACHABLE`                                                  | the same                                          | `StorageError STORAGE_FAILED`                              |
+| `notFound`     | `create`: the instance serves its default. `manage`: a handle with no experiments | log `INSTANCE_REMOVED` if it was held             | an empty document, so a named experiment is `NOT_FOUND`    |
+| `tooLarge`     | `StartupError INVALID_DOCUMENT`                                                   | log `DOCUMENT_REFUSED`, the last good copy serves | `ValidationError DOCUMENT_TOO_LARGE`, on a read or a write |
+| `conflict`     | does not happen (no write)                                                        | does not happen                                   | `ConflictError CONFLICT`: read again and retry             |
 
 `create` with `startup: 'serve-defaults'` resolves instead of rejecting. The CLI turns a `StartupError` or
 `StorageError` into exit code 4 and a `CONFLICT` into 2.

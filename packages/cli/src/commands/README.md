@@ -19,6 +19,8 @@ src/
 ├── scratch-store.ts  an in-memory store for validate's dry run and for rehearsing a change (can start with one object)
 ├── pinned-store.ts   pin(store, key): one read of a document (bytes, version), replayed to the library for reading, with a check that the store still holds it
 ├── experiment-file.ts  reading and shape-checking the files create, validate and update take
+├── default-check.ts  --default: the library's own check of a payload on a throwaway instance
+├── shape-mismatch.ts words a refused payload: arm, locale, path and two kinds, never a value
 ├── text.ts           safe() and jsonText() for text from a document, columns() for tables
 ├── usage.ts, version.ts  the help text and the package version
 ├── config/           the config file and the environment (its own README)
