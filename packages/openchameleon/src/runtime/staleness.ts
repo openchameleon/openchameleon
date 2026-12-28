@@ -16,7 +16,9 @@ export const STALE_REPEAT_MS = 3_600_000
  * next that fully succeeds.
  */
 export class Staleness {
+  /** When the last fully successful refresh started; the start of tracking until one has. */
   #lastSuccess: number
+  #succeeded = false
   #count = 0
   #storeFailed = false
   #failedLogged = false
@@ -26,10 +28,19 @@ export class Staleness {
     this.#lastSuccess = startedAt
   }
 
-  /** A refresh fully succeeded. Returns how long the configuration was stale if a store failure ended. */
-  success(now: number): { readonly staleMs: number } | null {
+  /** When the last refresh that fully succeeded started, or `null` when none has. */
+  get lastSuccess(): number | null {
+    return this.#succeeded ? this.#lastSuccess : null
+  }
+
+  /**
+   * A refresh fully succeeded. Returns how long the configuration was stale if a store failure ended.
+   * Ages are measured from `startedAt`, when that refresh started: what it read is at least that new.
+   */
+  success(now: number, startedAt = now): { readonly staleMs: number } | null {
     const recovered = this.#storeFailed ? { staleMs: Math.max(0, now - this.#lastSuccess) } : null
-    this.#lastSuccess = now
+    this.#lastSuccess = startedAt
+    this.#succeeded = true
     this.#count = 0
     this.#storeFailed = false
     this.#failedLogged = false

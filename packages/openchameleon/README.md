@@ -417,10 +417,44 @@ live.state // 'live'
   order, as of the last refresh.
 - `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
   in alphabetical order.
+- `chameleon.status()` says what this server holds: `ready`, `lastGoodRefreshAt` and each instance's
+  `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
+  ([below](#what-this-server-holds-status)).
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running finishes its store calls but applies nothing and calls no
   hook. Calls made after `close` keep working on the last snapshot. The timers never keep the process
   alive, but call `close` in scripts and tests so they exit cleanly.
+
+### What this server holds: `status()`
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+chameleon.status()
+// {
+//   ready: true,
+//   lastGoodRefreshAt: '2026-12-26T02:42:16.479Z',
+//   instances: [{ name: 'paywall', configVersion: 'ca043e22251f57fd159008cef313a556b3726f343329a7c8cadfef93de01e8eb' }],
+// }
+```
+
+- **`ready`**: true once a listing of the store has answered and at least one of the documents it showed was
+  loaded, or it showed none. From then on it stays true: a later bad document, failed read or outage
+  changes nothing the server already serves. So one that starts and can read none of its documents is not ready; one that starts with a
+  new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
+  says nothing about one particular instance: if one must be there, look for it in `instances`.
+- **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
+  refresh that could not read the store, listed nothing while documents are held, or refused or could not
+  read a document does not move it. Alert on its age, at several times your refresh interval, and do not take
+  servers out on it: one refused document stops it on every server at once while the other experiments stay
+  current.
+- **`instances`**: each instance whose document this server holds, by name, with the SHA-256 of that document (the `configVersion` of exposure
+  events). Servers that report the same `configVersion` for an instance hold the same document. An experiment
+  whose payload your code's check refuses (`INVALID_PAYLOAD`) is held and not served.
+
+The [runtime's table](src/runtime/README.md#what-status-answers) says what it answers in every state.
 
 ## The file adapter: `file()`
 
@@ -590,20 +624,20 @@ Every line is `logger.<level>(message, { code, ...fields })`; a `warn` or `error
 a stored key or document text. A line is rate-limited to one per code and instance per 60 seconds,
 for the logger and `onError` alike. A logger that throws is ignored.
 
-| Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                      |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                      |
-| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                   |
-| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last success, and `instances` when only some are refused or unread      |
-| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                                                             | `staleMs`                                                                                 |
-| `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes` |
-| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` at a startup that finds none                                                                                            | none                                                                                      |
-| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                |
-| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                |
-| `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                     |
-| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                      |
-| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                      |
-| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                          |
+| Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                                                                                       |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                                                                                       |
+| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                                                                                    |
+| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has), and `instances` when only some are refused or unread |
+| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                                                             | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                           |
+| `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes`                                                                  |
+| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` at a startup that finds none                                                                                            | none                                                                                                                                                       |
+| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                                                                                 |
+| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                                                                                 |
+| `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                                                                                      |
+| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                                                                                       |
+| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                                                                                       |
+| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                                                                                           |
 
 Lines for `getVariation`
 (`INVALID_ID`, `ON_EXPOSURE_FAILED`) are delivered in a microtask after it returns, so neither the

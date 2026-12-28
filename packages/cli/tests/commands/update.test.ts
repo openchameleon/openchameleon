@@ -18,7 +18,7 @@ describe('update with a file', () => {
   it('fixes a payload as a new revision, for a person (a stopped experiment needs no yes)', async () => {
     await h.run('deactivate', 'paywall', 'live-one', '--yes')
     await h.write('fix.json', fix)
-    const out = await h.run('update', 'paywall', 'live-one', 'fix.json')
+    const out = await h.run('update', 'paywall', 'live-one', 'fix.json', '--operator', 'alice')
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       [
@@ -117,7 +117,15 @@ describe('update with a file', () => {
 
 describe('update --label', () => {
   it('changes the label alone on a live experiment with no confirmation and no new revision', async () => {
-    const out = await h.run('update', 'paywall', 'live-one', '--label', 'Renamed')
+    const out = await h.run(
+      'update',
+      'paywall',
+      'live-one',
+      '--label',
+      'Renamed',
+      '--operator',
+      'alice',
+    )
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       ["update 'live-one' in 'paywall': done", '  label: "Live one" -> "Renamed"', ''].join('\n'),
