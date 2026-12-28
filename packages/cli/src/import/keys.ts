@@ -72,3 +72,14 @@ export function uniqueKeys(texts: readonly string[]): MadeKey[] {
   }
   return made
 }
+
+/** The plain keys that more than one of `names` make. */
+export function sharedKeys(names: readonly Pick<MadeKey, 'plain'>[]): ReadonlySet<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const { plain } of names) {
+    if (seen.has(plain)) shared.add(plain)
+    seen.add(plain)
+  }
+  return shared
+}
