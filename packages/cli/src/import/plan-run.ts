@@ -169,14 +169,14 @@ export async function planRun(run: Run): Promise<RunPlan> {
   for (const read of old.instances) {
     // Skipped instances take their names too, so --skip changes no other name.
     const folder = read.old.folder
+    const name = made.get(folder) as MadeKey
+    const mayBeAnothers = sharedNames.has(name.key)
     const entry: Entry = {
       read,
-      made: made.get(folder) as MadeKey,
+      made: name,
       // A name that is not the old one can be another old name's, one that is gone included.
-      shared:
-        (made.get(folder) as MadeKey).renamed ||
-        sharedNames.has((made.get(folder) as MadeKey).plain),
-      mayBeAnothers: sharedNames.has((made.get(folder) as MadeKey).plain),
+      shared: name.renamed || mayBeAnothers,
+      mayBeAnothers,
       // What --skip leaves out gets no overlays built, so it cannot count against the limits.
       converted: convertInstance(
         read.old,
