@@ -68,6 +68,8 @@ function shapeMessage(converted: ConvertedExperiment, defaultValue: JsonValue): 
       payloads.push([` locale ${tag}`, mergedOver(arm.data, overlay as JsonValue)])
     }
     for (const [locale, payload] of payloads) {
+      // An overlay that changes nothing serves the base, which is looked at once.
+      if (locale !== '' && payload === arm.data) continue
       const found = firstMismatch(defaultValue, payload)
       if (found === undefined) continue
       return `arm '${arm.name}'${locale} does not match the shape of the default: at '${found.path}' the default has ${found.expected} and the payload has ${found.found}. A changed default is also what users see whenever no experiment is live`
@@ -165,10 +167,26 @@ export const ON_PURPOSE: Reason = { code: 'LEFT_OUT', message: 'left out on purp
 
 const NONE: ReadonlySet<string> = new Set()
 
+const filedTwice = new WeakMap<ConvertedInstance, ReadonlySet<string>>()
+
+/** The name-ids an instance files more than once. */
+function twiceIn(converted: ConvertedInstance): ReadonlySet<string> {
+  let twice = filedTwice.get(converted)
+  if (twice === undefined) {
+    const seen = new Set<string>()
+    const again = new Set<string>()
+    for (const { oldKey } of [...converted.experiments, ...converted.skipped]) {
+      if (seen.has(oldKey)) again.add(oldKey)
+      seen.add(oldKey)
+    }
+    filedTwice.set(converted, (twice = again))
+  }
+  return twice
+}
+
 /** Why a record is left out: of a name-id filed twice, only the archived copy can be lost alone. */
 function onPurpose(converted: ConvertedInstance, key: string, inArchive: boolean): Reason {
-  const filed = [...converted.experiments, ...converted.skipped].filter((one) => one.oldKey === key)
-  return inArchive && filed.length > 1
+  return inArchive && twiceIn(converted).has(key)
     ? { code: ON_PURPOSE.code, message: `${ON_PURPOSE.message}: the archived copy is what is lost` }
     : ON_PURPOSE
 }
@@ -348,6 +366,10 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   }
   if (!Object.hasOwn(planning.defaults, folder)) return stopped(noDefault(read.old))
   const defaultValue = planning.defaults[folder] as JsonValue
+  // Its overlays were not all built, so nothing of it can be compared or written.
+  if (converted.tooLarge !== undefined) {
+    return stopped({ code: 'DOCUMENT_TOO_LARGE', message: converted.tooLarge })
+  }
   const wanted = converted.experiments.filter(
     (experiment) => !isLeft(left, experiment.oldKey, experiment.source.inArchive),
   )

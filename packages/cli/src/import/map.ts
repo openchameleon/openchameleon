@@ -2,7 +2,7 @@
  * The map of old names to new: `<path>.json` and `<path>.csv`, written only when every instance has
  * its outcome, under temporary names first, and never over a file that is there.
  */
-import { link, lstat, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { UsageError } from '../errors.js'
 import { jsonText, safe } from '../text.js'
@@ -207,7 +207,8 @@ export async function reserveMap(cwd: string, base: string): Promise<ReservedMap
   }
   const probe = `${stem}.${process.pid}.probe`
   try {
-    await writeFile(probe, '')
+    // `wx`: a file or link already at this name is never written through.
+    await writeFile(probe, '', { flag: 'wx' })
   } catch {
     throw refuse(paths.json)
   }
@@ -235,8 +236,18 @@ export async function writeMap(paths: ReservedMap, report: Mapped): Promise<void
     { path: paths.csv, text: mapCsv(report) },
   ].map((file) => ({ ...file, temporary: `${file.path}.${process.pid}.tmp` }))
   const named: string[] = []
+  // Only what this run created is removed again.
+  const made: string[] = []
   try {
-    for (const { temporary, text } of files) await writeFile(temporary, text)
+    for (const { temporary, text } of files) {
+      const handle = await open(temporary, 'wx')
+      made.push(temporary)
+      try {
+        await handle.writeFile(text)
+      } finally {
+        await handle.close()
+      }
+    }
     for (const { temporary, path } of files) {
       await moveInto(temporary, path)
       named.push(path)
@@ -245,6 +256,6 @@ export async function writeMap(paths: ReservedMap, report: Mapped): Promise<void
     await Promise.all(named.map((path) => rm(path, { force: true })))
     throw error
   } finally {
-    await Promise.all(files.map(({ temporary }) => rm(temporary, { force: true })))
+    await Promise.all(made.map((temporary) => rm(temporary, { force: true })))
   }
 }

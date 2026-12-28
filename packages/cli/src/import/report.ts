@@ -502,12 +502,15 @@ export function reportText(report: Report): string {
       lines.push(`  reason: ${safe(instance.reason.message)} (${safe(instance.reason.code)})`)
     }
     for (const warning of instance.warnings) lines.push(`  warning: ${safe(warning)}`)
-    for (const experiment of instance.experiments) lines.push(...experimentLines(experiment))
+    for (const experiment of instance.experiments) {
+      for (const line of experimentLines(experiment)) lines.push(line)
+    }
   }
-  lines.push(
+  // Joined as arrays: a long report is too many lines to pass as the arguments of one call.
+  return [
+    ...lines,
     ...proofLines(report),
     ...(report.check === undefined ? [] : checkLines(report.check)),
     ...summaryLines(report),
-  )
-  return lines.join('\n')
+  ].join('\n')
 }

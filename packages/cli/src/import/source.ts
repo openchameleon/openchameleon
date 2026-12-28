@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
-import { join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StartupError } from 'openchameleon'
 
 /**
@@ -46,6 +46,8 @@ export function sourceOfDirectory(directory: string): OldSource {
     list: () => entries('isFile'),
     links: () => entries('isSymbolicLink'),
     async read(key) {
+      // A key is a file name or an instance name from the old store: it must not leave the folder.
+      if (isAbsolute(key) || /(^|[/\\])\.\.([/\\]|$)/.test(key)) return undefined
       const path = join(root, ...key.split('/'))
       let info
       try {

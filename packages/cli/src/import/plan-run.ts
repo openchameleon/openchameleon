@@ -18,7 +18,7 @@ import {
 } from './plan.js'
 import type { OldStore } from './read-old.js'
 import type { Blocker, Report, ReportInstance } from './report.js'
-import type { OfferFacts, Theirs } from './skips.js'
+import { isLeft, type OfferFacts, type Theirs } from './skips.js'
 import { readExisting } from './target.js'
 import { failureOfError, NOT_ATTEMPTED, type WriteFailure } from './write.js'
 
@@ -143,7 +143,13 @@ export async function planRun(run: Run): Promise<RunPlan> {
     const entry: Entry = {
       read,
       made: made.get(folder) as MadeKey,
-      converted: convertInstance(read.old, nowIso),
+      // What --skip leaves out gets no overlays built, so it cannot count against the limits.
+      converted: convertInstance(
+        read.old,
+        nowIso,
+        (key, inArchive) =>
+          skip.has(folder) || isLeft(planning.leftOut.get(folder), key, inArchive),
+      ),
     }
     let planned: Planned
     if (skip.has(folder)) {

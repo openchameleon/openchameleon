@@ -37,16 +37,44 @@ interface Meaning {
   readonly records: readonly OldRecord[]
 }
 
+type Records = ReadonlyMap<string, readonly OldRecord[]>
+
+const byName = new WeakMap<OldNames, ReadonlyMap<string, Records>>()
+
+/** Per instance name, its records by name-id; made once for a run's names. */
+function recordsOf(names: OldNames): ReadonlyMap<string, Records> {
+  let held = byName.get(names)
+  if (held === undefined) {
+    held = new Map(
+      names.instances.map(({ old }) => {
+        const records = new Map<string, OldRecord[]>()
+        for (const one of [...old.experiments, ...old.unreadable]) {
+          const filed = records.get(one.key)
+          if (filed === undefined) records.set(one.key, [one])
+          else filed.push(one)
+        }
+        return [old.folder, records]
+      }),
+    )
+    byName.set(names, held)
+  }
+  return held
+}
+
 /** The experiments a value can name, as `<instance>/<name-id>`; an instance name may hold `/`. */
 function meaningsOf(value: string, names: OldNames): Meaning[] {
-  return names.instances.flatMap(({ old }) => {
-    if (!value.startsWith(`${old.folder}/`)) return []
-    const key = value.slice(old.folder.length + 1)
-    const found = [...old.experiments, ...old.unreadable].filter((one) => one.key === key)
+  const instances = recordsOf(names)
+  const meanings: Meaning[] = []
+  for (let at = value.indexOf('/'); at !== -1; at = value.indexOf('/', at + 1)) {
+    const folder = value.slice(0, at)
+    const key = value.slice(at + 1)
+    const found = instances.get(folder)?.get(key)
+    if (found === undefined) continue
     // The old library served the index.json record, so of two only the other can go alone.
     const records = found.length > 1 ? found.filter((one) => one.inArchive) : found
-    return records.length === 0 ? [] : [{ folder: old.folder, key, records }]
-  })
+    meanings.push({ folder, key, records })
+  }
+  return meanings
 }
 
 /** Whether a path that is not read is also the value of an instance or an experiment. */

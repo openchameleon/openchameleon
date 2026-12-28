@@ -2,6 +2,9 @@
  * What a `do:` line and the summary say: a `--skip` is offered only for what it really leaves out,
  * names the live experiment that goes with it, and nothing the folder holds is passed over quietly.
  */
+import { OpenChameleon } from 'openchameleon'
+import { instanceKey } from 'openchameleon/adapter-kit'
+import { scratchStore } from '@/scratch-store.js'
 import { rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -320,9 +323,31 @@ describe('import: what a folder holds and is not read', () => {
 })
 
 describe('import: a change the library refuses on the copy', () => {
-  it('can happen: an activation can pass the size limit that the creation fitted', async () => {
-    // Two payloads of this size leave room in 1 MiB for the experiment, not for its activation.
-    const data = { title: 'x'.repeat(524_115) }
+  /** A payload length with which the created experiment fits one document and the live one does not. */
+  async function lengthThatFitsOnlyUntilActivation(): Promise<number> {
+    const store = scratchStore()
+    const chameleon = await OpenChameleon.create({ storage: store })
+    const instance = chameleon.getInstance<{ title: string }>('p', { default: { title: '' } })
+    const size = async (): Promise<number> => {
+      const read = await store.read(instanceKey('p') as string, { maxBytes: 4096 })
+      if (!read.ok || read.status !== 'found') throw new Error('no document')
+      return read.bytes.length
+    }
+    const arm = (name: string) => ({ name, data: { title: '' } })
+    await instance.createExperiment(
+      { name: 'test', label: 'Test' },
+      arm('control'),
+      [arm('b')],
+      [50, 50],
+    )
+    const empty = await size()
+    await chameleon.close()
+    // Each character is stored once per arm, so this leaves at most one byte free before activation.
+    return Math.floor((1_048_576 - empty) / 2)
+  }
+
+  it('is reported as DOCUMENT_TOO_LARGE: an activation can pass the limit the creation fitted', async () => {
+    const data = { title: 'x'.repeat(await lengthThatFitsOnlyUntilActivation()) }
     await seed({
       p: {
         active: 'Test-1',
@@ -335,6 +360,11 @@ describe('import: a change the library refuses on the copy', () => {
         ],
       },
     })
-    expect((await json()).blockers.map((one) => one.code)).toEqual(['LIFECYCLE_REFUSED'])
+    const { blockers } = await json()
+    expect(blockers.map((one) => one.code)).toEqual(['DOCUMENT_TOO_LARGE'])
+    // The only flag offered is one that names the instance, and says what goes with it.
+    expect(blockers[0]?.action).not.toContain('<old')
+    expect(blockers[0]?.action.match(/--skip/g)).toHaveLength(1)
+    expect(blockers[0]?.action).toContain("--skip 'p' (this also leaves out the live 'Test-1'")
   })
 })

@@ -125,7 +125,7 @@ function servedOf(map: unknown): OldExperiment['served'] {
     if (!isTree(byLocale)) continue
     const locales: Record<string, JsonValue> = {}
     for (const [locale, arm] of Object.entries(byLocale)) {
-      if (isTree(arm)) locales[locale] = (arm.data || null) as JsonValue
+      locales[locale] = ((isTree(arm) && arm.data) || null) as JsonValue
     }
     out[armKey] = locales
   }
@@ -187,7 +187,8 @@ function leavesAreBlank(value: unknown): boolean {
     if (Array.isArray(node)) {
       if (node.length > 0) return false
     } else if (isTree(node)) {
-      stack.push(...Object.values(node))
+      // One at a time: a very wide object is too many arguments for one call.
+      for (const child of Object.values(node)) stack.push(child)
     } else if (node !== '' && node !== 0 && node !== false && node !== null) {
       return false
     }

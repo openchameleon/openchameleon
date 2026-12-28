@@ -38,13 +38,21 @@ export interface MadeKey {
  * the same names asked in the same order always get the same keys. A suffix never pushes a key past
  * 64 characters: the plain key is cut to make room.
  */
-export function uniqueKey(text: string, taken: Set<string>): MadeKey {
+export function uniqueKey(
+  text: string,
+  taken: Set<string>,
+  /** Per plain key, the last suffix tried: `taken` only grows, so none before it is free again. */
+  tried = new Map<string, number>(),
+): MadeKey {
   const plain = toKey(text)
   let key = plain
-  for (let n = 2; taken.has(key); n += 1) {
+  let n = tried.get(plain) ?? 1
+  while (taken.has(key)) {
+    n += 1
     const suffix = `-${n}`
     key = `${plain.slice(0, MOST_CHARACTERS - suffix.length)}${suffix}`
   }
+  tried.set(plain, n)
   taken.add(key)
   return { key, plain, renamed: key !== text, suffixed: key !== plain }
 }
@@ -56,9 +64,10 @@ export function uniqueKey(text: string, taken: Set<string>): MadeKey {
 export function uniqueKeys(texts: readonly string[]): MadeKey[] {
   const taken = new Set<string>()
   const made = new Array<MadeKey>(texts.length)
+  const tried = new Map<string, number>()
   for (const valid of [true, false]) {
     texts.forEach((text, i) => {
-      if ((toKey(text) === text) === valid) made[i] = uniqueKey(text, taken)
+      if ((toKey(text) === text) === valid) made[i] = uniqueKey(text, taken, tried)
     })
   }
   return made
