@@ -80,7 +80,8 @@ which ones you chose, so they can be vetoed.
 4. **Review adversarially, before merge**: parallel reviewers, one lens each (correctness end to end, bug-hunt,
    security, scale and performance, code quality, testing quality, docs fidelity); a separate run of `pnpm check` on
    a pinned copy is the check, never the author's own report. Real findings are fixed in the same change or recorded
-   with a severity and where they go.
+   with a severity and where they go. A pull request that changes assignment, the stored format, the public API or the
+   import also gets a deep code review of its whole diff.
 5. **Keep the docs current in the same change** — the guides, the package READMEs, [`ROADMAP.md`](ROADMAP.md) and a
    changeset for anything shipped. A README sits beside every module and every script someone runs: what it does,
    how its parts connect, what it stores, worked examples, every error and what a user sees. Code comments explain
