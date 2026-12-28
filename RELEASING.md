@@ -69,7 +69,7 @@ Figure — a release (expected; the order and the permissions are those of relea
  ──────────                         ──────────────────────────────────────────────────────────────────
  pnpm version:packages
  cut CHANGELOG [Unreleased] ─► PR ─► CI green ─► squash-merge to main
- git tag v0.1.0 <sha> ─► git push origin v0.1.0
+ git tag v<version> <sha> ─► git push origin v<version>
                                      │
                                      ▼
                                     verify          contents: read, actions: read; no id-token, no write, no environment
@@ -83,7 +83,7 @@ Figure — a release (expected; the order and the permissions are those of relea
                                      ▼
                                     github-release  contents: write; only after a real publish from a tag push
                                          registry check (set, version, provenance), notes from CHANGELOG,
-                                         gh release create v0.1.0
+                                         gh release create v<version>
 ```
 
 Nothing reaches npm before the approval. Everything in `verify` has passed before you are asked; after it, `publish`
@@ -101,8 +101,8 @@ runs for you.
       the lines it changed.
 - [ ] **`main` is green** for the commit being tagged, on all three Node versions CI runs; `verify` builds on the one in
       `.nvmrc` only.
-- [ ] **The leak scan is clean,** on the tracked files (`pnpm check:leaks`, and `pnpm test:release`) and on the packed
-      tarballs (the release job scans them too, with the private needles from the `LEAK_SCAN_EXTRA` secret).
+- [ ] **The leak scans are clean:** the tracked files (`pnpm test:release`) and the packed files (`pnpm check:leaks`; the
+      release job also scans them with the private needles from the `LEAK_SCAN_EXTRA` secret).
 - [ ] **No new `api-surface/allowed.json` row is unexplained.** Every row the release adds names the change and why it
       was agreed.
 - [ ] **The workflows' permissions are unchanged,** or each change was reviewed: compare the `permissions:` blocks of
@@ -325,8 +325,7 @@ Configured once, outside the repository; documented here so the pipeline can be 
 ## Bootstrapping a name
 
 **Every package name has to be created by hand once, because a Trusted Publisher cannot be bound to a package that does not
-exist yet.** The names `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` already exist on npm, as placeholders
-below the first release's version; this section applies to **every package ever added to the family**.
+exist yet.** The names `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` already exist on npm; this section applies to **every package ever added to the family**.
 
 > **Do this before tagging, not after.** The release pipeline authenticates by OIDC against a per-package Trusted Publisher,
 > which a brand-new name does not have. The publish job walks the packages in dependency order and stops at the first

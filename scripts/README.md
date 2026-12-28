@@ -2,10 +2,10 @@
 
 Status: implemented; living.
 
-The scripts someone runs from the repository root. Four things live here: `smoke.mjs`, the release
+The scripts someone runs from the repository root: `smoke.mjs`, `bench.mjs`, `api-surface.cjs` and the release
 scripts (`check-release.mjs`, `audit-release.mjs`, `verify-tarballs.mjs`, `verify-published.mjs` and
-`changelog-section.mjs`), both described below, the doc and package checks in
-[checks/](checks/README.md), and the by-hand scans in [scan/](scan/README.md), which each have their own README. Two of the
+`changelog-section.mjs`), all described below. The doc and package checks in [checks/](checks/README.md) and the
+scans in [scan/](scan/README.md) have their own READMEs. Two of the
 checks (`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` does, and run after it.
 
 ## Table of contents
@@ -43,7 +43,7 @@ pnpm build
 pnpm smoke        # node scripts/smoke.mjs
 ```
 
-`pnpm check` runs it after the build, and CI runs it right after the build.
+`pnpm check` and CI run it after the build.
 
 ### What a failure looks like
 
@@ -56,7 +56,7 @@ pnpm smoke        # node scripts/smoke.mjs
 | `… needs its output after it`                          | the fence after the first `ts` block is not `text`    | put the output block back under the example                 |
 | `Cannot find package`                                  | the package was not built or linked                   | run `pnpm install` and `pnpm build` first                   |
 
-Any of these is an assertion failure with a non-zero exit, so the commit hook, `pnpm check` and CI stop.
+Any of these is an assertion failure with a non-zero exit, so `pnpm check` (and with it the pre-push hook) and CI stop.
 
 ## bench.mjs
 

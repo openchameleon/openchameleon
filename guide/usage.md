@@ -478,8 +478,8 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
 - `create` writes a **draft**. Nothing is live, and nothing asks for a confirmation. The first
   `create` on an instance makes its file.
 - `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.
-  In a script or CI, where there is no terminal to ask, pass `--yes`; without it the command refuses and
-  writes nothing.
+  `deactivate` and `swap` ask the same way. In a script or CI, where there is no terminal to ask, pass
+  `--yes`; without it the command refuses and writes nothing.
 - `--operator` is the name recorded in the experiment's history. It is not verified. Without the flag the
   CLI uses `OPENCHAMELEON_OPERATOR`; with neither, the write goes ahead and a line on standard error says
   the history will name nobody.
@@ -531,7 +531,7 @@ experiments.map((experiment) => `${experiment.name}: ${experiment.state}`)
 
 // Change: apply it only if the document is still that version.
 try {
-  await admin.activateExperiment(
+  await admin.deactivateExperiment(
     { name: 'paywall-2026' },
     { operator: 'alice', expectedVersion: version },
   )
@@ -1083,7 +1083,7 @@ npx openchameleon create paywall ship.json --env production --operator alice
 npx openchameleon swap paywall paywall-2026 paywall-2026-ship --env production --operator alice
 ```
 
-A script or CI job has no terminal to ask, so it passes `--yes` to `swap`, as to `activate`; without it the command refuses and writes nothing.
+`swap` asks for a yes, as `activate` does: a script or CI job passes `--yes`.
 
 Do not use `continueFrom` here: it copies the earlier experiment's split and takes none of its own, so
 it cannot give one arm every user. The new experiment draws a seed of its own, but with every bucket

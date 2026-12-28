@@ -5,7 +5,7 @@
 > **Scope:** the hash, the seed, the id rule, the split table and the bucket rule, and the conformance vectors that check
 > a port. Not covered: exposure records, storage and the API of any library.
 > **Status:** algorithm version 2, used from release 0.3.0 on. Every statement here was read in the code of `packages/openchameleon/src/core/` or in the
-> conformance folder, and the vectors were run against it. The algorithm is version 2. A change that can move any id to a
+> conformance folder, and the vectors were run against it. A change that can move any id to a
 > different arm is a new algorithm version with its own vectors, never an edit to version 2.
 > **How to read the claims:** "verified in code" means read in the source on `main`; a figure is labelled measured, derived or
 > expected.
