@@ -237,10 +237,10 @@ Figure — one CodeQL run (expected)
 - **Pins:** `actions/checkout` and `github/codeql-action` (`init` and `analyze` at one commit), each pinned to a full commit
   SHA with its version in a comment. Both `codeql-action` steps must move together.
 - **Tested:** `tests/scripts/ci-workflow.test.mjs` fails if `analyze` holds any write permission other than
-  `security-events: write`, if its checkout keeps the token, if an action is not pinned to a full commit SHA with its
-  version in a comment or the two `codeql-action` steps name different commits, and if an entry of
-  `.github/dependabot.yml` waits less than 7 days before it proposes a new release. No test reads this workflow's
-  triggers, or how `dependabot.yml` groups updates: a major update stays in a group of its own because the comment at
+  `security-events: write`, if its checkout keeps the token, if an action is not pinned to a full commit SHA followed by
+  a `# v<number>` comment (`v7`, `v7.0` or `v7.0.1`) that ends the line, if the two `codeql-action` steps name different
+  commits, if this workflow loses its `pull_request` trigger, and if an entry of `.github/dependabot.yml` waits less than
+  7 days before it proposes a new release. No test reads this workflow's other triggers, or how `dependabot.yml` groups updates: a major update stays in a group of its own because the comment at
   the top of that file says so and review holds it.
 - **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
   reports only on the changed lines.

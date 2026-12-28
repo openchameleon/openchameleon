@@ -54,6 +54,7 @@ test('a tracked file with a pointer fails, and a clean one passes', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   writeFileSync(join(root, 'AGENTS.md'), `see ${FOLDER}/${PLANNING_DOC} for the plan`)
   writeFileSync(join(root, 'README.md'), 'plain words, nothing to follow')
+  writeFileSync(join(root, 'NOTES.md'), 'the zzneedle plan')
   const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   for (const args of [
     ['init', '-q'],
@@ -63,7 +64,7 @@ test('a tracked file with a pointer fails, and a clean one passes', (t) => {
     assert.equal(r.status, 0, r.stderr)
   }
   assert.deepEqual(
-    scanTracked(root, []).map((h) => h.f),
-    ['AGENTS.md'],
+    scanTracked(root, [{ name: 'private needle #1', re: /zzneedle/ }]).map((h) => h.f),
+    ['AGENTS.md', 'NOTES.md'],
   )
 })
