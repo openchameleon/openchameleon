@@ -57,6 +57,19 @@ describe('validate with continueFrom and a unit', () => {
   })
 })
 
+describe('validate with continueFrom and no variations', () => {
+  it('says the arms must match the earlier experiment, not that a split needs two', async () => {
+    await h.write(
+      'e.json',
+      experimentFile({ continueFrom: 'paywall-2025', variations: [], splits: undefined }),
+    )
+    const out = await h.run('validate', 'e.json')
+    expect(out.code).toBe(1)
+    expect(out.stderr).toContain('must match the earlier experiment')
+    expect(out.stderr).toContain('(CONTINUE_FROM_MISMATCH)')
+  })
+})
+
 describe('validate counts the arms of a continueFrom file once', () => {
   it.each([[[]], [['--default', 'd.json']]])(
     'passes a payload over half the size limit %s',

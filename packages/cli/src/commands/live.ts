@@ -15,9 +15,9 @@ export function armsOf(experiment: Experiment<JsonValue>): Arm[] {
   }))
 }
 
-/** Each arm's share, such as `control 50 %, short 50 %`. */
+/** Each arm's share, such as `control 50%, short 50%`. */
 export function splitText(arms: readonly Arm[]): string {
-  return arms.map(({ name, split }) => `${safe(name)} ${split} %`).join(', ')
+  return arms.map(({ name, split }) => `${safe(name)} ${split}%`).join(', ')
 }
 
 /** A stored time (ISO 8601 in UTC) to the minute, such as `2026-12-20 14:03 UTC`. */

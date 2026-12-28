@@ -651,9 +651,31 @@ describe('a file call that Windows refuses for a moment', () => {
     }
   })
 
-  it('does not move a stale lock again: by then it could be a fresh one', async () => {
+  // Asked once, because by then it could be a fresh lock. A refusal means somebody is at the lock: busy,
+  // as when another writer holds it. A minute later nobody is, and the permission is missing.
+  it.each([
+    [11_000, 'EPERM', 'conflict'],
+    [59_000, 'EBUSY', 'conflict'],
+    [61_000, 'EPERM', 'accessDenied'],
+    [11_000, 'ENOSPC', 'failed'],
+  ])('asks once to move a stale lock: %d ms old, %s, answers %s', async (age, code, kind) => {
     onPlatform('win32')
     const { dir, adapter, version, path } = await holding('one')
+    const lock = `${path}.lock`
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - age)
+    await utimes(lock, past, past)
+    staleLstat.refused = { call: 'move', path: lock, code, times: 1 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind,
+    })
+    expect((await readdir(dir)).sort()).toEqual(['x.json', 'x.json.lock'])
+  })
+
+  it('reports a refused move of a stale lock as a missing permission elsewhere', async () => {
+    onPlatform('linux')
+    const { adapter, version, path } = await holding('one')
     const lock = `${path}.lock`
     await writeFile(lock, '')
     const past = new Date(Date.now() - 11_000)
@@ -663,7 +685,6 @@ describe('a file call that Windows refuses for a moment', () => {
       ok: false,
       kind: 'accessDenied',
     })
-    expect((await readdir(dir)).sort()).toEqual(['x.json', 'x.json.lock'])
   })
 
   it.each([
@@ -723,6 +744,14 @@ describe('keys the adapter must refuse', () => {
     }
     expect(await readdir(dir)).toEqual([])
     expect(await readdir(join(dir, '..')).then((names) => names.includes('x.json'))).toBe(false)
+  })
+
+  it('answer failed, and never throw, for a key that is not a string', async () => {
+    const adapter = file({ dir: await tempDir() })
+    for (const key of [undefined, null, 7, {}] as unknown as string[]) {
+      expect(await adapter.read(key, { maxBytes: 100 })).toEqual({ ok: false, kind: 'failed' })
+      expect(await adapter.write(key, encoder.encode('x'))).toEqual({ ok: false, kind: 'failed' })
+    }
   })
 })
 

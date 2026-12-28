@@ -40,7 +40,7 @@ export function usageText(commands: readonly Command[]): string {
     '  --defaults <file>      import: instance name to the value the app served when getVariation returned null',
     '  --map <path>           import: write the old-to-new names to <path>.json and <path>.csv',
     '  --apply                import: create the documents (without it, a dry run)',
-    '  --skip <old instance>  import: leave that instance out on purpose (repeatable)',
+    '  --skip <what>          import: leave out an <old instance>, or one <old instance>/<old name-id> (repeatable)',
     '  --check-ids <file>     import: one id per line; compare the old arm and payloads with the new ones',
     '  --custom-validate <old instance>',
     '                         import: the application passes its own validate for it, so payloads need',

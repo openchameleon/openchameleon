@@ -118,10 +118,10 @@ servers hold; where other files remain, code that still asks for the instance se
 
 ```sh
 $ openchameleon list --env production
-instance    live experiment  split                           live since            by     label
+instance    live experiment  split                         live since            by     label
 checkout    -
-onboarding  steps            control 50 %, three-steps 50 %  2026-11-02 10:00 UTC  -
-paywall     paywall-2026     control 50 %, slideshow 50 %    2026-11-02 10:00 UTC  alice  Paywall test, 2026
+onboarding  steps            control 50%, three-steps 50%  2026-11-02 10:00 UTC  -
+paywall     paywall-2026     control 50%, slideshow 50%    2026-11-02 10:00 UTC  alice  Paywall test, 2026
 ```
 
 `list` lists the bucket once, then reads each instance's document. A `-` means the instance has no
@@ -133,10 +133,10 @@ failing rows: the highest, so 4 (store unusable) beats 3, 2 and 1.
 
 ```sh
 $ openchameleon list --env production
-instance    live experiment     split                         live since            by     label
+instance    live experiment     split                       live since            by     label
 checkout    -
 onboarding  ! INVALID_DOCUMENT
-paywall     paywall-2026        control 50 %, slideshow 50 %  2026-11-02 10:00 UTC  alice  Paywall test, 2026
+paywall     paywall-2026        control 50%, slideshow 50%  2026-11-02 10:00 UTC  alice  Paywall test, 2026
 
 could not be read:
   onboarding: the document of instance 'onboarding' is invalid: a variation name breaks the name grammar
@@ -274,7 +274,8 @@ shown it): nothing is recorded and nothing is written.
 ```sh
 $ openchameleon explain paywall user-42 --env production
 experiment   paywall-2026, live since 2026-11-02 10:00 UTC
-split        control 50 %, slideshow 50 %
+unit         user
+split        control 50%, slideshow 50%
 arm          slideshow
 not checked: whether servers accept the arm's payload (the instance default or its validate lives in your code)
 
@@ -283,7 +284,8 @@ experiment   none is live: the user gets the default
 
 $ openchameleon explain paywall "" --env production
 experiment   paywall-2026, live since 2026-11-02 10:00 UTC
-split        control 50 %, slideshow 50 %
+unit         user
+split        control 50%, slideshow 50%
 arm          none: the library refuses this id (empty, over 256 bytes or not well-formed text), so the user gets the default
 ```
 
@@ -292,13 +294,15 @@ With [`--default`](#checking-against-your-codes-default), the last line says wha
 ```sh
 $ openchameleon explain paywall user-42 --default default.json
 experiment   paywall-2026, live since 2026-12-26 05:16 UTC
-split        control 50 %, slideshow 50 %
+unit         user
+split        control 50%, slideshow 50%
 arm          control
 refused      a server does not serve this experiment, so the user gets the default: arm 'slideshow' does not match the shape of the default: at 'layout' the default has text and the payload has a number
 
 $ openchameleon explain checkout2 user-42 --default default.json
 experiment   paywall-2026, live since 2026-12-26 05:16 UTC
-split        control 50 %, slideshow 50 %
+unit         user
+split        control 50%, slideshow 50%
 arm          slideshow
 checked      a server serves this arm with this default (locales are not looked at)
 ```
@@ -313,6 +317,7 @@ $ openchameleon explain paywall user-42 --json --env production
   "instance": "paywall",
   "experiment": {
     "name": "paywall-2026",
+    "unit": "user",
     "activatedAt": "2026-11-02T10:00:00.000Z",
     "arms": [
       {

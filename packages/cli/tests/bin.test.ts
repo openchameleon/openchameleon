@@ -131,7 +131,7 @@ describe('the executable, as a user runs it', { timeout: 45_000 }, () => {
     const list = await openchameleon('list', ...store())
     expect(list.code).toBe(0)
     expect(list.stdout).toMatch(
-      /paywall\s+paywall-2026\s+control 50 %, slideshow 50 %\s+2026-11-02 10:00 UTC\s+alice\s+Paywall test, 2026/,
+      /paywall\s+paywall-2026\s+control 50%, slideshow 50%\s+2026-11-02 10:00 UTC\s+alice\s+Paywall test, 2026/,
     )
     const show = await openchameleon('show', 'paywall', ...store())
     expect(show.code).toBe(0)

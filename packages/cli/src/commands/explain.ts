@@ -87,6 +87,7 @@ function explanation(
       ? ['experiment   none is live: the user gets the default']
       : [
           `experiment   ${safe(live.name)}, live since ${minuteText(live.activatedAt as string)}`,
+          `unit         ${safe(live.unit)}`,
           `split        ${splitText(armsOf(live))}`,
         ]
   const arm = refusedId
@@ -131,7 +132,12 @@ export const explain: Command = {
         experiment:
           live === null
             ? null
-            : { name: live.name, activatedAt: live.activatedAt, arms: armsOf(live) },
+            : {
+                name: live.name,
+                unit: live.unit,
+                activatedAt: live.activatedAt,
+                arms: armsOf(live),
+              },
         variation: refusal === undefined ? assignment.variation : null,
         reason,
       },

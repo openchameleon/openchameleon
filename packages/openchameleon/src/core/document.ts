@@ -330,7 +330,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
 function otherFormat(version: number): string | null {
   if (version > FORMAT_VERSION) return 'is newer than this library reads: upgrade openchameleon'
   if (version < FORMAT_VERSION) {
-    return "is older than this library reads: an earlier release wrote the document, so move it out of the store's folder and keep it, and create its experiments again (or import them again if they came from aws-chameleon)"
+    return "is older than this library reads: move the document out of the store's folder, keep it, and create its experiments again under new names (or import them again from aws-chameleon)"
   }
   return null
 }
@@ -399,7 +399,7 @@ export function validateDocument(raw: unknown): ParseResult {
       refuse(
         'mergedSize',
         '',
-        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads`,
+        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${MAX_LOCALE_PAYLOAD_VALUES}: use fewer locales or smaller payloads, or archive old experiments`,
       )
     }
     let live = -1

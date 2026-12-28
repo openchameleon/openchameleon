@@ -74,8 +74,27 @@ describe('OPENCHAMELEON_OPERATOR names the operator when --operator is not given
     delete h.env.OPENCHAMELEON_OPERATOR
     const byFlag = await h.run('archive', 'paywall', 'draft-one', '--operator', 'a\u0007b')
     expect(byEnv.code).toBe(1)
-    expect(byEnv.stderr).toBe(byFlag.stderr)
+    expect(byFlag.stderr).not.toContain('OPENCHAMELEON_OPERATOR')
+    expect(byEnv.stderr).toBe(
+      byFlag.stderr.replace(
+        ' (INVALID_NAME)',
+        ': it came from OPENCHAMELEON_OPERATOR (INVALID_NAME)',
+      ),
+    )
     expect((await stored(h, 'paywall', 'draft-one'))?.state).toBe('draft')
+  })
+
+  it('is not blamed for another refused value: a bad --operator, or a bad label', async () => {
+    h.env.OPENCHAMELEON_OPERATOR = 'from-env'
+    for (const args of [
+      ['archive', 'paywall', 'draft-one', '--operator', 'a\u0007b'],
+      ['update', 'paywall', 'draft-one', '--label', 'a\u0007b'],
+    ]) {
+      const refused = await h.run(...args)
+      expect(refused.code).toBe(1)
+      expect(refused.stderr).toContain('(INVALID_NAME)')
+      expect(refused.stderr).not.toContain('OPENCHAMELEON_OPERATOR')
+    }
   })
 })
 

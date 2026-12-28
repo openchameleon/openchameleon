@@ -161,7 +161,8 @@ export function s3(options: S3AdapterOptions): IStorageAdapter {
   const client = options.client ?? newClient(options)
 
   /** A key is the adapter's to touch only if it is an instance document or the probe. */
-  const ownsKey = (key: string): boolean => key === probeKey() || instanceNameFromKey(key) !== null
+  const ownsKey = (key: string): boolean =>
+    typeof key === 'string' && (key === probeKey() || instanceNameFromKey(key) !== null)
 
   return {
     capabilities: { conditionalWrites: true },

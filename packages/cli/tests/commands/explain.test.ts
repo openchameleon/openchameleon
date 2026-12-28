@@ -73,7 +73,8 @@ describe('explain says which arm an id gets', () => {
     expect(out.stdout).toBe(
       [
         `experiment   summer-price, live since ${since.slice(0, 10)} ${since.slice(11, 16)} UTC`,
-        'split        control 34 %, short 33 %, long 33 %',
+        'unit         user',
+        'split        control 34%, short 33%, long 33%',
         `arm          ${variation}`,
         NOT_CHECKED,
       ].join('\n') + '\n',
@@ -83,6 +84,7 @@ describe('explain says which arm an id gets', () => {
       instance: 'paywall',
       experiment: {
         name: 'summer-price',
+        unit: 'user',
         activatedAt: since,
         arms: [
           { name: 'control', split: 34 },
