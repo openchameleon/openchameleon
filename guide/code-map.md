@@ -5,7 +5,8 @@ find the code for a task.
 
 > **Scope:** the source of the three packages, and in one table everything around it. How each part behaves is in the
 > README of its folder, linked from each section. **Status:** living; it describes the code it sits beside.
-> `pnpm check:docs` fails when a source file is missing from this page or a listed one is gone.
+> `pnpm check:docs` fails when a source file is missing from this page or a listed one is gone, except under
+> `packages/cli/src/import`, which that folder's README lists.
 
 ## Table of contents
 
@@ -75,7 +76,7 @@ Figure — getVariation, from the call to the exposure (expected: read from the 
    ▼
  runtime/serve.ts      serve
    │   force given?          ─► serveForced: that arm, never an exposure
-   │   no live experiment?   ─► the default
+   │   no live experiment, or one with a payload that failed the check? ─► the default
    ▼
  core/bucket.ts        placeId: check the id and turn it into a bucket from 0 to 9,999
    │   └─ core/hash.ts       MurmurHash3, seeded with the experiment's seed
@@ -101,10 +102,11 @@ Figure — `openchameleon activate <instance> <experiment>`, from the command to
  commands/change.ts  applyChange
    ├─ config/load.ts, storage.ts     which bucket and prefix ─► s3()                     (@openchameleon/s3)
    ├─ pinned-store.ts                read the document once; the plan is made from that copy
-   ├─ scratch-store.ts               rehearse the change in memory                       (skipped with --yes)
+   ├─ scratch-store.ts               rehearse the change in memory          (when it will ask, or has --default)
    ├─ prompt.ts, handed in by bin.ts  show the difference and ask                        (skipped with --yes)
    └─ handle.activateExperiment, naming the version that was shown
         │                             the document changed since the plan? ─► plan and ask again
+        │                                                             (with --yes: CONFLICT, exit 2)
         ▼
  runtime/management.ts  #change
    ├─ runtime/documents.ts   read the document        ── GetObject ──►  the bucket
@@ -132,9 +134,9 @@ fails when what it exports differs from the recorded public surface; code that i
 `openchameleon`. **Tests:** `tests/runtime/*.types.test.ts` (the public types), and `pnpm smoke` on the built package.
 Rules: the [package README](../packages/openchameleon/README.md).
 
-| File       | What it does                                                            | Imported by              |
-| ---------- | ----------------------------------------------------------------------- | ------------------------ |
-| `index.ts` | Exports `OpenChameleon`, `file()`, the errors, split helpers and types. | the CLI and applications |
+| File       | What it does                                             | Imported by              |
+| ---------- | -------------------------------------------------------- | ------------------------ |
+| `index.ts` | Exports `OpenChameleon`, `file()`, the errors and types. | the CLI and applications |
 
 ## `packages/openchameleon/src/api`
 
@@ -183,7 +185,7 @@ process module, no npm package and not the file adapter. It does not see a globa
 | ----------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | `bucket.ts`       | Checks an id (or refuses it) and computes its bucket from a seed.                          | `document.ts`, `lifecycle.ts`, `runtime/serve.ts`                                       |
 | `hash.ts`         | MurmurHash3 x86 32-bit, over bytes or over an ASCII string.                                | `bucket.ts`                                                                             |
-| `splits.ts`       | The 10,000 buckets: percentages to counts, counts to ranges, and the checks on them.       | `bucket.ts`, `document.ts`, `lifecycle.ts`, `index.ts`, `runtime/`                      |
+| `splits.ts`       | The 10,000 buckets: percentages to counts, counts to ranges, and the checks on them.       | `bucket.ts`, `document.ts`, `lifecycle.ts`, `runtime/`                                  |
 | `document.ts`     | Parses, checks and writes out the stored document; holds its format version and size cap.  | `lifecycle.ts`, `runtime/`                                                              |
 | `lifecycle.ts`    | Each management change as a function from a document to a new document.                    | `runtime/runtime.ts`, `documents.ts`, `management.ts`                                   |
 | `history.ts`      | History entries, the table of allowed state changes, and replaying a history into a state. | `document.ts`, `lifecycle.ts`, `runtime/snapshot.ts`, `runtime/types.ts`                |
@@ -198,7 +200,8 @@ process module, no npm package and not the file adapter. It does not see a globa
 ## `packages/openchameleon/src/storage`
 
 **Job:** what a store has to offer, the local-folder adapter, and the hash that names a document's content.
-**Never:** throw out of an adapter, overwrite a document that changed since it was read, or delete one. **Enforced by:**
+**Never:** throw out of an adapter (for a string key), overwrite a document that changed since it was read (the file
+adapter has [one narrow gap](../packages/openchameleon/src/storage/README.md#a-write-lock-compare-write-rename) after a crashed writer), or delete one. **Enforced by:**
 the adapter interface has no delete; the conformance suite, run over the file adapter in
 `tests/storage/file-adapter.test.ts`, holds the rest. **Tests:** `tests/storage/`. Rules:
 [storage README](../packages/openchameleon/src/storage/README.md).
@@ -248,24 +251,24 @@ the first. **Tests:**
 `packages/cli/tests/*.test.ts`. Rules: [CLI README](../packages/cli/README.md) and
 [commands README](../packages/cli/src/commands/README.md).
 
-| File                 | What it does                                                                        | Imported by                                                              |
-| -------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `bin.ts`             | The executable: calls `run` with the real streams and terminal.                     | nothing: it is the package's binary                                      |
-| `index.ts`           | The package entry: `run` and its types.                                             | programs that run the CLI from code                                      |
-| `run.ts`             | Reads the line, runs the command, prints the result or the error, returns the code. | `bin.ts`, `index.ts`                                                     |
-| `args.ts`            | The flags, read with Node's own parser.                                             | `run.ts`, `config/load.ts`, `commands/`                                  |
-| `usage.ts`           | The `--help` text.                                                                  | `run.ts`                                                                 |
-| `version.ts`         | The package's version.                                                              | `run.ts`                                                                 |
-| `io.ts`              | Everything `run` takes from outside: streams, folder, prompt, test doubles.         | `run.ts`, `index.ts`, `commands/command.ts`                              |
-| `prompt.ts`          | Asks one question on a terminal.                                                    | `bin.ts`                                                                 |
-| `errors.ts`          | The exit codes, and any thrown value as a failure to print.                         | `run.ts`, `args.ts`, `experiment-file.ts`, `config/load.ts`, `commands/` |
-| `text.ts`            | Makes text safe to print; JSON and column output.                                   | `run.ts`, `commands/`, `import/`                                         |
-| `experiment-file.ts` | Reads and shape-checks the experiment and update files.                             | `commands/`                                                              |
-| `default-check.ts`   | `--default`: the library's own check of a payload, on a throwaway instance.         | `commands/`                                                              |
-| `shape-mismatch.ts`  | Words a refused payload: arm, locale, path and two kinds, never a value.            | `default-check.ts`, `commands/explain.ts`, `import/plan.ts`              |
-| `storage.ts`         | Builds the S3 adapter for the chosen bucket and prefix.                             | `run.ts`                                                                 |
-| `pinned-store.ts`    | Reads a document once and replays it, so what was shown is what gets written over.  | `commands/change.ts`, `document.ts`                                      |
-| `scratch-store.ts`   | An in-memory store, thrown away, so the library itself can check a change.          | `commands/`, `import/`                                                   |
+| File                 | What it does                                                                        | Imported by                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `bin.ts`             | The executable: calls `run` with the real streams and terminal.                     | nothing: it is the package's binary                                                 |
+| `index.ts`           | The package entry: `run` and its types.                                             | programs that run the CLI from code                                                 |
+| `run.ts`             | Reads the line, runs the command, prints the result or the error, returns the code. | `bin.ts`, `index.ts`                                                                |
+| `args.ts`            | The flags, read with Node's own parser.                                             | `run.ts`, `config/load.ts`, `commands/`                                             |
+| `usage.ts`           | The `--help` text.                                                                  | `run.ts`                                                                            |
+| `version.ts`         | The package's version.                                                              | `run.ts`                                                                            |
+| `io.ts`              | Everything `run` takes from outside: streams, folder, prompt, test doubles.         | `run.ts`, `index.ts`, `commands/command.ts`                                         |
+| `prompt.ts`          | Asks one question on a terminal.                                                    | `bin.ts`                                                                            |
+| `errors.ts`          | The exit codes, and any thrown value as a failure to print.                         | `run.ts`, `args.ts`, `experiment-file.ts`, `config/load.ts`, `commands/`, `import/` |
+| `text.ts`            | Makes text safe to print; JSON and column output.                                   | `run.ts`, `commands/`, `import/`, `config/load.ts`                                  |
+| `experiment-file.ts` | Reads and shape-checks the experiment and update files.                             | `commands/`, `default-check.ts`                                                     |
+| `default-check.ts`   | `--default`: the library's own check of a payload, on a throwaway instance.         | `commands/`                                                                         |
+| `shape-mismatch.ts`  | Words a refused payload: arm, locale, path and two kinds, never a value.            | `default-check.ts`, `commands/change.ts`, `explain.ts`, `import/plan.ts`            |
+| `storage.ts`         | Builds the S3 adapter for the chosen bucket and prefix.                             | `run.ts`                                                                            |
+| `pinned-store.ts`    | Reads a document once and replays it, so what was shown is what gets written over.  | `commands/change.ts`, `document.ts`                                                 |
+| `scratch-store.ts`   | An in-memory store, thrown away, so the library itself can check a change.          | `commands/`, `import/`, `default-check.ts`                                          |
 
 ## `packages/cli/src/commands`
 
@@ -306,7 +309,8 @@ Rules: [config README](../packages/cli/src/config/README.md).
 
 **Job:** read an `aws-chameleon` store and translate its experiments for `commands/import.ts`, which drives it. **Never:**
 write to or delete from the old store. **Enforced by:** the old store is only reachable as list and read (a local folder,
-or `s3Reader`, which has no write). **Imported by:** `commands/import.ts` and `io.ts`. **Tests:** `tests/import/` and
+or `s3Reader`, which has no write). **Imported by:** `commands/import.ts` and `io.ts`;
+`default-check.ts` and `shape-mismatch.ts` reuse a few of its helpers. **Tests:** `tests/import/` and
 `tests/commands/import*.test.ts`. This folder is one entry on this page: its
 [README](../packages/cli/src/import/README.md) lists its files, how they connect, the rules and the errors.
 
@@ -314,7 +318,7 @@ or `s3Reader`, which has no write). **Imported by:** `commands/import.ts` and `i
 
 | Folder                 | What it is for                                                                                                              |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `packages/*/tests/`    | Each package's tests, in folders that mirror `src/`.                                                                        |
+| `packages/*/tests/`    | Each package's tests, in folders that mostly mirror `src/`.                                                                 |
 | `packages/s3/scripts/` | The run of the conformance suite against a real S3-compatible store in Docker ([README](../packages/s3/scripts/README.md)). |
 | `scripts/`             | Build, release, benchmark and smoke scripts ([README](../scripts/README.md)).                                               |
 | `scripts/checks/`      | The checks behind `pnpm check`, this page's included ([README](../scripts/checks/README.md)).                               |

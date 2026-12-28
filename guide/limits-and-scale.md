@@ -103,7 +103,7 @@ proportion and delays a change by as much.
 | Limit                                         | Value                       | When it is passed                                                       |
 | --------------------------------------------- | --------------------------- | ----------------------------------------------------------------------- |
 | one document                                  | 1,048,576 bytes (an option) | the document is refused                                                 |
-| payload values across the locales of one file | 500,000                     | the document is refused                                                 |
+| payload values across the locales of one file | 500,000                     | the document is refused; archived experiments do not count              |
 | an id                                         | 256 UTF-8 bytes             | the default is served and `INVALID_ID` is logged                        |
 | a locale string                               | 35 characters               | requested: the arm's base payload is served; stored or written: refused |
 | live experiments                              | one per instance            | activating another is refused                                           |

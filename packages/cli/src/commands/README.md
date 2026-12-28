@@ -19,6 +19,8 @@ src/
 ├── scratch-store.ts  an in-memory store for validate's dry run and for rehearsing a change (can start with one object)
 ├── pinned-store.ts   pin(store, key): one read of a document (bytes, version), replayed to the library for reading, with a check that the store still holds it
 ├── experiment-file.ts  reading and shape-checking the files create, validate and update take
+├── default-check.ts  --default: the library's own check of a payload on a throwaway instance
+├── shape-mismatch.ts words a refused payload: arm, locale, path and two kinds, never a value
 ├── text.ts           safe() and jsonText() for text from a document, columns() for tables
 ├── usage.ts, version.ts  the help text and the package version
 ├── config/           the config file and the environment (its own README)
@@ -144,9 +146,9 @@ with its own `validate` cannot be checked from the command line.
                  the document is no longer V ─► the library refuses it ─► ConflictError ─► failureOf ─► exit 2, nothing applied
 ```
 
-A write command makes three reads of the document's object: `pin()` (the one the person is shown),
+A write command that asks nothing makes three reads of the document's object: `pin()` (the one the person is shown),
 the startup read of the handle opened on the real store for the write, and the library call's own
-read. Opening that handle on the pinned copy would save two, but then the library's stale check on a
+read. A change that asks for a yes adds the conditional read of `unchanged()`. Opening that handle on the pinned copy would save two, but then the library's stale check on a
 change that writes nothing or that the newer document refuses would compare against a replay, not
 the store.
 
@@ -180,22 +182,11 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
   other store failure, and a probe answer no store should give (a repeated version, or a refusal
   with the current version), to `STORAGE_FAILED`, and a store that does not honour conditional writes
   (or an adapter that declares it cannot) to `CONDITIONAL_WRITES_UNSUPPORTED`.
-- **`import`** (details in `src/import/README.md`) reads an old `aws-chameleon` bucket (`--from-bucket`, or a local
-  copy with `--from-dir`) and converts it so that no user changes arm. The command checks its flags before anything is
-  read (exactly one of the two sources; `--check-ids` must be a file; `--map` must not already exist), reads the
-  `--defaults` file and the old store through a read-only `OldSource`, then works out **every** instance before the
-  first write: conversion, the document the target holds, the new document built with the library, and whether a live
-  experiment blocks. With `--apply` and no blocker (and a passing `--check-ids`) it writes each document with
-  `target.write(key, bytes, version)` (create-only when the target has none). It prints a report that never holds a
-  payload or an id, writes the map files, and returns the report as `json` with an exit code: 0 when everything asked
-  for is carried or already there; 1 for a blocker or a failed check (nothing written), or for something left out
-  without `--skip` (the rest written), the same for a dry run and `--apply`; 2 for a write that kept conflicting; 4 for a
-  store problem. A store problem on the old store aborts the run (exit 4); one reading the target stops it before any
-  write; a refused write is reported and the instances after it become `notAttempted`.
-  A rerun adds what is missing and changes, stops and overwrites nothing. The command itself only reads its flags and
-  files and puts the report together; planning, writing and the map are in `src/import/`.
-  Every run proves each old live experiment against the finished document; `--custom-validate <old instance>` skips the
-  shape check for an instance whose code passes its own `validate`.
+- **`import`** reads an old `aws-chameleon` bucket (`--from-bucket`) or a local copy (`--from-dir`) and converts it so
+  that no user changes arm. The command checks its flags first (exactly one of the two sources; `--check-ids` must be a
+  file; `--map` must not already exist), reads the `--defaults` file and the old store through a read-only `OldSource`,
+  and plans **every** instance before the first write. Planning, the blockers, the writes and the exit codes are in the
+  [import README](../import/README.md).
 
 ```text
  plan all instances ─► blockers? ─► check ids ─► differs? ─► write one document at a time ─► check again
@@ -218,7 +209,7 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
 
 Exit codes and where they come from are in `errors.ts` and the package README. In short: 0 success;
 1 a `ValidationError` (including `DOCUMENT_TOO_LARGE` when a management read or write, or `validate`, meets a document over the size limit; a document too large when a command opens the instance is a `StartupError`, exit 4), a file that is not valid JSON or has the
-wrong shape, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--json` without `--yes`;
+wrong shape, `explain` for an id the library refuses or a payload its `--default` refuses, a `ConfirmationError` (`CONFIRMATION_REQUIRED`: no terminal or `--json` without `--yes`;
 `DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
 produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
 or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a

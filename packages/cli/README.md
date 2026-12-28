@@ -418,8 +418,8 @@ archive 'one-page' in 'checkout': done
   state: "draft" -> "archived"
 ```
 
-`delete` removes the history with the experiment, so it says nothing. `import` records the operator on the one
-history entry it makes for an experiment that was live, and says nothing.
+`delete` removes the history with the experiment, so it says nothing. `import` records no operator, since the
+history it writes is the old store's, and says nothing.
 
 ### init
 

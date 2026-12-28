@@ -100,8 +100,7 @@ and a `cleanup` that deletes the keys under it.
 
 Jest and `node:test` take the same loop: call `test(check.name, check.run)` for Jest, or
 `test(check.name, () => check.run())` with `import { test } from 'node:test'`. A check that rejects
-fails the test; nothing else is needed. Against a real store, see the example above: a fresh root
-per factory call.
+fails the test; nothing else is needed.
 
 ## What the checks prove
 

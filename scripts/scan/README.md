@@ -1,6 +1,6 @@
 # scripts/scan
 
-Status: implemented; living. Scope: three tools that scan a folder, a repository's whole history or pull request text for
+Status: implemented; living. Scope: two tools that scan a folder, a repository's whole history or pull request text for
 private names and credentials, and one that installs the packed tarballs in a clean folder. Run by hand, and two of them in CI:
 `pr-text-scan.mjs --env` is the pull request text check (`pr-text.yml`) and `install-check.mjs` is the `consumer install` job
 of `ci.yml`. Nothing here ships in a package and nothing here is part of `pnpm check`.
@@ -142,7 +142,7 @@ Exit 0: every entry loaded. Exit 1: any failure. Exit 2: the argument is missing
 
 ## lib.mjs
 
-What the three scans share, not a tool to run. `SCAN_RULES` is the tarball scan's `NEEDLES` plus `SCAN_NEEDLES` (an email
+What the scans share, not a tool to run. `SCAN_RULES` is the tarball scan's `NEEDLES` plus `SCAN_NEEDLES` (an email
 address, the repository's former location, the private documentation folder, private document names). `scanRules()` adds the
 private needles and refuses (throws) when there are none, so a scan with the private names unchecked cannot read as clean.
 `findings()` applies the rules to bytes or text, `labelPath()` withholds a matching path, `report()` prints the hits grouped

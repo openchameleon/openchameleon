@@ -22,7 +22,7 @@ Figure — the hooks (from the files in this folder and package.json)
   git commit ──► pre-commit ──► lint-staged: Prettier on the staged files
                             └─► pnpm check:docs: every link and anchor resolves; every module and
                                 scripts folder has a README; CI runs the same gates as scripts.check; the code map
-                                lists every source file
+                                lists every source file; the speed tables match the recorded run
   git push ────► pre-push ───► only branch or tag deletions? ── yes ──► nothing to check, push goes on
                                         │ no
                                         ▼

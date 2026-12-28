@@ -51,7 +51,7 @@ green CI run. The list lives in one place, `scripts.check` in `package.json`.
 | Gate                | What it does                                                                                                                                                                                                                                                                                                                     |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `lint`              | ESLint (every rule is an error); in the core it also bans clocks, randomness, timers, `fetch`, `crypto` and `process` (and `globalThis`, which reaches them)                                                                                                                                                                     |
-| `lint:arch`         | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); the runtime and the storage folder, the file adapter aside, import no builtin but `node:crypto` and no npm package; no circular dependencies, no orphan modules                        |
+| `lint:arch`         | dependency-cruiser over every package's `src`: the core imports only files inside the core (no builtin, no npm package, no other folder); the api, runtime and storage folders, the file adapter aside, import no builtin but `node:crypto` and no npm package; no circular dependencies (an orphan module is only a warning)    |
 | `format:check`      | Prettier, read-only                                                                                                                                                                                                                                                                                                              |
 | `check:docs`        | the doc checks in `scripts/checks/`: every path, link and anchor resolves; every module and scripts folder has a README; CI runs the same gates as `scripts.check`; the code map lists every source file; the speed tables match the recorded run                                                                                |
 | `check:vectors`     | an independent Python implementation, written from the algorithm text, recomputes every digest, bucket and arm in the conformance vectors file and checks the invalid ids                                                                                                                                                        |
@@ -62,10 +62,10 @@ green CI run. The list lives in one place, `scripts.check` in `package.json`.
 | `test:release`      | `node --test tests/scripts/*.test.mjs`: the release scripts, the shape and step order of `release.yml`, what the pull request workflows must not lose, and private pointers in tracked files (the private needles come from the `LEAK_SCAN_EXTRA` secret in CI)                                                                  |
 | `build`             | tsup, both module formats and their type declarations                                                                                                                                                                                                                                                                            |
 | `api:surface:check` | the built type declarations equal the committed snapshot of every public signature (`api-surface/surface.json`); an intended change is regenerated with `pnpm api:surface` and committed                                                                                                                                         |
-| `smoke`             | loads every built package by its name, under both `import` and `require`                                                                                                                                                                                                                                                         |
+| `smoke`             | loads every built package by its name, under both `import` and `require`, and runs the library README's first example                                                                                                                                                                                                            |
 | `check:tarballs`    | each package's tarball (`npm pack --dry-run`) holds only `package.json`, `README.md`, `LICENSE`, `NOTICE` and `dist/`, and no src, test, build-info, env or config file                                                                                                                                                          |
 | `check:leaks`       | packs every package with `pnpm pack` and reads every packed file: no private key block, AWS access key id, npm, GitHub or Slack token, token written into an `.npmrc` line, or `.env` file (`scripts/checks/leaks.py`)                                                                                                           |
-| `check:examples`    | every `ts` example in the public READMEs type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                                                                                            |
+| `check:examples`    | every `ts` block in the root and package READMEs and in the guides and module READMEs the script lists type-checks as a consumer, under `node16` and `nodenext`, as ESM and as CommonJS, against the built packages                                                                                                              |
 
 The checkout fetches full history so `check:changeset` can compare a pull request with its base branch.
 
@@ -174,7 +174,7 @@ longer be pulled, pin the current one there.
 ## pr-text.yml
 
 Scans a pull request's public text: its title, body, head branch name, and the message, author and committer of every
-commit in `git log BASE..HEAD`. A squash merge copies the title and description into `main`'s history for good, so a
+commit in `git log BASE..HEAD`. All of it is public, and a squash merge puts commit messages into `main`'s history for good, so a
 credential, a local path, a private reference, an email address or a private needle in them is a leak. It runs the same
 rules as the by-hand scans (`scripts/scan/pr-text-scan.mjs --env`; the rules, the modes and the errors are in
 [`scripts/scan/README.md`](../../scripts/scan/README.md#pr-text-scanmjs)).
@@ -242,8 +242,8 @@ Figure — one CodeQL run (expected)
   commits, if this workflow loses its `pull_request` trigger, and if an entry of `.github/dependabot.yml` waits less than
   7 days before it proposes a new release. No test reads this workflow's other triggers, or how `dependabot.yml` groups updates: a major update stays in a group of its own because the comment at
   the top of that file says so and review holds it.
-- **First results:** the alerts a run uploads for `main` appear after this workflow is on `main`; a pull request's own run
-  reports only on the changed lines.
+- **What a pull request shows:** its own run reports only on the changed lines; the alerts for the whole tree are those of
+  `main`.
 
 ## api-surface-base.yml
 
