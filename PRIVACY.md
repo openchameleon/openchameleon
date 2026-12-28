@@ -107,7 +107,8 @@ results and questions to standard output and standard error.
 ## This repository
 
 - **The repository holds no site, no analytics script and no tracking.** Its documents are Markdown, and nothing in its
-  workflows sends data to a service other than GitHub and, for a release, the npm registry and the public Sigstore services.
+  workflows sends data to a service other than GitHub and, for a release, the npm registry and the public Sigstore services. `adapters.yml` also downloads the image of its test server from `cgr.dev`,
+  Chainguard's registry.
 - **The workflows** (`.github/workflows/`) are `ci.yml` (build and test), `adapters.yml` (the storage adapters on Windows and
   against a test server), `api-surface-base.yml` and `pr-text.yml` (checks of a pull request), `codeql.yml` (code scanning, results kept in this
   repository's Security tab) and `release.yml` (publishes the packages to the npm registry from a tag, after a maintainer
