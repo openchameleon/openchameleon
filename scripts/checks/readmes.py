@@ -15,9 +15,7 @@ folder named `tests` or `coverage` inside `src/` or `scripts/` is. A folder coun
 file sits at or below it. The README's name must be exactly `README.md`; `readme.md` does not count.
 
 The opening rule (the house form, from AGENTS.md: "every doc opens with its purpose, scope and status, then a
-table of contents"), read from the file on disk for every tracked file named exactly `README.md`, except under
-a prefix the tree's optional scope file lists (`docscope.py`: raw notes kept as collected; a tree without a
-scope file exempts nothing):
+table of contents"), read from the file on disk for every tracked file named exactly `README.md`:
   4. a status line: within the first 30 lines, outside a fenced code block and an HTML comment, a line that
      STARTS with `Status:` or with a bold marker `**Status:**`, `**Status.**`, `**Status**:` or `**Status: `
      (an optional `> ` before it; the other words on the line are free, so `Status: implemented; living.`,
@@ -45,7 +43,7 @@ import re
 import sys
 from pathlib import Path
 
-import docscope
+from tracked import tracked_files
 
 GENERATED = {"dist", "node_modules", ".worktrees"}
 PACKAGE_TEST_FOLDERS = {"tests", "coverage"}
@@ -125,10 +123,6 @@ def opening_problems(text):
         if not following or following[0] is None or not TOC_ITEM.match(following[0].strip()):
             problems.append("contents")
     return problems
-
-
-def is_readme_in_scope(path, scope):
-    return path.split("/")[-1] == "README.md" and not any(path.startswith(p) for p in scope["readme_exempt_prefixes"])
 
 
 def _repo_root() -> Path:
@@ -239,21 +233,9 @@ OPENING_PROBES = [
     ("a status inside a code block does not count", "# T\n\n```text\nStatus: x.\n```\n\n" + TOC, ["status"]),
     ("a status after the window does not count", "# T\n" + "x\n" * 40 + "Status: x.\n" + TOC, ["status"]),
 ]
-# The probes' own scope, with made-up paths: a tree's real scope file is read only by `main`.
-PROBE_SCOPE = docscope.parse('{"readme_exempt_prefixes": ["plans/notes/"]}')
-EMPTY_SCOPE = docscope.parse("{}")
-SCOPE_PROBES = [
-    ("README.md", PROBE_SCOPE, True), ("packages/a/src/x/README.md", PROBE_SCOPE, True),
-    ("plans/notes/README.md", PROBE_SCOPE, False), ("plans/README.md", PROBE_SCOPE, True),
-    ("plans/notes/README.md", EMPTY_SCOPE, True),
-    ("packages/a/src/x/readme.md", PROBE_SCOPE, False), ("plans/OVERVIEW.md", PROBE_SCOPE, False),
-]
-
-
 def run_probes():
     bad = [name for name, paths, expected in PROBES if missing_readmes(paths) != sorted(expected)]
     bad += [name for name, text, expected in OPENING_PROBES if opening_problems(text) != expected]
-    bad += [path for path, scope, expected in SCOPE_PROBES if is_readme_in_scope(path, scope) != expected]
     for name in bad:
         print(f"probe misread: {name}")
     return not bad
@@ -267,12 +249,7 @@ def main():
         paths = [line.strip() for line in sys.stdin if line.strip()]
     else:
         root = _repo_root()
-        try:
-            tracked = docscope.tracked_files(root)
-            scope = docscope.load(root, tracked)
-        except docscope.ScopeError as error:
-            print(f"readmes: FAILED ({error})")
-            return 1
+        tracked = tracked_files(root)
         # tracked and still on disk: a README deleted but not yet staged must fail too
         paths = [p for p in tracked if (root / p).exists()]
     if not paths:
@@ -287,7 +264,7 @@ def main():
     checked = len(required_folders(paths))
     opening, opened = [], 0
     if "--stdin" not in sys.argv:
-        for path in sorted(p for p in paths if is_readme_in_scope(p, scope)):
+        for path in sorted(p for p in paths if p.split("/")[-1] == "README.md"):
             opened += 1
             problems = opening_problems((root / path).read_text(encoding="utf-8"))
             if problems:

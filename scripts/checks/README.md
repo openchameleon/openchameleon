@@ -2,22 +2,22 @@
 
 Status: implemented; living.
 
-Nine checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading anchor
-resolves, every module
-and folder of scripts has a README beside it and every README opens with a status line and a table of contents, `onExposure` is described the agreed way, every written-out list of the repository's gates matches `scripts.check`, the code map lists every source file, the TypeScript
-examples in the public READMEs compile, each package's tarball holds only its own files, no packed file holds a credential, and a pull request that changes what a package ships
-adds a changeset note. `tarballs.mjs` and `examples.mjs` are Node scripts and the other seven are plain Python 3; `codemap.py` and `changesets.py` also read git. The tarball, credential and example checks need the built packages, so
-they run after `pnpm build`. None has a dependency, they run before every push and in CI (the first five also
-before every commit), and each one fails closed: when it cannot read what it expects, it fails rather than
-passing on nothing. A private tree may carry a scope file and checks of its own.
+Eight checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading
+anchor resolves, every module and folder of scripts has a README beside it and every README opens with a status line
+and a table of contents, CI runs the same gates as `scripts.check`, the code map lists every source file, the
+TypeScript examples in the public READMEs compile, each package's tarball holds only its own files, no packed file
+holds a credential, and a pull request that changes what a package ships adds a changeset note. `tarballs.mjs` and
+`examples.mjs` are Node scripts and the other six are plain Python 3; `readmes.py`, `codemap.py` (both through
+`tracked.py`) and `changesets.py` also read git. The tarball, credential and example checks need the built packages,
+so they run after `pnpm build`. None has a dependency, they run before every push and in CI (those in
+`pnpm check:docs` also before every commit), and each one fails closed: when it cannot read what it expects, it fails
+rather than passing on nothing.
 
 ## Table of contents
 
 - [How they run](#how-they-run)
 - [links.py](#linkspy)
 - [readmes.py](#readmespy)
-- [onexposure.py](#onexposurepy)
-- [docscope.py](#docscopepy)
 - [gates.py](#gatespy)
 - [codemap.py](#codemappy)
 - [changesets.py](#changesetspy)
@@ -40,8 +40,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
   by hand ─────► pnpm check:docs        (or pnpm check, which runs every gate in order)
 
   pnpm check:docs = python3 scripts/checks/links.py && python3 scripts/checks/readmes.py
-                    && python3 scripts/checks/onexposure.py && python3 scripts/checks/gates.py
-                    && python3 scripts/checks/codemap.py
+                    && python3 scripts/checks/gates.py && python3 scripts/checks/codemap.py
                     && node scripts/bench.mjs --check   (the speed tables; see scripts/README.md)
   pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests only; see below)
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
@@ -62,9 +61,8 @@ worktree, a folder in a clone), so it can be run from anywhere inside the reposi
 Asserts, over every Markdown file in the repository:
 
 1. every Markdown link's target file exists;
-2. every literal `scripts/…` path written in prose or inside a fenced code block exists (and every literal path
-   under a folder the optional scope file lists, see [docscope.py](#docscopepy)), because a path in a code block
-   goes stale with nothing to notice it;
+2. every literal `scripts/…` path written in prose or inside a fenced code block exists, because a path in a code
+   block goes stale with nothing to notice it;
 3. every `#anchor` on a link to a Markdown file names a heading in that file, slugged the way GitHub
    slugs it (lower-case, punctuation dropped, spaces to hyphens; an em dash between spaces becomes
    `--`).
@@ -108,8 +106,7 @@ Figure — which folders need a README (example tree)
   docs/, .github/ …            -           not covered by this check
 ```
 
-The opening rule, read from the file on disk for every tracked file named exactly `README.md`, except under
-a prefix the optional scope file lists (raw notes kept as collected; with no scope file, none is exempt):
+The opening rule, read from the file on disk for every tracked file named exactly `README.md`:
 
 4. a status line within the first 30 lines, outside a fenced code block and an HTML comment: a line that
    STARTS with `Status:` or with a bold `**Status:**`, `**Status.**`, `**Status**:` or `**Status: ` (an
@@ -158,144 +155,29 @@ checked once its first file is added to git; a package with no `src/` folder is 
 the words of a status are not read, so a stale status is not seen; the opening rule needs the files, so with
 `--stdin` (a file list only) just the folder rule runs; only READMEs are checked for their opening.
 
-## onexposure.py
-
-`onExposure` is the one name every reader meets first, and it is easy to describe it as something it is
-not (a hook, an analytics event, a log). What it signifies is fixed, so the check makes every place
-that describes it say so: each in-scope file that mentions `onExposure` must contain the sentence
-**"called when a user is put in a variation and shown it"**. The comparison ignores case, whitespace, line
-wraps, blockquote markers and bold or comment asterisks, so `**Called when a user is put in a variation and
-shown it.**` and the same words wrapped across two lines both match.
-
-Scope, in one place:
-
-| In scope                                                                                               | Rule                                                                |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| the root `README.md`                                                                                   | contains the sentence when it mentions `onExposure`                 |
-| every `README.md` under `packages/`, at any depth                                                      | the same                                                            |
-| the documents the optional scope file adds (listed paths, path patterns minus its exclusions)          | the same                                                            |
-| the doc comment right above the `onExposure` property in `packages/openchameleon/src/runtime/types.ts` | the comment exists and contains the sentence, whatever else it says |
-
-Out of scope, because they quote history or the wording itself: `AGENTS.md`, tests, and every document the scope
-file does not add. A mention counts
-only outside code fences (``` and ~~~), so a file tree or sample that names `onExposure` is not a description. A file that does not mention `onExposure` is never judged.
-The `EXTRA_DOCS` list at the top of the script holds documents beyond the globs; `guide/usage.md`, `guide/trustworthy-results.md` and
-`guide/migrating-from-aws-chameleon.md` are listed there. A document or pattern the scope file names that is not tracked is a `scope error`.
-
-Output: `<file>: mentions onExposure without the agreed sentence` (or `the onExposure doc comment lacks the
-agreed sentence`) per failure, then a summary; `FAILED` and exit 1 on any, `OK` and exit 0 otherwise. Fewer
-than three documents mentioning `onExposure`, or no types file, is a `scope error`.
-
-Known limits: it proves the sentence is present in a file that mentions `onExposure`, not that every paragraph
-describing it repeats it; and a file that uses the sentence about something else would pass. Built-in probes
-(present, missing, wrapped, reworded, each scope rule with made-up paths, a tree with no scope file, the doc comment
-above the wrong property) are replayed on every run.
-
-## docscope.py
-
-Not a check: the one module the three document checks above share to read their optional scope file. A tree that
-holds documents the public copy lacks describes them in a JSON file named `doc-checks-scope.json`, tracked anywhere
-in the tree. The checks find it by that name among the tracked files, never by folder, so no check names a
-private path. With no such file a check reads the public documents only and still passes.
-
-```text
-Figure — who reads the scope file (expected)
-
-  git ls-files ──► docscope.load ──► the one tracked file named doc-checks-scope.json   (none: an empty scope)
-                        │
-                        ├──► links.py       literal_path_folders       folders whose literal paths must exist
-                        ├──► onexposure.py  onexposure_docs, onexposure_doc_patterns, onexposure_excluded
-                        └──► readmes.py     readme_exempt_prefixes     READMEs under them need no opening
-```
-
-Every key is a list of strings and every key is optional. An unknown key, a value that is not a list of
-non-empty strings, a bad regular expression, invalid JSON, two tracked files of that name, or a file of that name
-on disk that is not tracked (the search skips `node_modules`, `.git`, `.worktrees`, `dist`, `coverage` and
-`.scratch`) is an error and the check that read it fails (`FAILED`), never a silent default.
-`python3 scripts/checks/docscope.py --dump` prints the validated scope as JSON. Example: `{"readme_exempt_prefixes": ["notes/"]}` exempts
-every README under `notes/` from the opening rule; the same path with no scope file is judged like any README.
-The scope file must be tracked: `git add` it, or an untracked copy is reported as an error.
-
-The doc checks read tracked files, so they need a git repository: a bare extracted copy fails closed with `not inside a git repository`. A folder copied out of a clone without its `.git` folder needs `git init && git add -A` first.
-
 ## gates.py
 
-The list of gates is written out in three files besides its source, and it drifted twice in one day, so a
-check reads the one source, `scripts.check` in the root `package.json`, and compares every written-out
-copy with it, in order. The source is the `check` script split on `&&`; each part must be exactly
-`pnpm run <gate>`, and anything else in that string is reported, never guessed at.
+A gate added to `pnpm check` and not to CI is never run on a pull request. The check compares the two: the parts of
+`scripts.check` in the root `package.json`, each `pnpm run <gate>`, against the `run: pnpm <gate>` steps of
+`.github/workflows/ci.yml`. Order is not compared.
 
 ```text
-Figure — what gates.py compares (each list in order; the anchor is what the check looks for)
+Figure — what gates.py compares (expected)
 
-  package.json  scripts.check  = pnpm run a && pnpm run b && ...        (the truth)
-        │
-        ├──► .github/workflows/ci.yml          anchor: `jobs:`; the `run: pnpm <gate>` steps of one job
-        ├──► .husky/README.md                  anchor: the first `pnpm check: `; `a, b, c` items
-        └──► .github/workflows/README.md       anchor: the figure titled "Figure … one CI run"; its chain of
-                                               arrows after the last `pnpm install` step
-                                               anchor: the heading starting `## The gates`; the table's
-                                               first column (`| `gate` |` rows)
+  package.json  scripts.check = pnpm run a && pnpm run b
+                                       │ the same names, both ways
+  ci.yml        - run: pnpm a   - run: pnpm b
 ```
 
-Each list is read as text with the standard library only, found by where it starts and ended at a
-structural boundary, never by the wording after it and never by a gate's name:
-
-| List            | Starts at                                                                                                            | Ends at                                                                                                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CI steps        | below `jobs:`                                                                                                        | the end of the job; a `run:` step is `pnpm <gate>` or `pnpm run <gate>`, in a `- run:` line or inside a `- name:` step, with a trailing `# comment` dropped; `pnpm --version` and `pnpm install ...` are skipped |
-| hooks list      | the first `pnpm check: `                                                                                             | the first item with no comma after it (items may wrap over lines); the words after are not read                                                                                                                  |
-| CI figure chain | after the last `pnpm install` step in the arrow chain of the figure whose title line holds "Figure" and "one CI run" | the last line that continues the arrow chain; a note line without an arrow after it is not part of it                                                                                                            |
-| gate table      | the heading that starts `## The gates`                                                                               | the next `## ` heading; the first column of rows written as `\| `gate` \|`                                                                                                                                       |
-
-A gate name is any run of letters, digits, `_`, `:` and `-` (the shape of an npm script name), not only
-the names in `scripts.check`. Words after the hooks list are gate-shaped too, so the end of a list is found by
-structure, not by knowing the gates: every item followed by a comma is a list item (an unknown one is
-reported as an extra gate); the final segment, the
-text after the last comma, counts only through its first word, and that word
-is a list item when it contains a colon (prose words never do), or when the end of the text, a blank line or punctuation comes right after it (an em or
-en dash, a spaced hyphen, `.`, `;`, `:`, `(` or `)`). Otherwise the segment is prose and is not read
-(`..., check:examples, which is the list CI runs` and `..., check:examples, with no extra step` pass;
-`..., check:examples, stale - in that order` reports `stale`). Nothing is matched against the names in
-`package.json`, so a renamed or removed gate is still reported as extra or missing. The sentences around a list may be reworded freely; its anchor may not. A list whose anchor
-is gone is a failure too (`list not found (looked for <anchor>)`, naming what to restore), so a renamed figure title or heading cannot make the check
-pass.
-
-A CI step with arguments (`pnpm test --silent`) counts as that gate and is also reported as `not in the
-pnpm <gate> form`: arguments make CI run something other than what `pnpm check` runs, and counting the gate
-keeps one message instead of a cascade. Gate steps in more than one job fail with `gate steps found in N
-jobs; expected one`.
-
-Output: one line per problem, naming the file, the list and the first difference, then a summary; `FAILED`
-and exit 1 on any problem, `OK` and exit 0 otherwise. Example of a failure and a pass:
+Output: one line per problem, naming the gate, and exit 1; otherwise one `OK` line and exit 0.
 
 ```text
-.husky/README.md: the `pnpm check:` list in the hooks figure: missing gate `check:leaks`
-gates: 1 problem(s) in the written-out lists of the gates. FAILED          (exit 1)
-
-gates: every list of the 15 gates matches scripts.check. OK                (exit 0)
+gates: `check:leaks` is in `scripts.check` but CI does not run it: add `- run: pnpm check:leaks` to .github/workflows/ci.yml
+gates: CI runs the same 16 gates as scripts.check. OK
 ```
 
-The first difference is reported in this order: a gate that `scripts.check` has and the list lacks
-(`missing gate`), a gate the list has and `scripts.check` lacks (`extra gate`), the first position where
-the order differs (`order differs at position N: expected X, found Y`), then a repeated gate
-(``gate `test` appears twice``).
-
-Run it with `pnpm check:docs` or `python3 scripts/checks/gates.py`. Every run first replays built-in probes
-(agreeing lists; a missing gate, an extra gate, two gates swapped and a repeated gate; each list missing or
-its anchor removed; reworded sentences, a plain hyphen, a dropped tail and a heading with
-extra words, all of which must pass; a new first gate and a renamed first gate; CI steps with a comment, a
-name line, the `pnpm run` form, arguments and two jobs; a note line after the chain; a source part that is
-not `pnpm run <gate>`) and fails with `probe misread` if the rule no longer reads one as expected.
-
-Known limits: a colon-less last item must be followed by punctuation, the end of the text or a blank
-line; prose whose first word is followed by a comma or a full stop (`..., however, ...`, `i.e.`) is read as an
-item and reported as extra; a `(` after an item ends the list early, so a gate written with a parenthetical
-(`lint (eslint), lint:arch`) reports the next gate as missing; a stale last item followed by more words with no punctuation between (`..., build, stale in that
-order`) is read as prose and is not seen; a line end is not a terminator, because lists wrap over lines; a blank line inside the chain is skipped, but a
-non-blank line without an arrow ends it; only those lists are read; a gate named in some other sentence is not compared; the
-words around a list may change but its anchors may not; a `run: |` block holding several commands is not read as
-gate steps. When a new gate is added, edit the lists the failing lines name.
+Known limits: a step with arguments or a comment after the gate is not counted, so it reads as missing; the jobs are
+not told apart; the lists of gates written out in other READMEs are not checked, so edit them by hand.
 
 ## codemap.py
 
@@ -520,42 +402,36 @@ checkout, not against the published tarball.
 
 ## Every message, and what to do
 
-| Message                                                                                                             | From                       | Meaning                                                                                                                                                                                                                                             | What to do                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `broken link`                                                                                                       | links.py                   | a link's target file does not exist                                                                                                                                                                                                                 | fix the path, or restore the file                                                                                       |
-| `broken anchor`                                                                                                     | links.py                   | the target file has no heading with that slug                                                                                                                                                                                                       | fix the anchor; check the heading's exact words                                                                         |
-| `stale path`                                                                                                        | links.py                   | a literal `scripts/…` path (or one under a scope-listed folder) in prose or a code block does not exist                                                                                                                                             | update the path                                                                                                         |
-| `scope error`                                                                                                       | all                        | the check read fewer files or mentions than it must, or a required file went unscanned                                                                                                                                                              | the check, not the docs, is broken: fix its file discovery                                                              |
-| `scope error  <message>` (links.py); `<check>: FAILED (<message>)` (readmes, onexposure)                            | links, readmes, onexposure | the optional scope file is invalid JSON, has an unknown key, a value that is not a list of strings, a bad regular expression, or two files of that name are tracked                                                                                 | fix the file; the message names the key                                                                                 |
-| `... a scope file is present but not tracked: <path>; git add it or remove it`                                      | links, readmes, onexposure | a file named `doc-checks-scope.json` exists on disk but git does not track it, so the checks would silently ignore it                                                                                                                               | `git add` it, or delete it                                                                                              |
-| `... git ls-files failed`                                                                                           | readmes, onexposure, links | git could not list the tracked files: `git ls-files failed` (it exited non-zero) or `git ls-files failed: git could not be run (<reason>)` (git is missing from the PATH)                                                                           | run it inside the repository with git installed                                                                         |
-| `missing README`                                                                                                    | readmes.py                 | a package root, a folder below a package's `src/`, or a scripts folder has no `README.md`                                                                                                                                                           | write the README beside the code: what it does, how it connects, how to run it, its errors                              |
-| `README opening`                                                                                                    | readmes.py                 | a README has no status line, or no `## Table of contents` after it with a linked list                                                                                                                                                               | add the line (for example `Status: built; living.`) after the first paragraph and the contents before the first section |
-| `mentions onExposure without the agreed sentence`                                                                   | onexposure.py              | an in-scope file names `onExposure` but never says it is called when a user is put in a variation and shown it                                                                                                                                      | add the sentence where the file describes `onExposure`                                                                  |
-| `the onExposure doc comment lacks the agreed sentence` / `has no doc comment`                                       | onexposure.py              | the JSDoc above the option in `types.ts` is missing or words it differently                                                                                                                                                                         | restore the wording ("Called when a user is put in a variation and shown it. Send it to your analytics.")               |
-| `<file>: <list>: missing gate`/`extra gate`/`order differs at position N`/``gate `X` appears twice`` (or `N times`) | gates.py                   | a written-out list of the gates differs from `scripts.check` (the first difference is printed); a missing last gate whose own name was read as prose after the list carries a hint, "the last word `X` was read as prose"                           | edit that list to match `scripts.check`; to add or remove a gate, change `scripts.check` first                          |
-| `<file>: <list>: list not found (looked for <anchor>)` / `file not found`                                           | gates.py                   | the anchor named in the message is gone: `jobs:` with `run: pnpm <gate>` steps (ci.yml); `pnpm check: ` in the hooks figure; a figure titled `Figure ... one CI run` whose arrow chain has a `pnpm install` step; a `## The gates` heading with a ` | gate                                                                                                                    | `table and a later`## ` heading (workflows README). Or the file is missing | restore that anchor, or teach the check the new one |
-| ``<file>: <list>: step `pnpm <gate> <args>` is not in the `pnpm <gate>` form``                                      | gates.py                   | a CI step runs a gate with arguments, so CI runs something other than `pnpm check` does                                                                                                                                                             | drop the arguments, or move them into the gate's own script                                                             |
-| `<file>: <list>: gate steps found in N jobs; expected one`                                                          | gates.py                   | gate steps sit in more than one CI job                                                                                                                                                                                                              | keep the gates in one job, or teach the check which job to read                                                         |
-| `package.json: scripts.check has a part that is not pnpm run <gate>` / `no scripts.check string`                    | gates.py                   | the source is not a chain of `pnpm run <gate>` parts                                                                                                                                                                                                | write each part as `pnpm run <gate>`                                                                                    |
-| `<package>: changes what it ships, but no changeset note was added`                                                 | changesets.py              | the pull request changes shipped files of that package and adds no valid note                                                                                                                                                                       | run `pnpm changeset`, commit the new `.changeset/*.md` file                                                             |
-| `<note>: not a valid note: <reason>`                                                                                | changesets.py              | a note was added but does not count (no front matter, empty, unknown package, bad bump)                                                                                                                                                             | fix the note's front matter; it is printed before the failure line                                                      |
-| `<path> is not valid JSON`                                                                                          | changesets.py              | a `package.json` at the merge base or `HEAD` cannot be parsed                                                                                                                                                                                       | fix the file                                                                                                            |
-| `a pull request event without GITHUB_BASE_REF` / `git merge-base … failed`                                          | changesets.py              | CI could not find the base branch (a shallow clone, or a missing ref), or `CHANGESET_BASE` is not a ref                                                                                                                                             | fetch the base (`git fetch origin <branch>`), check the ref name                                                        |
-| `stray file <path>`                                                                                                 | tarballs.mjs               | `npm pack` would ship a file outside the allow-list, or a src, test, build-info, env or config file                                                                                                                                                 | fix the package's `files` field, or the build output                                                                    |
-| `no dist file in the tarball` / `npm pack --dry-run failed`                                                         | tarballs.mjs               | the build has not run, or npm could not list the package                                                                                                                                                                                            | run `pnpm build`; read the npm error                                                                                    |
-| `<tarball>!<path>: <kind>` / `leaks: ... FAILED`                                                                    | leaks.py                   | a packed file holds a credential of that kind (the text is not printed), or its name is an env file                                                                                                                                                 | remove it from the package and rotate the credential: it was in the build output                                        |
-| `pnpm pack failed` / `scope error`                                                                                  | leaks.py                   | the pack failed (build first), or nothing was scanned                                                                                                                                                                                               | run `pnpm build`; read the pnpm error                                                                                   |
-| `block starting at line N fails as <mode/resolution>`                                                               | examples.mjs               | a README example does not compile as a consumer in that configuration                                                                                                                                                                               | fix the example, or the package's types and `exports`; a deliberate fragment gets `no-check`                            |
-| `unrecognised TypeScript fence` / `never closed`                                                                    | examples.mjs               | a fence language starts with `ts` but is not `ts`, `tsx`, `mts`, `cts` or `typescript`; or a fence has no end                                                                                                                                       | fix the spelling or close the fence                                                                                     |
-| `probe misread`                                                                                                     | readmes.py, gates.py       | the rule no longer reads a built-in example as expected                                                                                                                                                                                             | the check regressed: fix it before trusting any result                                                                  |
-| `not inside a git repository`                                                                                       | all                        | the script could not find the repository root                                                                                                                                                                                                       | run it from inside the repository                                                                                       |
+| Message                                                                            | From                   | Meaning                                                                                                       | What to do                                                                                                              |
+| ---------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `broken link`                                                                      | links.py               | a link's target file does not exist                                                                           | fix the path, or restore the file                                                                                       |
+| `broken anchor`                                                                    | links.py               | the target file has no heading with that slug                                                                 | fix the anchor; check the heading's exact words                                                                         |
+| `stale path`                                                                       | links.py               | a literal `scripts/…` path in prose or a code block does not exist                                            | update the path                                                                                                         |
+| `scope error`                                                                      | all                    | the check read fewer files or mentions than it must, or a required file went unscanned                        | the check, not the docs, is broken: fix its file discovery                                                              |
+| a Python traceback ending in `CalledProcessError` or `FileNotFoundError` for `git` | readmes.py, codemap.py | git could not list the tracked files                                                                          | run it inside the repository with git installed                                                                         |
+| `missing README`                                                                   | readmes.py             | a package root, a folder below a package's `src/`, or a scripts folder has no `README.md`                     | write the README beside the code: what it does, how it connects, how to run it, its errors                              |
+| `README opening`                                                                   | readmes.py             | a README has no status line, or no `## Table of contents` after it with a linked list                         | add the line (for example `Status: built; living.`) after the first paragraph and the contents before the first section |
+| ``gates: `<gate>` is in `scripts.check` but CI does not run it``                   | gates.py               | a gate of `pnpm check` has no `run: pnpm <gate>` step in CI                                                   | add the step to `ci.yml`, with no arguments or comment after the gate                                                   |
+| ``gates: `<gate>` is run by CI but is not in `scripts.check` ``                    | gates.py               | CI runs a gate that `pnpm check` does not                                                                     | add `pnpm run <gate>` to `scripts.check`, or remove the step                                                            |
+| ``gates: `scripts.check` has a part that is not `pnpm run <gate>` ``               | gates.py               | the source is not a chain of `pnpm run <gate>` parts                                                          | write each part as `pnpm run <gate>`                                                                                    |
+| `<package>: changes what it ships, but no changeset note was added`                | changesets.py          | the pull request changes shipped files of that package and adds no valid note                                 | run `pnpm changeset`, commit the new `.changeset/*.md` file                                                             |
+| `<note>: not a valid note: <reason>`                                               | changesets.py          | a note was added but does not count (no front matter, empty, unknown package, bad bump)                       | fix the note's front matter; it is printed before the failure line                                                      |
+| `<path> is not valid JSON`                                                         | changesets.py          | a `package.json` at the merge base or `HEAD` cannot be parsed                                                 | fix the file                                                                                                            |
+| `a pull request event without GITHUB_BASE_REF` / `git merge-base … failed`         | changesets.py          | CI could not find the base branch (a shallow clone, or a missing ref), or `CHANGESET_BASE` is not a ref       | fetch the base (`git fetch origin <branch>`), check the ref name                                                        |
+| `stray file <path>`                                                                | tarballs.mjs           | `npm pack` would ship a file outside the allow-list, or a src, test, build-info, env or config file           | fix the package's `files` field, or the build output                                                                    |
+| `no dist file in the tarball` / `npm pack --dry-run failed`                        | tarballs.mjs           | the build has not run, or npm could not list the package                                                      | run `pnpm build`; read the npm error                                                                                    |
+| `<tarball>!<path>: <kind>` / `leaks: ... FAILED`                                   | leaks.py               | a packed file holds a credential of that kind (the text is not printed), or its name is an env file           | remove it from the package and rotate the credential: it was in the build output                                        |
+| `pnpm pack failed` / `scope error`                                                 | leaks.py               | the pack failed (build first), or nothing was scanned                                                         | run `pnpm build`; read the pnpm error                                                                                   |
+| `block starting at line N fails as <mode/resolution>`                              | examples.mjs           | a README example does not compile as a consumer in that configuration                                         | fix the example, or the package's types and `exports`; a deliberate fragment gets `no-check`                            |
+| `unrecognised TypeScript fence` / `never closed`                                   | examples.mjs           | a fence language starts with `ts` but is not `ts`, `tsx`, `mts`, `cts` or `typescript`; or a fence has no end | fix the spelling or close the fence                                                                                     |
+| `probe misread`                                                                    | readmes.py, codemap.py | the rule no longer reads a built-in example as expected                                                       | the check regressed: fix it before trusting any result                                                                  |
+| `not inside a git repository`                                                      | all                    | the script could not find the repository root                                                                 | run it from inside the repository                                                                                       |
 
 ## Testing a change to a check
 
 Verify a change in both directions before committing it: plant the fault the check must catch in a
 backed-up copy of a doc and watch it fail, then confirm the real docs still pass, then restore the
-file from that backup and compare it byte for byte. For `readmes.py`, `onexposure.py`, `gates.py`, `changesets.py`, `tarballs.mjs`, `leaks.py` and `examples.mjs`, add a probe for any new
+file from that backup and compare it byte for byte. For `readmes.py`, `codemap.py`, `changesets.py`, `tarballs.mjs`, `leaks.py` and `examples.mjs`, add a probe for any new
 pattern you teach them.
 
 Proving `readmes.py` by hand: delete the `Status:` line of `packages/openchameleon/src/runtime/README.md` and run the

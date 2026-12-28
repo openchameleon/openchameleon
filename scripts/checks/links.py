@@ -3,8 +3,7 @@
 
 Three assertions, because a markdown link checker only makes the first one:
   1. every `[text](path)` target exists;
-  2. every literal `scripts/...` path exists — and every literal path under a folder the optional scope
-     file lists (`docscope.py`) — *including inside fenced code blocks*, which is where a `cp -R` line goes
+  2. every literal `scripts/...` path exists — *including inside fenced code blocks*, which is where a `cp -R` line goes
      stale with nothing to notice it;
   3. every `#anchor` on a link to a markdown file names a heading in that file,
      slugged the way GitHub slugs it — one long document lives on its anchors.
@@ -16,7 +15,6 @@ import sys
 import unicodedata
 from pathlib import Path
 
-import docscope
 
 def _repo_root() -> Path:
     """Walk up to the repo root, so this file can move without silently
@@ -29,8 +27,8 @@ def _repo_root() -> Path:
 
 
 ROOT = _repo_root()
-# Folders whose literal paths are verified: `scripts`, plus any the scope file lists (other `docs/...` mentions
-# in raw notes name other products' files, so a folder is never guessed).
+# Folders whose literal paths are verified (other mentions name other products' files, so a folder is never
+# guessed).
 BASE_DIRS = ("scripts",)
 # A worktree is another checkout (its own run checks it); installed packages and build output are not this
 # repository's docs.
@@ -90,13 +88,7 @@ def literal_pattern(folders):
 
 
 def main() -> int:
-    try:
-        scope = docscope.load(ROOT)
-    except docscope.ScopeError as error:
-        print(f"scope error  {error}")
-        print("FAILED")
-        return 1
-    literal_re = literal_pattern(BASE_DIRS + tuple(scope["literal_path_folders"]))
+    literal_re = literal_pattern(BASE_DIRS)
     failures = []
     seen = 0
     anchored = 0
