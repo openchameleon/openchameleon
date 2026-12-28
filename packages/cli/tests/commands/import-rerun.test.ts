@@ -598,6 +598,9 @@ describe('import: the exit rule and the advice', () => {
     for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN']) {
       expect(actionOf(code, 'a', facts)).toContain('This is a bug in the import')
     }
+    for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN', 'PAYLOAD_DIFFERS']) {
+      expect(actionOf(code, 'a', facts)).toMatch(/^if the old store was edited during this run/)
+    }
     for (const code of ['SEED_NOT_CARRIED', 'SPLITS_NOT_CARRIED']) {
       expect(leftOutAction(code, 'a', undefined, facts)).toContain('create it again by hand')
       expect(leftOutAction(code, 'a', undefined, facts)).not.toContain('stop the experiment')
