@@ -61,7 +61,7 @@ src/runtime/
    ▼
  read every <instance>.json, 8 at a time   (parseDocument: size cap, UTF-8, JSON, every rule, replay)
    │  store failure? ──► StartupError: STORE_ACCESS_DENIED | STORE_UNREACHABLE
-   │  document refused? ─► StartupError: UNKNOWN_FORMAT_VERSION (newer major) | INVALID_DOCUMENT
+   │  document refused? ─► StartupError: UNKNOWN_FORMAT_VERSION (another format) | INVALID_DOCUMENT
    ▼
  drop archived experiments, build the first snapshot
    │  no onExposure? ──► EXPOSURES_NOT_RECORDED (warn)
@@ -246,7 +246,7 @@ what each call may do; this class only moves documents between the store and tho
    │  adapter cannot compare-and-set? ──► StorageError CONDITIONAL_WRITES_UNSUPPORTED  (nothing read)
    ▼
  read <instance>.json from the store           (never the in-memory copy, which may be an interval old)
-   │  store failure / invalid or newer document ──► StorageError STORAGE_FAILED
+   │  store failure / invalid or other-format document ──► StorageError STORAGE_FAILED
    │  document already over maxDocumentBytes ──► DOCUMENT_TOO_LARGE (raise maxDocumentBytes)
    │  no document yet ──► an empty document and "create only if missing"
    │  { expectedVersion } given and it is not the version just read ("stale"): a refusal below
@@ -298,7 +298,7 @@ what each call may do; this class only moves documents between the store and tho
   cannot be read, with the codes `create` uses.
 - **Results.** Each write resolves to an `Experiment` built by `toExperiment`: the stored fields, the
   state and the five times found by replaying the history, the splits as the percentages the caller
-  gave, the overlays as stored. The salt is left out. `swapExperiment` resolves to `{ from, to }`;
+  gave, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
   `deleteExperiment` resolves to the experiment as it was.
 - **The time of a change** is the clock's `now` when the call starts applying, as ISO 8601 in UTC; the
   operator is recorded as given.
@@ -336,7 +336,7 @@ does not resolve.
    ├─ a live, servable experiment? ── no ─► id valid? ── no ─► log INVALID_ID
    │                                                    └──────► default, variation null, experiment null
    │ yes
-   ├─ assign(id, salt, algorithm version, split table)
+   ├─ assign(id, seed, algorithm version, split table)
    │     invalid ─► log INVALID_ID ─► default, nulls
    │     unassigned (no range holds the bucket) ─► default, nulls
    │     assigned to arm A ─► the one place an assignment is made
@@ -458,7 +458,7 @@ The event has eleven fields and nothing else (never the payload, the locale or a
   unitId: 'user-42',                  // the normalized id: 42 and '42' both give '42'
   revision: 1,                        // the experiment's revision the user saw
   configVersion: '9b74c9897bac...',   // SHA-256 of the instance document's bytes that decided it
-  algorithmVersion: 1,
+  algorithmVersion: 2,
   timestamp: '2026-11-26T00:00:01.234Z', // the injected clock, ISO 8601 UTC with milliseconds
   exposureKey: '["paywall","paywall-2026","slideshow","user-42"]',
 }
@@ -576,7 +576,7 @@ timers are `unref`ed, so a pending refresh never keeps a process alive.
 | `create`                    | no `storage`, a non-integer or non-positive `refreshIntervalMs` or `maxDocumentBytes`, or a `refreshIntervalMs` above 715,827,882 ms, or a `startup` that is not one of its two values | `TypeError` or `RangeError`                                                                                                                                                                                                            |
 | `create`                    | listing or a read answers `accessDenied`                                                                                                                                               | `StartupError` `STORE_ACCESS_DENIED` (resolves instead under `startup: 'serve-defaults'`)                                                                                                                                              |
 | `create`                    | listing or a read answers `unreachable` or `failed`, or the adapter throws                                                                                                             | `StartupError` `STORE_UNREACHABLE` (the throw is the `cause`) (resolves instead under `startup: 'serve-defaults'`)                                                                                                                     |
-| `create`                    | a document with a newer `formatVersion`                                                                                                                                                | `StartupError` `UNKNOWN_FORMAT_VERSION`, naming the instance                                                                                                                                                                           |
+| `create`                    | a document with another `formatVersion`                                                                                                                                                | `StartupError` `UNKNOWN_FORMAT_VERSION`, naming the instance                                                                                                                                                                           |
 | `create`                    | a document that is too large, not UTF-8, not JSON or breaks a rule                                                                                                                     | `StartupError` `INVALID_DOCUMENT`, naming the instance and the rule                                                                                                                                                                    |
 | `getInstance`               | a name that breaks the grammar                                                                                                                                                         | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
 | `getInstance`               | a default that is not plain JSON data (undefined, a function, a class instance)                                                                                                        | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
@@ -585,7 +585,7 @@ timers are `unref`ed, so a pending refresh never keeps a process alive.
 | refresh                     | store failure, refused document, bad payload                                                                                                                                           | nothing thrown: log lines and hooks above                                                                                                                                                                                              |
 | `manage` (static)           | no `storage`, a non-positive `maxDocumentBytes`                                                                                                                                        | `TypeError` or `RangeError`                                                                                                                                                                                                            |
 | `manage` (static)           | a name that breaks the grammar                                                                                                                                                         | `ValidationError` `INVALID_NAME`, before anything is read                                                                                                                                                                              |
-| `manage` (static)           | the store refuses or cannot be reached; a newer or invalid document                                                                                                                    | `StartupError` `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `UNKNOWN_FORMAT_VERSION`, `INVALID_DOCUMENT`                                                                                                                                |
+| `manage` (static)           | the store refuses or cannot be reached; an other-format or invalid document                                                                                                            | `StartupError` `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `UNKNOWN_FORMAT_VERSION`, `INVALID_DOCUMENT`                                                                                                                                |
 | `chameleon.manage`          | a name that breaks the grammar                                                                                                                                                         | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
 | a write                     | the adapter declares no compare-and-set                                                                                                                                                | `StorageError` `CONDITIONAL_WRITES_UNSUPPORTED`, nothing read or written                                                                                                                                                               |
 | a write                     | another write landed since the read (a lost compare-and-set)                                                                                                                           | `ConflictError` `CONFLICT`: read again and retry                                                                                                                                                                                       |
@@ -594,7 +594,7 @@ timers are `unref`ed, so a pending refresh never keeps a process alive.
 | a write                     | a payload fails the instance's shape or `validate` (a `getInstance` handle), or has a forbidden key or is not plain data                                                               | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | a write                     | the document would pass `maxDocumentBytes`, or the store answers `tooLarge`                                                                                                            | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
 | a write or a read           | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                                                    | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
-| a write or a read           | the store fails, the adapter throws, or the stored document is invalid or newer                                                                                                        | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
+| a write or a read           | the store fails, the adapter throws, or the stored document is invalid or of another format                                                                                            | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
 | `getAllArchivedExperiments` | the same read failures as a write                                                                                                                                                      | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
 | `readExperiments`           | the same read failures as a write                                                                                                                                                      | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
 | `getVariation`              | a `force` that names no servable experiment or variation, or is not well formed                                                                                                        | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
@@ -671,11 +671,11 @@ refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the 10th, `CONFIG_RECOVER
 - **`ON_EXPOSURE_FAILED` fields**: `errorName` (the type name when the thrown value is not an object
   with a string `name`) and `errorCode` (only a string `code`, cut at 64 characters).
 
-- **Management results**: an `Experiment` carries no salt; its `splits` are percentages (the stored
+- **Management results**: an `Experiment` carries no seed; its `splits` are percentages (the stored
   bucket counts divided by 100); `swapExperiment` resolves to `{ from, to }`; `deleteExperiment`
   resolves to the experiment as it was; an update that changes nothing resolves to the current state
   and writes nothing.
-- **An invalid or newer stored document on a management read** is `STORAGE_FAILED` with a message that
+- **An invalid or other-format stored document on a management read** is `STORAGE_FAILED` with a message that
   says why, because the error table has no code for it after startup; nothing is written over it.
 - **A document too large to read** is `DOCUMENT_TOO_LARGE` on a management read, as on a write. On
   a read the message says only to raise `maxDocumentBytes`: every call reads first, so deleting

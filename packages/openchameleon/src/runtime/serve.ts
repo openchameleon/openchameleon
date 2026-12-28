@@ -167,7 +167,7 @@ export function serve(
     return unassigned(context)
   }
   const result = assign(id, {
-    salt: live.experiment.salt,
+    seed: live.experiment.seed,
     algorithmVersion: live.experiment.algorithmVersion,
     table: live.table,
   })

@@ -1,4 +1,5 @@
 import { ALGORITHM_VERSION } from './assign.js'
+import { MAX_SEED, isSeed } from './bucket.js'
 import { InvalidSplitTableError, ValidationError } from './errors.js'
 import type { ValidationErrorCode } from './errors.js'
 import { freezeJson, stringifyJson } from './json.js'
@@ -13,7 +14,7 @@ export { HISTORY_CHANGES }
 export type { HistoryChange, HistoryEntry }
 
 /** The document format this library reads and writes. */
-export const FORMAT_VERSION = 1
+export const FORMAT_VERSION = 2
 
 /** The default `maxDocumentBytes`: 1 MiB. */
 export const DEFAULT_MAX_DOCUMENT_BYTES = 1_048_576
@@ -31,8 +32,8 @@ export interface StoredExperiment {
   readonly name: string
   readonly label?: string
   readonly unit: string
-  /** 32 lowercase hex characters. */
-  readonly salt: string
+  /** A whole number from 0 to 4,294,967,295: the hash seed of every assignment. */
+  readonly seed: number
   readonly algorithmVersion: number
   /** Bucket counts, one per arm with the control first, summing to 10,000. */
   readonly splits: readonly number[]
@@ -63,7 +64,7 @@ export type DocumentRule =
   | 'locale'
   | 'duplicateExperiment'
   | 'duplicateArm'
-  | 'salt'
+  | 'seed'
   | 'algorithmVersion'
   | 'splits'
   | 'history'
@@ -90,7 +91,6 @@ export interface DocumentOptions {
   readonly maxDocumentBytes?: number
 }
 
-const SALT_PATTERN = /^[0-9a-f]{32}$/
 const AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{3}Z$/
 
 /** True when `value` is `YYYY-MM-DDTHH:mm:ss.sssZ` and names a real calendar time. */
@@ -244,8 +244,8 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
   if (!isNonEmptyText(exp.unit)) {
     refuse('unit', `${path}.unit`, 'must be non-empty text with no control characters')
   }
-  if (typeof exp.salt !== 'string' || !SALT_PATTERN.test(exp.salt)) {
-    refuse('salt', `${path}.salt`, 'must be 32 lowercase hex characters')
+  if (!isSeed(exp.seed)) {
+    refuse('seed', `${path}.seed`, `must be a whole number from 0 to ${MAX_SEED}`)
   }
   if (exp.algorithmVersion !== ALGORITHM_VERSION) {
     refuse(
@@ -285,7 +285,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
     name: string
     label?: string
     unit: string
-    salt: string
+    seed: number
     algorithmVersion: number
     splits: readonly number[]
     control: StoredArm
@@ -295,7 +295,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
   } = {
     name: exp.name,
     unit: exp.unit,
-    salt: exp.salt,
+    seed: exp.seed,
     algorithmVersion: ALGORITHM_VERSION,
     splits: Object.freeze([...(splits as readonly number[])]),
     control,
@@ -307,24 +307,29 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
   return Object.freeze(out)
 }
 
+/** Why a format other than this library's is refused, or `null` when the format is this one. */
+function otherFormat(version: number): string | null {
+  if (version > FORMAT_VERSION) return 'is newer than this library reads: upgrade openchameleon'
+  if (version < FORMAT_VERSION) {
+    return "is older than this library reads: an earlier release wrote the document, so move it out of the store's folder and keep it, and create its experiments again (or import them again if they came from aws-chameleon)"
+  }
+  return null
+}
+
 /**
- * Check a value against every rule of document format 1 that needs no replay of the history, and
+ * Check a value against every rule of document format 2 that needs no replay of the history, and
  * return the frozen document it describes. Fields the format does not know are dropped. Never
  * throws for bad input.
  */
 export function validateDocument(raw: unknown): ParseResult {
-  // A newer format is reported as newer even when the rest of it breaks this format's rules, so the
-  // caller can tell "upgrade the library" from "this document is broken".
+  // Another format is reported as such even when the rest of it breaks this format's rules, so the
+  // caller can tell "another release wrote this" from "this document is broken".
   if (typeof raw === 'object' && raw !== null && Object.hasOwn(raw, 'formatVersion')) {
     const version = (raw as { readonly formatVersion?: unknown }).formatVersion
-    if (typeof version === 'number' && Number.isSafeInteger(version) && version > FORMAT_VERSION) {
-      return {
-        ok: false,
-        problem: {
-          rule: 'formatVersion',
-          path: 'formatVersion',
-          message: `is newer than the format this library reads (${FORMAT_VERSION})`,
-        },
+    if (typeof version === 'number' && Number.isSafeInteger(version) && version >= 1) {
+      const message = otherFormat(version)
+      if (message !== null) {
+        return { ok: false, problem: { rule: 'formatVersion', path: 'formatVersion', message } }
       }
     }
   }
@@ -348,13 +353,6 @@ export function validateDocument(raw: unknown): ParseResult {
     const version = doc.formatVersion
     if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) {
       refuse('structure', 'formatVersion', 'must be a positive integer')
-    }
-    if (version > FORMAT_VERSION) {
-      refuse(
-        'formatVersion',
-        'formatVersion',
-        `is newer than the format this library reads (${FORMAT_VERSION})`,
-      )
     }
     const names = new Set<string>()
     const experiments = array(doc.experiments, 'experiments').map((raw, i) => {
@@ -458,7 +456,7 @@ function refusedWrite(found: DocumentProblem): Error {
   const where = found.path === '' ? '' : ` at ${found.path}`
   const text = `the document was not written: ${found.message}${where}`
   const code = REFUSAL_CODES[found.rule]
-  // A rule with no caller-facing code (a salt, a version, a history entry, the shape) can only be
+  // A rule with no caller-facing code (a seed, a version, a history entry, the shape) can only be
   // broken by a defect in the library's own code, never by a caller's input.
   return code === undefined ? new RangeError(text) : new ValidationError(code, text)
 }
@@ -522,7 +520,7 @@ function orderedDocument(document: StoredDocument): JsonValue {
       const out: { [key: string]: JsonValue } = { name: exp.name }
       if (exp.label !== undefined) out.label = exp.label
       out.unit = exp.unit
-      out.salt = exp.salt
+      out.seed = exp.seed
       out.algorithmVersion = exp.algorithmVersion
       out.splits = [...exp.splits]
       out.control = orderedArm(exp.control)

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import type { StoredArm, StoredDocument, StoredExperiment } from '../core/document.js'
 import { serializeDocument } from '../core/document.js'
 import { ConflictError, StartupError, StorageError, ValidationError } from '../core/errors.js'
@@ -54,8 +54,8 @@ export interface ManagementContext {
   readonly maxDocumentBytes: number
   /** The time of a change; only `now` is used, so no timer is ever started. */
   readonly clock?: Pick<Clock, 'now'>
-  /** Draws an experiment's salt: 32 lowercase hex characters. */
-  readonly salt?: () => string
+  /** Draws an experiment's seed: a whole number from 0 to 4,294,967,295. */
+  readonly seed?: () => number
   /** Payloads written are checked with this, when the instance has a default or a `validate`. */
   readonly check?: PayloadCheck
   /** The draft, live and stopped experiments the handle's owner holds in memory. */
@@ -72,13 +72,15 @@ export interface ManagementContext {
   readonly observed?: (copy: StoredCopy, wrote: boolean, order: number) => void
 }
 
-/** What tests, and only tests, inject: the clock behind each change's time and the salt source. */
+/** What tests, and only tests, inject: the clock behind each change's time and the seed source. */
 export interface ManagementDeps {
   readonly clock?: Pick<Clock, 'now'>
-  readonly salt?: () => string
+  readonly seed?: () => number
 }
 
-const randomSalt = (): string => randomBytes(16).toString('hex')
+// Every value equally likely. A seed is never derived from another one: some pairs of seeds one bit
+// apart put short ids in measurably linked buckets.
+const randomSeed = (): number => randomInt(0, 2 ** 32)
 
 function storageFailed(message: string, cause?: unknown): StorageError {
   return new StorageError('STORAGE_FAILED', message, cause === undefined ? undefined : { cause })
@@ -111,7 +113,7 @@ export class Management<T> implements ManagementHandle<T> {
     spec: ExperimentSpec,
     control: ArmInput<T>,
     variations: readonly ArmInput<T>[],
-    splits: readonly number[],
+    splits: readonly number[] | undefined,
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>> {
     return this.#change(options, (document, meta) => {
@@ -122,7 +124,7 @@ export class Management<T> implements ManagementHandle<T> {
           ...(spec.label === undefined ? {} : { label: spec.label }),
           ...(spec.unit === undefined ? {} : { unit: spec.unit }),
           ...(options?.continueFrom === undefined
-            ? { salt: (this.#context.salt ?? randomSalt)() }
+            ? { seed: (this.#context.seed ?? randomSeed)() }
             : { continueFrom: options.continueFrom }),
           control: control as StoredArm,
           variations: variations as readonly StoredArm[],
@@ -288,7 +290,7 @@ export class Management<T> implements ManagementHandle<T> {
         }
         throw storageFailed(
           read.problem.rule === 'formatVersion'
-            ? 'the stored document has a format version newer than this library reads: upgrade openchameleon'
+            ? `the stored document has a format version that ${read.problem.message}`
             : `the stored document is invalid and cannot be changed: ${read.problem.message}`,
         )
       case 'failed':
@@ -404,7 +406,7 @@ export async function openManagement(
       throw first.problem.rule === 'formatVersion'
         ? startupError(
             'UNKNOWN_FORMAT_VERSION',
-            `the document of instance '${name}' has a format version newer than this library reads: upgrade openchameleon`,
+            `the document of instance '${name}' has a format version that ${first.problem.message}`,
           )
         : startupError(
             'INVALID_DOCUMENT',
@@ -426,7 +428,7 @@ export async function openManagement(
     adapter,
     maxDocumentBytes,
     ...(deps.clock === undefined ? {} : { clock: deps.clock }),
-    ...(deps.salt === undefined ? {} : { salt: deps.salt }),
+    ...(deps.seed === undefined ? {} : { seed: deps.seed }),
     held: () => held,
     readOrder: () => ++readOrder,
     observed: (copy, wrote, order) => {

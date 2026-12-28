@@ -196,7 +196,7 @@ describe('the first pass under serve-defaults is bounded at 5 seconds', () => {
 
 describe('startup: serve-defaults, invalid documents and options', () => {
   it('still rejects for a document that is invalid or newer: the store answered, so this is not an outage', async () => {
-    const newer = bytesOf('{"formatVersion":2,"experiments":[]}')
+    const newer = bytesOf('{"formatVersion":3,"experiments":[]}')
     const broken = bytesOf('{not json')
     const codes: string[] = []
     for (const bytes of [newer, broken]) {

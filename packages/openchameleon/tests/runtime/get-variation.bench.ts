@@ -10,7 +10,7 @@ const stored = activateExperiment(
     EMPTY_DOCUMENT,
     {
       name: 'paywall-2026',
-      salt: '9f86d081884c7d659a2feaa0c55ad015',
+      seed: 2903771455,
       control: arm('control', defaults, { 'es-MX': { layout: 'clasico' } }),
       variations: [
         arm(

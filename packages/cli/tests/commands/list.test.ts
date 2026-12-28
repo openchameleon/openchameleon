@@ -168,8 +168,15 @@ describe('list prints a stored label and a failing row without raw controls', ()
       live: null,
       error: { code: 'X', message: 'm'.repeat(500) },
     })
-    expect(line.length).toBeLessThan(200)
+    expect(line.length).toBeLessThan(340)
     expect(line.endsWith('\u2026')).toBe(true)
+  })
+
+  it('the advice for a document of an earlier release is printed whole', async () => {
+    h.fake.seed('old.json', new TextEncoder().encode('{"formatVersion":1,"experiments":[]}'))
+    const out = await h.run('list')
+    expect(out.code).toBe(4)
+    expect(out.stdout).toMatch(/keep it, and create its experiments again .*aws-chameleon\)\n/)
   })
 })
 
@@ -177,7 +184,7 @@ describe('list keeps its table to its columns when a row fails', () => {
   it('prints the code in the table and the message beneath it', async () => {
     await seed('good', { name: 'live-experiment', label: 'A label' })
     h.fake.seed('bad.json', new TextEncoder().encode('nonsense'))
-    h.fake.seed('worse.json', new TextEncoder().encode('{"formatVersion":1,"experiments":"no"}'))
+    h.fake.seed('worse.json', new TextEncoder().encode('{"formatVersion":2,"experiments":"no"}'))
     const out = await h.run('list')
     expect(out.code).toBe(4)
     const [header, ...rows] = out.stdout.split('\n')

@@ -261,7 +261,7 @@ export class Runtime implements Chameleon {
       throw problem.rule === 'formatVersion'
         ? startupError(
             'UNKNOWN_FORMAT_VERSION',
-            `the document of instance '${first.name}' has a format version newer than this library reads: upgrade openchameleon`,
+            `the document of instance '${first.name}' has a format version that ${problem.message}`,
           )
         : startupError(
             'INVALID_DOCUMENT',

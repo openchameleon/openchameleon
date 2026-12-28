@@ -66,7 +66,7 @@ src/
   prints every row, then exits with the most severe code of the failing rows: the highest, so 4
   (store unusable) beats 3, 2 and 1. The table keeps its three columns: a failing row shows
   `! CODE` in the second column, and a block headed `could not be read:` beneath the table gives each
-  message, cut at 160 characters. A listing answer that is not a listing (a 200 page from a wrong
+  message, cut at 320 characters. A listing answer that is not a listing (a 200 page from a wrong
   endpoint) is the S3 adapter's `failed`: exit 4, no table.
 - **`show <instance> [experiment]`**: refuses a bad `--state` (`UsageError`, before any read) and a name given with a filter, then refuses a bad name (`INVALID_NAME`), reads the document once through `pin()`
   and opens the handle on that copy (which maps every store and document problem to a
@@ -81,7 +81,7 @@ src/
   bytes and cuts the document's `experiments` list to the names that matched; without either it is
   the document untouched.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
-  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms, splits and unit is
+  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms and unit, and a stand-in split, is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
   the one thing it cannot know, and the result says so. No config file, no real store.
 

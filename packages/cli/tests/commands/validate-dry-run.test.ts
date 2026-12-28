@@ -19,7 +19,7 @@ vi.mock('@/scratch-store.js', async (importOriginal) => {
 interface Stored {
   experiments: {
     name: string
-    salt: string
+    seed: number
     continueFrom?: string
     control: { name: string }
     variations: { name: string }[]
@@ -52,7 +52,7 @@ describe('validate runs the library on a throwaway store', () => {
     expect(experiments[0]?.continueFrom).toBeUndefined()
   })
 
-  it('with continueFrom, first makes the earlier experiment with the same arm names and splits, then continues it', async () => {
+  it('with continueFrom, first makes the earlier experiment with the same arm names, then continues it', async () => {
     await h.write(
       'e.json',
       experimentFile({
@@ -62,7 +62,7 @@ describe('validate runs the library on a throwaway store', () => {
           { name: 'second', data: { a: 2 }, locales: { es: { a: 2 } } },
           { name: 'third', data: { a: 3 }, locales: { es: { a: 3 } } },
         ],
-        splits: [50, 30, 20],
+        splits: undefined,
       }),
     )
     const out = await h.run('validate', 'e.json')
@@ -70,16 +70,16 @@ describe('validate runs the library on a throwaway store', () => {
     const { experiments } = await dryRunDocument()
     expect(experiments.map((e) => e.name)).toEqual(['paywall-2025', 'paywall-2026'])
     const [earlier, later] = experiments
-    // The arm names and the splits of the earlier experiment are the file's, so the library's
-    // CONTINUE_FROM_MISMATCH check passes for the real reason, and the later one carries on its salt.
+    // The arm names of the earlier experiment are the file's, so the library's CONTINUE_FROM_MISMATCH
+    // check passes for the real reason. Its split is a stand-in, which the later one carries on with its seed.
     for (const experiment of [earlier, later]) {
       expect([
         experiment?.control.name,
         ...(experiment?.variations ?? []).map((v) => v.name),
       ]).toEqual(['control', 'second', 'third'])
-      expect(experiment?.splits).toEqual([5000, 3000, 2000])
+      expect(experiment?.splits).toEqual([10000, 0, 0])
     }
     expect(later?.continueFrom).toBe('paywall-2025')
-    expect(later?.salt).toBe(earlier?.salt)
+    expect(later?.seed).toBe(earlier?.seed)
   })
 })

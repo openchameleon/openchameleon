@@ -95,6 +95,14 @@ export function percentagesToCounts(percentages: readonly number[]): number[] {
 }
 
 /**
+ * Bucket counts as the percentages a result shows: `count / 100`, exact, and not whole when the
+ * counts are finer than percentages (5001 is 50.01).
+ */
+export function countsToPercentages(counts: readonly number[]): number[] {
+  return counts.map((count) => count / BUCKETS_PER_PERCENT)
+}
+
+/**
  * Validate stored bucket counts: one non-negative safe integer per arm, at least two arms, summing
  * to exactly `N_BUCKETS`. Throws `InvalidSplitTableError` otherwise.
  */

@@ -5,30 +5,30 @@ import { bucketFor } from '@/core/bucket.js'
 import { N_BUCKETS, countsToRanges } from '@/core/splits.js'
 import { CRITICAL_001, armCounts, goodnessOfFit, independence } from '../helpers/chi-square.js'
 
-const SALT_A = '0123456789abcdef0123456789abcdef'
-const SALT_B = 'fedcba9876543210fedcba9876543210'
+const SEED_A = 17
+const SEED_B = 2903771455
 
 const experiment = (
-  salt: string,
+  seed: number,
   counts: readonly number[],
   variations: readonly string[] = ['control', 'a', 'b'],
 ): AssignableExperiment => ({
-  salt,
-  algorithmVersion: 1,
+  seed,
+  algorithmVersion: 2,
   table: countsToRanges(variations.slice(0, counts.length), counts),
 })
 
-const HALF = experiment(SALT_A, [5000, 5000])
+const HALF = experiment(SEED_A, [5000, 5000])
 const IDS = 100_000
 const ids = Array.from({ length: IDS }, (_, i) => `user-${i}`)
 
 describe('assign: invariants', () => {
-  it('I1: the same id, salt and table give the same result on every call', () => {
+  it('I1: the same id, seed and table give the same result on every call', () => {
     const first = assign('user-42', HALF)
     for (let i = 0; i < 50; i += 1) expect(assign('user-42', HALF)).toEqual(first)
-    // The worked example in the core README: "user-42" lands in bucket 3694, the control's half.
-    expect(first).toEqual({ kind: 'assigned', variation: 'control', bucket: 3694 })
-    expect(bucketFor(SALT_A, 'user-42')).toBe(3694)
+    // The worked example in the core README: "alice" lands in bucket 8092 under seed 17.
+    expect(assign('alice', HALF)).toEqual({ kind: 'assigned', variation: 'a', bucket: 8092 })
+    expect(bucketFor(SEED_A, 'alice')).toBe(8092)
     // A numeric id and its decimal string are one id.
     expect(assign(123, HALF)).toEqual(assign('123', HALF))
   })
@@ -43,17 +43,17 @@ describe('assign: invariants', () => {
     expect(results[0]).toEqual(results[1])
     expect(JSON.stringify(frozen)).toBe(before)
     // An equal experiment built separately gives the same answer: no hidden state is consulted.
-    expect(assign('u', experiment(SALT_A, [5000, 5000]))).toEqual(results[0])
+    expect(assign('u', experiment(SEED_A, [5000, 5000]))).toEqual(results[0])
   })
 
-  it('I3: the salt is the experiment’s own and decides the bucket; assign never draws one', () => {
+  it('I3: the seed is the experiment’s own and decides the bucket; assign never draws one', () => {
     const buckets = new Set<number>()
     for (const id of ids.slice(0, 200)) {
       const a = assign(id, HALF)
-      const b = assign(id, experiment(SALT_B, [5000, 5000]))
+      const b = assign(id, experiment(SEED_B, [5000, 5000]))
       if (a.kind === 'assigned' && b.kind === 'assigned') {
-        expect(a.bucket).toBe(bucketFor(SALT_A, id))
-        expect(b.bucket).toBe(bucketFor(SALT_B, id))
+        expect(a.bucket).toBe(bucketFor(SEED_A, id))
+        expect(b.bucket).toBe(bucketFor(SEED_B, id))
         buckets.add(a.bucket - b.bucket)
       }
     }
@@ -76,7 +76,7 @@ describe('assign: invariants', () => {
       ],
     ]
     for (const [counts, arms] of cases) {
-      const observed = armCounts(experiment(SALT_A, counts, arms), arms, ids)
+      const observed = armCounts(experiment(SEED_A, counts, arms), arms, ids)
       const statistic = goodnessOfFit(observed, counts)
       expect(statistic, `counts ${counts.join('/')}: ${observed.join(',')}`).toBeLessThan(
         CRITICAL_001[arms.length - 1] as number,
@@ -96,17 +96,17 @@ describe('assign: invariants', () => {
     expect(goodnessOfFit(counts, [5000, 5000])).toBeLessThan(CRITICAL_001[1] as number)
   })
 
-  it('I5: two experiments with different salts choose arms independently (2x2 and 3x3)', () => {
+  it('I5: two experiments with different seeds choose arms independently (2x2 and 3x3)', () => {
     const two = independence(
-      experiment(SALT_A, [5000, 5000]),
-      experiment(SALT_B, [5000, 5000]),
+      experiment(SEED_A, [5000, 5000]),
+      experiment(SEED_B, [5000, 5000]),
       ['control', 'a'],
       ids,
     )
     expect(two.statistic).toBeLessThan(CRITICAL_001[two.df] as number)
     const three = independence(
-      experiment(SALT_A, [3300, 3300, 3400]),
-      experiment(SALT_B, [3300, 3300, 3400]),
+      experiment(SEED_A, [3300, 3300, 3400]),
+      experiment(SEED_B, [3300, 3300, 3400]),
       ['control', 'a', 'b'],
       ids,
     )
@@ -116,8 +116,8 @@ describe('assign: invariants', () => {
   it('I6: a bucket no range holds is unassigned, never the control', () => {
     // Built directly: stored counts cannot express a gap in this version.
     const gap: AssignableExperiment = {
-      salt: SALT_A,
-      algorithmVersion: 1,
+      seed: SEED_A,
+      algorithmVersion: 2,
       table: [
         { variation: 'control', start: 0, end: 2500 },
         { variation: 'a', start: 7500, end: N_BUCKETS },
@@ -158,11 +158,17 @@ describe('assign: bad input', () => {
     }
   })
 
-  it('refuses an algorithm version other than 1', () => {
-    expect(ALGORITHM_VERSION).toBe(1)
-    for (const version of [0, 2, 1.5, NaN]) {
+  it('refuses an algorithm version other than 2', () => {
+    expect(ALGORITHM_VERSION).toBe(2)
+    for (const version of [0, 1, 3, 2.5, NaN]) {
       expect(() => assign('user-1', { ...HALF, algorithmVersion: version })).toThrow(RangeError)
     }
+  })
+
+  it('splits 5001/4999 to the bucket: "user-6565" (bucket 5000) is control, 50/50 is not', () => {
+    const at = (counts: number[]) => assign('user-6565', experiment(SEED_A, counts))
+    expect(at([5001, 4999])).toEqual({ kind: 'assigned', variation: 'control', bucket: 5000 })
+    expect(at([5000, 5000])).toEqual({ kind: 'assigned', variation: 'a', bucket: 5000 })
   })
 
   it('places the arm boundaries exactly: bucket 4999 is control, 5000 is the second arm', () => {

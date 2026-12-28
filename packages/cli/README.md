@@ -122,8 +122,8 @@ paywall     paywall-2026     Paywall test, 2026
 ```
 
 `list` lists the bucket once, then reads each instance's document. A `-` means the instance has no
-live experiment. A document that cannot be used (invalid, or in a newer format than this version
-reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 160
+live experiment. A document that cannot be used (invalid, or in another format version than this one
+reads) is shown as `! CODE` in the table, its message is printed beneath the table (cut at 320
 characters), the other instances are still listed, and the exit code is the most severe of the
 failing rows: the highest, so 4 (store unusable) beats 3, 2 and 1.
 
@@ -242,18 +242,19 @@ memory, so it applies exactly the rules `create` applies and writes nothing anyw
       "locales": { "es": { "layout": "presentación" } }
     }
   ],
-  "splits": [50, 50],
   "continueFrom": "paywall-2025"
 }
 ```
 
-`name`, `control`, `variations` and `splits` are required; `label`, `unit` and `continueFrom` are
-optional. Each arm is `{ "name", "data", "locales"? }`. `splits` are whole-number percentages,
-control first, adding up to 100. A field it does not know is refused.
+`name`, `control` and `variations` are required; `label`, `unit` and `continueFrom` are optional. Each
+arm is `{ "name", "data", "locales"? }`. `splits` are whole-number percentages, control first, adding
+up to 100, and are required unless the file has `continueFrom`. A file with `continueFrom` leaves them
+out: the split is copied from the earlier experiment, and giving both is refused
+(`CONTINUE_FROM_MISMATCH`). A field it does not know is refused.
 
 Two things it cannot check, and says so on every run: a payload's shape (the default or the
 `validate` function lives in your app's code, which the CLI does not have), and, when the file has
-`continueFrom`, that the arm names, splits and unit match the earlier experiment (that experiment lives in
+`continueFrom`, that the arm names and unit match the earlier experiment (that experiment lives in
 an instance `validate` is not given; `create` compares them there). A file you write in YAML can be
 converted first: `yq -o json experiment.yml > experiment.json`.
 
@@ -488,7 +489,7 @@ have is noted, to catch a typo.
 | `createdAt`, `activatedDeactivatedAtMap`, `archivedUnarchivedAtMap`                            | the experiment's history, with the old times ([below](#state-and-history))                                                                                                                                   |
 | in `index.json`, `activeExperiment`; in `archive.json`; neither                                | live (arrives stopped), archived, or draft or stopped by whether it was ever activated                                                                                                                       |
 | `template`, `skipTemplateValidation`                                                           | not imported: the default comes from `--defaults`                                                                                                                                                            |
-| `hashSeed`                                                                                     | not imported: each experiment draws a salt of its own, so users are drawn fresh when it is activated                                                                                                         |
+| `hashSeed`                                                                                     | not imported: each experiment draws a seed of its own, so users are drawn fresh when it is activated                                                                                                         |
 | `variationsMap`, `translatedVariationsMap`, the variation files, the bucket's own `index.json` | not read: they repeat what the index holds, and the old library served from the index                                                                                                                        |
 
 **Names.** A name that is not a valid key (1 to 64 characters of lowercase letters, digits, `_` and `-`,

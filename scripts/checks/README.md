@@ -69,8 +69,8 @@ Asserts, over every Markdown file in the repository:
 Plus a scope assertion: if it reads fewer files than it should, it fails, because a checker that
 silently reads nothing is worse than none.
 
-Example: a link to `03-assignment.md` with the anchor `#salt-lifecycle` passes, because that
-file has a heading "Salt lifecycle"; the anchor `#salt-life-cycle` fails with `broken anchor`.
+Example: a link to `03-assignment.md` with the anchor `#seed-lifecycle` passes, because that
+file has a heading "Seed lifecycle"; the anchor `#seed-life-cycle` fails with `broken anchor`.
 
 ## readmes.py
 

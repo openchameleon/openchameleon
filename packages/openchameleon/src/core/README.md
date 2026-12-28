@@ -21,7 +21,7 @@ Status: built; living.
 - [What it holds today](#what-it-holds-today)
 - [Conformance vectors](#conformance-vectors)
 - [Split tables](#split-tables)
-- [The hash and the key](#the-hash-and-the-key)
+- [The hash and the seed](#the-hash-and-the-seed)
 - [assign](#assign)
 - [The document](#the-document)
 - [The lifecycle](#the-lifecycle)
@@ -36,11 +36,11 @@ src/core/
 ├── splits.ts   N_BUCKETS, percentagesToCounts, assertValidCounts, countsToRanges,
 │               resolveVariation, assertValidSplitTable
 ├── hash.ts     murmur3_32: MurmurHash3 x86 32-bit over bytes
-├── bucket.ts   normalizeId, assignmentKey, bucketFor: from an id and a salt to a bucket
+├── bucket.ts   normalizeId, bucketFor: from an id and a seed to a bucket
 ├── assign.ts   assign: from an id and an experiment to an arm, unassigned or invalid
 ├── names.ts    the name grammar, label and locale-tag checks
 ├── json.ts     freezeJson and stringifyJson: iterative checked copy and compact writer for JSON
-├── document.ts document format 1: parseDocument, serializeDocument, the document types
+├── document.ts document format 2: parseDocument, serializeDocument, the document types
 ├── history.ts  the history entries, the transition table, replayHistory, replayDocument
 ├── lifecycle.ts the changes: createExperiment, activateExperiment, updateExperiment, ...
 ├── shape.ts    matchesShape: does a payload have the shape of the instance's default
@@ -110,39 +110,37 @@ rule, never a replacement table:
 
 An invalid table is never replaced with an equal split or anything else.
 
-## The hash and the key
+## The hash and the seed
 
 An id becomes a bucket in four steps. Nothing is random and nothing is read from the outside, so the
-same salt and id give the same bucket in every process, on every machine, forever.
+same seed and id give the same bucket in every process, on every machine, forever.
 
 ```
- id (string or number)                      salt (32 lowercase hex characters)
+ id (string or number)                      seed (0 to 4,294,967,295)
         │                                          │
         ▼  normalizeId                             │
  the exact string to hash,                         │
  or a refusal (nothing is thrown)                  │
         │                                          │
         └──────────────┬───────────────────────────┘
-                       ▼  assignmentKey
-                key = salt + ":" + id
-                       │
-                       ▼  UTF-8 bytes, then murmur3_32 (seed 0)
+                       ▼  murmur3_32(UTF-8 bytes of the id, seed)
                 digest, an unsigned 32-bit integer
                        │
-                       ▼  digest % 10,000
+                       ▼  floor(digest × 10,000 / 2^32)
                 bucket in [0, 10000)
 ```
 
-Worked example (derived: computed by this code, not copied from anywhere). Salt
-`0123456789abcdef0123456789abcdef`:
+Worked example (derived: computed by this code). Seed 2903771455:
 
-| id          | key                                        | digest (unsigned)         | bucket |
-| ----------- | ------------------------------------------ | ------------------------- | ------ |
-| `"user-42"` | `0123456789abcdef0123456789abcdef:user-42` | 982143694 (`0x3a8a52ce`)  | 3694   |
-| `123`       | `0123456789abcdef0123456789abcdef:123`     | 2212750634 (`0x83e3e52a`) | 634    |
+| id          | digest (unsigned)         | bucket |
+| ----------- | ------------------------- | ------ |
+| `"user-42"` | 2128225779 (`0x7eda25f3`) | 4955   |
+| `123`       | 2046922256 (`0x7a018e10`) | 4765   |
 
-The second digest is above 2^31: it is read as unsigned, never as a negative number. The number
-`123` and the string `"123"` are the same id and land in the same bucket.
+A digest of 2^31 or more is read as unsigned, never as a negative number. The number `123` and the
+string `"123"` are the same id and land in the same bucket. The product `digest × 10,000` is below
+2^46, so double precision holds it exactly and the result is that of `(digest × 10000) >> 32` in
+64-bit integers.
 
 ### What counts as an id
 
@@ -161,12 +159,18 @@ the request path is refused quietly and the caller decides what to serve and log
   fine.
 - An id longer than 256 UTF-8 bytes (not characters) is refused (`TOO_LONG`).
 
-### The salt
+### The seed
 
-`assignmentKey` and `bucketFor` require the salt to be exactly 32 lowercase hex characters and throw a
-`RangeError` otherwise. The library generates salts and checks them when it reads a document, so a bad
-one reaching the hash is a bug in the library, not something a caller handles. The salt never
-contains a colon, so the key can be split in only one way even when the id contains one.
+`bucketFor` requires the seed to be a whole number from 0 to 4,294,967,295 (`-0` is not one) and
+throws a `RangeError` otherwise; `isSeed` is that check, shared with the document reader. The library
+draws seeds and checks them when it reads a document, so a bad one reaching the hash is a bug in the
+library, not something a caller handles.
+
+A seed must be random and is never counted or derived from another: some pairs of seeds one bit apart
+give assignments that are measurably linked on short ids (3 of the 32 pairs around one seed, in a
+ten-by-ten table of buckets over a million ids; none of 32 random pairs), so a sequence of seeds could
+tie experiments together. The [assignment specification](../../../../guide/assignment.md#the-seed)
+has the measurement.
 
 ### Checked against
 
@@ -180,11 +184,11 @@ against SMHasher's verification value for the x86 32-bit function, `0xB0F57EE3`.
 the public call is `getVariation`.
 
 ```
- id (unknown)                          experiment { salt, algorithmVersion, table }
+ id (unknown)                          experiment { seed, algorithmVersion, table }
    │
    ▼ normalizeId ── refused ──► { kind: 'invalid', reason }
    │ ok
-   ▼ bucketFor(salt, id)  =  murmur3_32(salt + ":" + id) % 10,000
+   ▼ bucketFor(seed, id)  =  floor(murmur3_32(id, seed) × 10,000 / 2^32)
    │
    ▼ resolveVariation(table, bucket)   first range containing the bucket
    ├── a range ───► { kind: 'assigned', variation, bucket }
@@ -192,17 +196,17 @@ the public call is `getVariation`.
 ```
 
 - `table` is the experiment's stored counts turned into ranges once, with `countsToRanges`, so a call
-  allocates nothing beyond its result. `algorithmVersion` must be 1; any other value throws a
-  `RangeError`, as does a malformed salt (a stored document with either is refused when it is read,
+  allocates nothing beyond its result. `algorithmVersion` must be 2; any other value throws a
+  `RangeError`, as does a bad seed (a stored document with either is refused when it is read,
   so reaching `assign` with one is a bug in the library).
 - A bad id never throws: it returns `invalid` with the reason `normalizeId` gave.
 - `unassigned` cannot happen with stored counts, which cover every bucket; it is reachable with a
   table that has a gap, and it is a result of its own, never folded into the control.
-- The salt is the experiment's own. `assign` never draws one.
+- The seed is the experiment's own. `assign` never draws one.
 
-Worked example (derived: computed by this code). Salt `0123456789abcdef0123456789abcdef`, counts
-`[5000, 5000]` (control, then `treatment`): `assign('user-42', …)` gives bucket 3694, so
-`{ kind: 'assigned', variation: 'control', bucket: 3694 }`; `assign('', …)` gives
+Worked example (derived: computed by this code). Seed 2903771455, counts
+`[5000, 5000]` (control, then `treatment`): `assign('user-42', …)` gives bucket 4955, so
+`{ kind: 'assigned', variation: 'control', bucket: 4955 }`; `assign('', …)` gives
 `{ kind: 'invalid', reason: 'EMPTY' }`.
 
 ### Uniformity and independence
@@ -212,18 +216,18 @@ result never varies between runs.
 
 | Guarantee                                        | Test                              | Critical value | Measured |
 | ------------------------------------------------ | --------------------------------- | -------------- | -------- |
-| each arm gets its split's share (50/50)          | goodness of fit                   | 10.828 (1 df)  | 0.034    |
-| each arm gets its split's share (33/33/34)       | goodness of fit                   | 13.816 (2 df)  | 0.947    |
-| each arm gets its split's share (10/90)          | goodness of fit                   | 10.828 (1 df)  | 0.009    |
-| two salts choose arms independently (two arms)   | independence over the paired arms | 10.828 (1 df)  | 0.512    |
-| two salts choose arms independently (three arms) | independence over the paired arms | 18.467 (4 df)  | 1.916    |
+| each arm gets its split's share (50/50)          | goodness of fit                   | 10.828 (1 df)  | 2.266    |
+| each arm gets its split's share (33/33/34)       | goodness of fit                   | 13.816 (2 df)  | 1.289    |
+| each arm gets its split's share (10/90)          | goodness of fit                   | 10.828 (1 df)  | 0.100    |
+| two seeds choose arms independently (two arms)   | independence over the paired arms | 10.828 (1 df)  | 3.546    |
+| two seeds choose arms independently (three arms) | independence over the paired arms | 18.467 (4 df)  | 3.545    |
 
-An experiment that reused another's salt would put every id in the same arm of both (statistic
+An experiment that reused another's seed would put every id in the same arm of both (statistic
 100,000), which is why each experiment draws its own.
 
 ## The document
 
-`document.ts` reads and writes one instance's stored document (format 1). It is pure: bytes in,
+`document.ts` reads and writes one instance's stored document (format 2). It is pure: bytes in,
 a frozen document or a problem out, and the other way round. Reading and writing the store, and the
 `configVersion` hash, live outside the core (see `../storage/README.md`).
 
@@ -236,7 +240,7 @@ a frozen document or a problem out, and the other way round. Reading and writing
  3. JSON.parse ──────────────────────────────────► problem: json
  4. freezeJson: explicit-stack copy into frozen, prototype-less objects
       forbidden key (__proto__, constructor, prototype) at any depth ─► problem: forbiddenKey
- 5. validate every field of format 1, then replay the histories (below) ──► problem: <the rule>, path
+ 5. validate every field of format 2, then replay the histories (below) ──► problem: <the rule>, path
    ▼
  { ok: true, document }   deep-frozen; unknown fields dropped
 
@@ -264,7 +268,7 @@ and to the refresh log line later; those are later items.
 | `encoding`            | the bytes are not valid UTF-8                                                                                                                                                                                                                                                                                           | not reachable             |
 | `json`                | the text is not JSON (a byte order mark and trailing text included), or a value is not plain JSON data                                                                                                                                                                                                                  | `INVALID_PAYLOAD`         |
 | `forbiddenKey`        | `__proto__`, `constructor` or `prototype` is a key anywhere: documents, payloads, overlays, unknown fields, JSON-escaped spellings included                                                                                                                                                                             | `INVALID_PAYLOAD`         |
-| `formatVersion`       | `formatVersion` is above 1                                                                                                                                                                                                                                                                                              | not reachable             |
+| `formatVersion`       | `formatVersion` is not 2: newer, or written by an earlier release                                                                                                                                                                                                                                                       | not reachable             |
 | `structure`           | an object, array or required field has the wrong type or is missing; `formatVersion` is not a positive integer                                                                                                                                                                                                          | `RangeError`              |
 | `name`                | an experiment name, a variation name (control included) or `continueFrom` does not match `^[a-z0-9][a-z0-9_-]{0,63}$`                                                                                                                                                                                                   | `INVALID_NAME`            |
 | `label`               | a label has a control character (U+0000 to U+001F, U+007F, U+0080 to U+009F); the empty label is allowed                                                                                                                                                                                                                | `INVALID_NAME`            |
@@ -272,8 +276,8 @@ and to the refresh log line later; those are later items.
 | `locale`              | a locale tag is not well-formed (`Intl.getCanonicalLocales` throws or does not return exactly one tag), or two tags of one arm are the same tag canonically (`es-mx` and `es-MX`)                                                                                                                                       | `INVALID_NAME`            |
 | `duplicateExperiment` | two experiments share a name                                                                                                                                                                                                                                                                                            | `EXPERIMENT_EXISTS`       |
 | `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                              | `INVALID_NAME`            |
-| `salt`                | not 32 lowercase hex characters                                                                                                                                                                                                                                                                                         | `RangeError`              |
-| `algorithmVersion`    | not 1                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
+| `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                               | `RangeError`              |
+| `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
 | `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                   | `INVALID_SPLIT_TABLE`     |
 | `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) |
 | `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                          | `ANOTHER_EXPERIMENT_LIVE` |
@@ -281,7 +285,7 @@ and to the refresh log line later; those are later items.
 
 A caller's mistake on write throws a `ValidationError` with the code above, and the message names the
 rule, never the value. The rules shown as `RangeError` can only be broken by a defect in the
-library's own code, so they are not one of the 22 error codes (the same choice as a bad salt reaching
+library's own code, so they are not one of the 22 error codes (the same choice as a bad seed reaching
 the hash). Locale tags are stored and written exactly as given; only the comparison canonicalizes.
 
 Two things are unbounded on purpose: no limit on experiments, variations, keys or depth. Depth is safe
@@ -294,7 +298,7 @@ is read and written in the tests.
  compact line (the format's example) ──parseDocument──► { ok: true, document }
  document ──serializeDocument──► the same bytes, byte for byte
 
- {"formatVersion":1,"experiments":[{"name":"Bad/Name",...}]}
+ {"formatVersion":2,"experiments":[{"name":"Bad/Name",...}]}
    ──parseDocument──► { ok: false, problem: { rule: 'name', path: 'experiments[0].name',
                         message: 'an experiment name breaks the name grammar' } }
 ```
@@ -318,7 +322,7 @@ document with a newer library's extra fields loses them.
 
 `history.ts` and `lifecycle.ts` are pure, like the rest of the core: no I/O and no clock. Every
 change takes its time (`at`, an ISO 8601 UTC string with milliseconds) and an optional `operator`
-from the caller, and the salt of a new experiment is drawn by the caller. A change returns a new
+from the caller, and the seed of a new experiment is drawn by the caller. A change returns a new
 frozen document; the one it was given is never modified. `viewOf` gives the derived view of one
 stored experiment, `replayHistory` and `replayDocument` the same from a bare history.
 
@@ -367,7 +371,7 @@ is activated (`ANOTHER_EXPERIMENT_LIVE`), and arms that do not cover the same lo
 
 | Function                                     | From                                            | Result                                                                                                                                                                                                             |
 | -------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `createExperiment(doc, input, meta)`         | no experiment of that name, in any state        | a draft at revision 1 with one `create` entry, unit `user` unless given, splits from whole-number percentages; with `continueFrom`, the earlier experiment's salt (see below)                                      |
+| `createExperiment(doc, input, meta)`         | no experiment of that name, in any state        | a draft at revision 1 with one `create` entry, unit `user` unless given, splits from whole-number percentages; with `continueFrom`, the earlier experiment's seed and counts (see below)                           |
 | `activateExperiment(doc, name, meta)`        | draft, stopped                                  | live, when no other experiment is live and the arms cover the same locales                                                                                                                                         |
 | `swapExperiment(doc, from, to, meta)`        | `from` live, `to` draft or stopped              | one new document: `from` stopped and `to` live, each with a `swap` entry naming the other (same time, same operator), no revision change                                                                           |
 | `deactivateExperiment`                       | live                                            | stopped                                                                                                                                                                                                            |
@@ -432,35 +436,38 @@ such as `experiments[1].history[3].revision`, and the message names the rule, ne
 | activate while another experiment is live                                  | `ValidationError`, `ANOTHER_EXPERIMENT_LIVE`                      |
 | arms not covering the same locales (create, update, activate)              | `ValidationError`, `LOCALES_INCOMPLETE`                           |
 | a split table, an arm or a control name change that moves users            | `ValidationError`, `LIVE_CHANGE_REFUSED`                          |
-| continue with another unit, other arm names, order or splits               | `ValidationError`, `CONTINUE_FROM_MISMATCH`                       |
+| continue with another unit, other arm names or order, or with splits given | `ValidationError`, `CONTINUE_FROM_MISMATCH`                       |
 | continue from, or swap with, a name not in the document                    | `NotFoundError`, `NOT_FOUND`                                      |
 | swap when the first is not live, or the second is archived or the same one | `ValidationError`, `INVALID_STATE`                                |
 | swap to an experiment whose arms do not cover the same locales             | `ValidationError`, `LOCALES_INCOMPLETE`                           |
 | a bad split table, name, label, operator or payload                        | `ValidationError`, the document rule's code (see the table above) |
-| a malformed time or salt, or a salt given with `continueFrom`              | `RangeError`: a defect in the caller of the library, with no code |
+| a malformed time or seed, or a seed given with `continueFrom`              | `RangeError`: a defect in the caller of the library, with no code |
 
 `createExperiment` does not check a payload against the instance's default shape; that is the
-caller's check where the default is known. A missing salt, when nothing is continued, is a
-`RangeError` like any malformed salt.
+caller's check where the default is known. A missing seed, when nothing is continued, is a
+`RangeError` like any malformed seed.
 
 ### Continuing from an earlier experiment
 
-`createExperiment(doc, { ...input, continueFrom: 'paywall-2025' }, meta)` takes no salt: the new
-draft copies the named experiment's salt and stores `continueFrom`. The earlier experiment is one in
-the same document, in any state (archived too). The unit (`user` when none is given), the arm names
-(control first, in order) and the split counts must match exactly; payloads may differ. A unit that
-differs is refused because the carried split would hash a different kind of id; the message names
-both units. A stored document is not re-checked on read.
+`createExperiment(doc, { ...input, continueFrom: 'paywall-2025' }, meta)` takes no seed and no
+splits: the new draft copies the named experiment's seed and stored counts and records
+`continueFrom`. The counts are copied as stored, so a split that whole percentages cannot express
+(5001 and 4999) carries over unchanged. The earlier experiment is one in the same document, in any
+state (archived too). The unit (`user` when none is given) and the arm names (control first, in
+order) must match exactly; payloads may differ. A unit that differs is refused because the carried
+split would bucket a different kind of id; the message names both units. A stored document is not
+re-checked on read.
 
 ```
- paywall-2025  salt 9f86…  control 50% | slideshow 50%      user 'u-17' hashes to bucket 6120
- paywall-2026  salt 9f86…  control 50% | slideshow 50%      the same salt, so the same bucket 6120
-                                                            and the same arm: slideshow
- (a fresh salt would draw a new bucket, and about half of the users would change arm)
+ paywall-2025  seed 2903771455  [5000, 5000]     'alice' hashes to bucket 2634: control
+ paywall-2026  seed 2903771455  [5000, 5000]     both copied, so bucket 2634 and control again
+                                                 (derived)
+ (a fresh seed, say 17, would put 'alice' in bucket 8092: the slideshow)
 ```
 
-Another unit, other arm names or order, or other splits, are refused with `CONTINUE_FROM_MISMATCH`; a salt passed
-together with `continueFrom` is a `RangeError`; an earlier experiment that is not in the document is `NOT_FOUND`.
+Another unit, other arm names or order, or splits given at all, are refused with
+`CONTINUE_FROM_MISMATCH`; a seed passed together with `continueFrom` is a `RangeError`; an earlier
+experiment that is not in the document is `NOT_FOUND`.
 
 ### Swapping one experiment for another
 

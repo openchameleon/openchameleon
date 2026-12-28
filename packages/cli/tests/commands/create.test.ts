@@ -51,6 +51,7 @@ describe('create', () => {
         name: 'live-next',
         control: { name: 'control', data: { n: 1 } },
         variations: [{ name: 'other-arm', data: { n: 1 } }],
+        splits: undefined,
         continueFrom: 'old-one',
       }),
     )
@@ -63,11 +64,30 @@ describe('create', () => {
         name: 'live-next',
         control: { name: 'control', data: { n: 1 } },
         variations: [{ name: 'b', data: { n: 1 } }],
+        splits: undefined,
         continueFrom: 'old-one',
       }),
     )
     expect((await h.run('create', 'paywall', 'same.json')).code).toBe(0)
     expect((await stored(h, 'paywall', 'live-next'))?.continueFrom).toBe('old-one')
+  })
+
+  it('refuses splits in a file that has continueFrom, saying to leave them out', async () => {
+    await seedPaywall(h)
+    await h.write(
+      'next.json',
+      experimentFile({
+        name: 'live-next',
+        control: { name: 'control', data: { n: 1 } },
+        variations: [{ name: 'b', data: { n: 1 } }],
+        splits: [50, 50],
+        continueFrom: 'old-one',
+      }),
+    )
+    const refused = await h.run('create', 'paywall', 'next.json')
+    expect(refused.code).toBe(1)
+    expect(refused.stderr).toContain('(CONTINUE_FROM_MISMATCH)')
+    expect(refused.stderr).toContain('leave the splits out')
   })
 
   it('continueFrom_refuses_a_unit_mismatch: the library refuses a continuation that buckets another unit', async () => {
@@ -79,6 +99,7 @@ describe('create', () => {
         control: { name: 'control', data: { n: 1 } },
         variations: [{ name: 'b', data: { n: 1 } }],
         unit: 'session',
+        splits: undefined,
         continueFrom: 'old-one',
       }),
     )
