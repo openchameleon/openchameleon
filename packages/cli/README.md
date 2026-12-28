@@ -773,7 +773,7 @@ instances; a dry run says the same; both exit 1. Each one is listed with its rea
 | ----------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index                       |
 | `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance                   |
-| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read, so archived experiments would be lost                     |
+| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read or belongs to another instance                             |
 | `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                                       |
 | `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                                      |
 | `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                                    |
@@ -782,12 +782,21 @@ instances; a dry run says the same; both exit 1. Each one is listed with its rea
 | `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts                  |
 | `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                                  |
 | `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: a bug in the import, so report it                                         |
+| `DOCUMENT_TOO_LARGE`, `NO_ROOM`           | it does not fit the document, alone or beside what the target already holds                 |
+| `OLD_STORE_CHANGED`                       | the old store changed while it was read: freeze edits and run again                         |
+| `NAME_SHARED`                             | the target holds another experiment under a name more than one old name can take            |
 | `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                                      |
 | `ANOTHER_EXPERIMENT_LIVE`                 | the target has a live experiment where the old store serves none, or serves a different one |
 
 The last one is how a second run notices that an experiment was stopped or replaced in the old library after the first
 import, or that someone started one in the new store. Deactivate it in the new store if the old store is right, or
 import into a new empty prefix.
+
+A rerun works the new names out again, so a name can pass from one old name to another. Where what the target holds
+may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix.
+
+An instance that the root index lists as live, and whose own index names no live experiment, is named in a warning in
+the `SUMMARY`; the exit code is not changed by it.
 
 A stopped, draft or archived experiment that cannot be carried does not block: the rest is written, it is listed under
 `LEFT OUT`, and the run exits 1 until you fix it or accept the loss with `--skip <old instance>/<old name-id>`. A
@@ -819,7 +828,8 @@ out is not compared, and the last line then says how many were not instead of `p
 `check: 8 live experiments not compared (blocked above); 21 compared, 0 differ`. Before an import it checks what the
 import would write; with a document already in the target, it checks that one. It writes nothing by itself, never
 prints an id, and exits 1 when anything differs or the file holds no id; with `--apply`, a failed check writes
-nothing, and after writing the check runs again against the stored documents. With 100,000 ids and the bucket of
+nothing, and after writing the check runs again against the stored documents. If that second check cannot be made,
+the report and the map are still written, the report says why, and the command does not exit 0. With 100,000 ids and the bucket of
 the example below:
 
 ```text
@@ -965,7 +975,7 @@ gone: it is how an application that stored `Paywall Test (2020)-1587` finds `pay
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
 `index.json` that is not valid UTF-8 JSON, is not an instance, is over 32 MiB or is nested more than 100 levels deep),
-`INSTANCE_MISSING`, `ARCHIVE_UNREADABLE` (the same for `archive.json`), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`,
+`INSTANCE_MISSING`, `ARCHIVE_UNREADABLE` (the same for `archive.json`), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, `NAME_SHARED`, `NO_ROOM`, `OLD_STORE_CHANGED`,
 `NOT_ATTEMPTED` (an earlier step failed, so this instance was not attempted), `BLOCKED` (nothing was written because of
 a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by halves](#nothing-by-halves), and the library's
 own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
@@ -973,7 +983,8 @@ own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the 
 An experiment that does not fit the instance's 1 MiB document is `DOCUMENT_TOO_LARGE`, the live one being placed
 first. So is one whose translations would take the instance past 500,000 payload values across locales, or past 1 MiB
 (every arm gets an overlay for every locale of its experiment). It is left out alone, and blocks the run only when it is
-the live one: cut locales or payload size in a copy, or leave it out with `--skip`. After the import, `openchameleon show <instance>` lists what
+the live one: cut locales or payload size in a copy, or leave it out with `--skip`. Both limits count what the target's
+document already holds: one that fits alone and not beside it is `NO_ROOM`, and the way on is a new empty prefix. After the import, `openchameleon show <instance>` lists what
 was created.
 
 ## Output
