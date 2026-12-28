@@ -8,8 +8,9 @@ Breaking. Upgrading from 0.2.0:
 
 - **Every experiment assigns users differently** (assignment algorithm 2: a random 32-bit seed per experiment replaces
   the salt and goes into the hash itself). `algorithmVersion` in exposure events is now 2.
-- **Documents written by 0.2.0 are refused** (the document format is 2), so `create()` rejects at startup, also with
-  `startup: 'serve-defaults'`, until each one is moved out of the store's folder. Before upgrading, finish running
+- **Documents written by 0.2.0 are refused** (the document format is 2), so `create()` rejects at startup (with
+  `startup: 'serve-defaults'` it starts and those instances serve their defaults) until each one is moved out of
+  the store's folder. Before upgrading, finish running
   experiments and save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which
   includes the payloads) or a copy of the file, keep it, and move the document out: servers still on 0.2.0 then serve
   their defaults.

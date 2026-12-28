@@ -595,3 +595,28 @@ describe('every error a management call can raise, one test each', () => {
     expect(await handle.getAllArchivedExperiments()).toEqual([])
   })
 })
+
+describe('a name given on its own where { name } is expected', () => {
+  it('is a TypeError that says so, before the store is read', async () => {
+    const h = await startHarness()
+    const handle = admin(h) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+    const calls: [string, unknown[]][] = [
+      ['createExperiment', ['a', control, [slideshow], [50, 50]]],
+      ['updateExperiment', ['a', { label: 'x' }]],
+      ['activateExperiment', ['a']],
+      ['deactivateExperiment', ['a']],
+      ['swapExperiment', ['a', { name: 'b' }]],
+      ['swapExperiment', [{ name: 'a' }, 'b']],
+      ['archiveExperiment', ['a']],
+      ['unarchiveExperiment', ['a']],
+      ['deleteExperiment', ['a']],
+      ['activateExperiment', [null]],
+    ]
+    for (const [method, args] of calls) {
+      await expect(handle[method]!.apply(handle, args), method).rejects.toThrow(
+        new TypeError("pass { name: '...' }, not a name on its own"),
+      )
+    }
+    expect(h.adapter.calls.reads).toEqual([])
+  })
+})

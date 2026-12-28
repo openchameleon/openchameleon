@@ -5,13 +5,16 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 /** The severity of a log line. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** The level of every log code the library writes. */
+/** The level of every log code the library writes; `STORE_EMPTY` at startup is a `warn`. */
 export const LOG_LEVELS = {
   EXPOSURES_NOT_RECORDED: 'warn',
   REFRESH_FAILED: 'warn',
   CONFIG_STALE: 'error',
   CONFIG_RECOVERED: 'info',
   DOCUMENT_REFUSED: 'error',
+  STORE_EMPTY: 'error',
+  INSTANCE_REMOVED: 'warn',
+  INSTANCE_NOT_FOUND: 'info',
   INVALID_PAYLOAD: 'error',
   INVALID_ID: 'warn',
   ON_EXPOSURE_FAILED: 'error',
@@ -31,7 +34,7 @@ export interface Logger {
   error(message: string, fields: LogFields): void
 }
 
-/** What `onStart` receives: each instance's name and the hash of its document's bytes. */
+/** What `onStart` receives: each loaded instance's name and the hash of its document's bytes. */
 export interface StartInfo {
   readonly instances: readonly { readonly name: string; readonly configVersion: string }[]
 }
@@ -105,11 +108,11 @@ export interface CreateOptions extends Hooks {
   /** The largest document read, in bytes. Default 1,048,576. */
   readonly maxDocumentBytes?: number
   /**
-   * What `create` does when the store cannot be read at startup (`STORE_UNREACHABLE` or
-   * `STORE_ACCESS_DENIED`). `'fail-fast'` (the default) rejects. `'serve-defaults'` resolves
-   * anyway: every instance serves its default and records no exposure until a refresh reads the
-   * store, and `onStart` is called then. An invalid or newer document, and invalid options, still
-   * reject; any other value is a `RangeError`.
+   * What `create` does when the store or a document cannot be read at startup. `'fail-fast'` (the
+   * default) rejects. `'serve-defaults'` resolves anyway and serves what it could read: an instance
+   * whose document was refused or not read serves its default and records no exposure, and unread
+   * documents are tried again at each refresh. `onStart` is called at the first listing of the
+   * store that answers. Invalid options still reject; any other value is a `RangeError`.
    */
   readonly startup?: 'fail-fast' | 'serve-defaults'
 }

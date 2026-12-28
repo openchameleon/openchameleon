@@ -23,7 +23,12 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 import { instanceKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock } from './clock.js'
-import { checkedMaxDocumentBytes, heldExperiments, readDocument } from './documents.js'
+import {
+  checkedMaxDocumentBytes,
+  heldExperiments,
+  readDocument,
+  UNREACHABLE_MESSAGE,
+} from './documents.js'
 import { toExperiment } from './experiment.js'
 import type { HeldExperiment, PayloadCheck } from './snapshot.js'
 import type {
@@ -90,6 +95,14 @@ function staleVersion(): ConflictError {
   return new ConflictError('CONFLICT', 'another write landed first: read again and retry')
 }
 
+/** The name in `{ name }`. Plain JavaScript can pass the name alone, which must not read as unknown. */
+function nameOf(ref: ExperimentRef): string {
+  if (typeof ref !== 'object' || ref === null) {
+    throw new TypeError("pass { name: '...' }, not a name on its own")
+  }
+  return ref.name
+}
+
 function find(document: StoredDocument, name: string): StoredExperiment {
   return document.experiments.find((candidate) => candidate.name === name) as StoredExperiment
 }
@@ -109,18 +122,19 @@ export class Management<T> implements ManagementHandle<T> {
     this.#context = context
   }
 
-  createExperiment(
+  async createExperiment(
     spec: ExperimentSpec,
     control: ArmInput<T>,
     variations: readonly ArmInput<T>[],
     splits: readonly number[] | undefined,
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>> {
+    const name = nameOf(spec)
     return this.#change(options, (document, meta) => {
       const made = createExperiment(
         document,
         {
-          name: spec.name,
+          name,
           ...(spec.label === undefined ? {} : { label: spec.label }),
           ...(spec.unit === undefined ? {} : { unit: spec.unit }),
           ...(options?.continueFrom === undefined
@@ -132,20 +146,21 @@ export class Management<T> implements ManagementHandle<T> {
         },
         meta,
       )
-      this.#checkPayloads(find(made, spec.name), [control, ...variations])
+      this.#checkPayloads(find(made, name), [control, ...variations])
       return made
-    }).then((document) => this.#resultOf(document, spec.name))
+    }).then((document) => this.#resultOf(document, name))
   }
 
-  updateExperiment(
+  async updateExperiment(
     ref: ExperimentRef,
     changes: ExperimentChanges<T>,
     options?: WriteOptions,
   ): Promise<Experiment<T>> {
+    const name = nameOf(ref)
     return this.#change(options, (document, meta) => {
       const made = updateExperiment(
         document,
-        ref.name,
+        name,
         {
           ...(changes.control === undefined ? {} : { control: changes.control as StoredArm }),
           ...(changes.variations === undefined
@@ -160,9 +175,9 @@ export class Management<T> implements ManagementHandle<T> {
         ...(changes.control === undefined ? [] : [changes.control]),
         ...(changes.variations ?? []),
       ]
-      this.#checkPayloads(find(made, ref.name), written)
+      this.#checkPayloads(find(made, name), written)
       return made
-    }).then((document) => this.#resultOf(document, ref.name))
+    }).then((document) => this.#resultOf(document, name))
   }
 
   activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
@@ -173,16 +188,17 @@ export class Management<T> implements ManagementHandle<T> {
     return this.#simple(ref, options, deactivateExperiment)
   }
 
-  swapExperiment(
+  async swapExperiment(
     from: ExperimentRef,
     to: ExperimentRef,
     options?: WriteOptions,
   ): Promise<Swapped<T>> {
+    const names = { from: nameOf(from), to: nameOf(to) }
     return this.#change(options, (document, meta) =>
-      swapExperiment(document, from.name, to.name, meta),
+      swapExperiment(document, names.from, names.to, meta),
     ).then((document) => ({
-      from: this.#resultOf(document, from.name),
-      to: this.#resultOf(document, to.name),
+      from: this.#resultOf(document, names.from),
+      to: this.#resultOf(document, names.to),
     }))
   }
 
@@ -195,10 +211,11 @@ export class Management<T> implements ManagementHandle<T> {
   }
 
   async deleteExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
+    const name = nameOf(ref)
     let removed: Experiment<T> | undefined
     await this.#change(options, (document) => {
-      const made = deleteExperiment(document, ref.name)
-      removed = this.#resultOf(document, ref.name)
+      const made = deleteExperiment(document, name)
+      removed = this.#resultOf(document, name)
       return made
     })
     return removed as Experiment<T>
@@ -231,13 +248,14 @@ export class Management<T> implements ManagementHandle<T> {
     }
   }
 
-  #simple(
+  async #simple(
     ref: ExperimentRef,
     options: WriteOptions | undefined,
     change: (document: StoredDocument, name: string, meta: ChangeMeta) => StoredDocument,
   ): Promise<Experiment<T>> {
-    return this.#change(options, (document, meta) => change(document, ref.name, meta)).then(
-      (document) => this.#resultOf(document, ref.name),
+    const name = nameOf(ref)
+    return this.#change(options, (document, meta) => change(document, name, meta)).then(
+      (document) => this.#resultOf(document, name),
     )
   }
 
@@ -419,7 +437,7 @@ export async function openManagement(
             'the store refused access: the credentials need read on the document',
             first.cause,
           )
-        : startupError('STORE_UNREACHABLE', 'the store could not be reached or read', first.cause)
+        : startupError('STORE_UNREACHABLE', UNREACHABLE_MESSAGE, first.cause)
     case 'unchanged':
       throw startupError('STORE_UNREACHABLE', 'the store did not return the document')
   }

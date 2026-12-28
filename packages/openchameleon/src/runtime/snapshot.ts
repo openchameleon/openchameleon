@@ -95,7 +95,8 @@ export function compileInstance(
       for (const [tag, overlay] of Object.entries(arm.locales ?? {})) {
         const canonical = canonicalLocale(tag) as string
         const result = mergeOverlay(arm.data, overlay)
-        if (check(result)) {
+        // The base itself has passed already, so an overlay that changes nothing is not checked again.
+        if (result === arm.data || check(result)) {
           overlays.set(canonical, result)
         } else {
           dropped.add(canonical)

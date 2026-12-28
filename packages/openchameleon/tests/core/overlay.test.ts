@@ -61,3 +61,12 @@ describe('a locale overlay merged over the base payload', () => {
     expect(() => merge(deep, deep)).not.toThrow()
   })
 })
+
+describe('an overlay with no keys', () => {
+  it('serves the base object itself, at the top and nested, not a copy', () => {
+    const base = json({ title: 'a', nested: { one: 1 } }) as { nested: JsonValue }
+    expect(mergeOverlay(base, json({}))).toBe(base)
+    const merged = mergeOverlay(base, json({ title: 'b', nested: {} })) as { nested: JsonValue }
+    expect(merged.nested).toBe(base.nested)
+  })
+})

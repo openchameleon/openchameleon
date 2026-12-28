@@ -151,6 +151,24 @@ export function freezeJson(root: unknown): JsonResult {
   return { ok: true, value: rootCopy as JsonValue }
 }
 
+/**
+ * How many values `root` holds: the members of its objects and the elements of its arrays, at every
+ * depth. `root` itself is not counted. Walks with an explicit stack.
+ */
+export function countValues(root: JsonValue): number {
+  let count = 0
+  const stack: JsonValue[] = [root]
+  while (stack.length > 0) {
+    const value = stack.pop()
+    if (value === null || typeof value !== 'object') continue
+    for (const child of Object.values(value) as JsonValue[]) {
+      count += 1
+      stack.push(child)
+    }
+  }
+  return count
+}
+
 type WriteFrame =
   | { readonly items: readonly JsonValue[]; keys: null; next: number; obj: null }
   | {

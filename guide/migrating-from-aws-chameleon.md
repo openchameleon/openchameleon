@@ -159,7 +159,7 @@ store enforces the condition every write carries.
 `create()` is asynchronous: it lists the store, reads every instance's document and resolves only when the
 configuration is in memory, so there is no window in which `getVariation` returns nothing useful. If the
 store cannot be reached or a document is invalid it rejects with a `StartupError`; the opt-in `startup: 'serve-defaults'`
-boots on defaults when the store itself is down ([section 2](#2-handles-created-at-module-load-in-commonjs)).
+boots anyway and serves what it can read ([section 2](#2-handles-created-at-module-load-in-commonjs)).
 
 ```ts
 import { OpenChameleon } from 'openchameleon'
@@ -370,7 +370,7 @@ export async function connect(): Promise<void> {
     onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
     startup: 'serve-defaults',
     onStart: () => {
-      lastLoadedAt = Date.now() // the first good read, which may be well after boot
+      lastLoadedAt = Date.now() // the first listing that answers, which may be well after boot
     },
     onRefresh: () => {
       lastLoadedAt = Date.now()
@@ -387,27 +387,23 @@ export const live = (): boolean => lastLoadedAt !== undefined
 
 What the option does, verified in the runtime:
 
-- It absorbs only a failure of the store itself: `STORE_UNREACHABLE` and `STORE_ACCESS_DENIED`. A document that
-  is invalid or in another format version, and invalid options, still reject `create()`, so a bad
-  document is never served around.
-- The first read of the store is given five seconds (a fixed bound, not an option). A store that hangs makes
-  `create()` resolve within five seconds on defaults, and a healthy store that is slower than that on its first
-  read also boots on defaults and goes live at the next refresh. Without the option `create()` waits the full
-  pass deadline (three refresh intervals, at least 30 seconds) and then rejects.
+- It absorbs a failure of the store or of one document: what was read and accepted is served, and an instance
+  whose document is refused (invalid, or another format version) or could not be read serves its default, with
+  `DOCUMENT_REFUSED` or `REFRESH_FAILED` logged. Only invalid options still reject `create()`.
+- The first pass over the store is given five seconds (a fixed bound, not an option): what was read by then is
+  served. A store that hangs makes `create()` resolve within five seconds on defaults. Without the option
+  `create()` waits the full pass deadline (three refresh intervals, at least 30 seconds) and then rejects.
 - While the store has not been read, every `getVariation` answers the default you gave `getInstance`, with
   `variation` and `experiment` `null`, and **no exposure is recorded**, so a test that is not running is never
   counted. A `force` option throws `FORCE_UNRESOLVED` until then, as it does for an instance with no document.
 - The refresh keeps running on its normal schedule, and `create()` has already resolved, so there is nothing to
-  retry by hand. The first pass that reads every document switches to the stored documents and calls `onStart`
-  (not `onRefresh`); from then on it behaves as if startup had succeeded. `REFRESH_FAILED` is written at boot,
-  `CONFIG_STALE` at the tenth failed pass counting the one at boot (about 4.5 minutes at the default interval),
-  and `CONFIG_RECOVERED` at the switch ([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
+  retry by hand. `onStart` is called at the first listing of the store that answers, at boot or later.
+  `CONFIG_STALE` comes at the tenth unsuccessful pass counting the one at boot (about 4.5 minutes at the default
+  interval) ([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
   The reference is [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down).
 
-A hand-written retry loop is needed only for what the option does not cover: a `create()` that must also
-survive an invalid or newer document, or a process that wants to stop after a longer wait than the refresh
-gives. In that case catch the `StartupError`, log its `code`, and call `create()` again later, as the lazy
-pattern above does.
+A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
+instance serves its default, so alert on that code right after switching.
 
 After startup nothing is thrown for a store failure: the library keeps serving the last good copy and writes
 `REFRESH_FAILED` and, after ten refreshes in a row that did not fully succeed, `CONFIG_STALE`
@@ -1349,8 +1345,12 @@ Runbooks and scripts that read the old bucket with the AWS CLI need the new layo
 | edit `index.json` by hand to change the live experiment | `openchameleon activate`, `deactivate` or `swap`; never edit the document by hand                                                     |
 | check a file before creating an experiment              | `openchameleon validate <file>`: no store, no config file, writes nothing                                                             |
 | copy an older object version back to undo a change      | still works on a versioned bucket: copy the older version of `<prefix><instance>.json` back; servers pick it up at their next refresh |
-| delete an instance's folder                             | delete the one file with your storage tool (`aws s3 rm`); no command or call deletes a file                                           |
+| delete an instance's folder                             | deactivate, wait for every server to refresh, then delete the one file (`aws s3 rm`); see below the table                             |
 | back up the instances                                   | copy the bucket's objects; a versioned bucket keeps every write                                                                       |
+
+No command or call deletes a file. To remove an instance, deactivate its experiment, wait until every
+server has refreshed (about 33 seconds with the default interval), then delete its file with your
+storage tool. A store whose last file is deleted keeps serving what servers hold.
 
 The CLI's verbs are `init`, `list`, `show`, `validate`, `create`, `update`, `activate`, `deactivate`, `archive`,
 `unarchive`, `delete` and `swap`, with `--env`, `--operator` and `--yes` (a script has no terminal to confirm on,
@@ -1705,7 +1705,9 @@ Nothing here has a replacement because it never worked, was a stub, or was a fla
 - `getAllInstancesAndMetaData()` read a field that does not exist on its entries and always threw.
 - `getActiveExperimentVariations()` and the old `deleteExperiment()` returned `{}` and did nothing;
   `deleteInstance()` and `backupInstance()` were marked to do in the old README and are not in the new
-  library. An instance is only its file: delete or copy it with your storage tool.
+  library. An instance is only its file: copy it with your storage tool; to delete it, deactivate, wait
+  until every server has refreshed (about 33 seconds with the default interval), then delete the file. A
+  store whose last file is deleted keeps serving what servers hold.
 - The per-instance seed (`hash_seed`): it correlated users across experiments (every user held the same
   bucket position in every experiment of an instance) and, when changed, silently re-randomised everyone.
 - The silent replacement of invalid splits by an equal split, the 10-experiment cap, the rejection of `0`,

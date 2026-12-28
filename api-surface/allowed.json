@@ -2,5 +2,9 @@
   {
     "entry": "openchameleon ManagementHandle.createExperiment",
     "reason": "splits is left out (undefined) with continueFrom: the counts are copied from the earlier experiment, which percentages cannot always express"
+  },
+  {
+    "entry": "openchameleon (referenced) LOG_LEVELS",
+    "reason": "three log codes added, none removed or changed: STORE_EMPTY for a store that lists nothing, INSTANCE_REMOVED for an instance whose document is gone, INSTANCE_NOT_FOUND for a name with no document; each was silent before"
   }
 ]

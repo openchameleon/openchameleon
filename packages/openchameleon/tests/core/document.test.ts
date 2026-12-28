@@ -957,6 +957,90 @@ describe('the rules that need a replay of the history', () => {
   })
 })
 
+describe('mergedSize: the payload values across locales, summed over every arm a server keeps', () => {
+  /** `keys` payload values per arm and `locales` non-empty overlays per arm, on the two arms. */
+  const sized = (keys: number, locales: number, overlay: Raw = { k0: 2 }): Raw =>
+    shaped(
+      Object.fromEntries(Array.from({ length: keys }, (_, i) => [`k${i}`, 1])),
+      locales,
+      overlay,
+    )
+
+  /** The same `data` and the same `locales` overlays on both arms. */
+  const shaped = (data: unknown, locales: number, overlay: Raw): Raw =>
+    withExperiment((experiment) => {
+      const tags = Object.fromEntries(
+        Array.from({ length: locales }, (_, i) => [`en-x-${i}`, overlay]),
+      )
+      const arms = [experiment.control, ...(experiment.variations as Raw[])] as Raw[]
+      for (const arm of arms) Object.assign(arm, { data, locales: tags })
+    })
+
+  const zeros = (length: number): number[] => Array.from({ length }, () => 0)
+
+  it('accepts exactly 500,000 and refuses one overlay more, with both numbers', () => {
+    expect(validateDocument(sized(1000, 250)).ok).toBe(true)
+    expect(problemOf(sized(1000, 251))).toEqual({
+      rule: 'mergedSize',
+      path: '',
+      message: expect.stringContaining('502000 payload values, over the limit of 500000'),
+    })
+  })
+
+  it('counts array elements, on read and on write', () => {
+    const long = shaped({ a: zeros(80_000), b: 0 }, 16_000, { b: 1 })
+    const bytes = new TextEncoder().encode(JSON.stringify(long))
+    expect(bytes.byteLength).toBeLessThan(DEFAULT_MAX_DOCUMENT_BYTES)
+    expect(parseDocument(bytes)).toMatchObject({ ok: false, problem: { rule: 'mergedSize' } })
+    expect(() => serializeDocument(long as never)).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+
+  it.each([
+    ['arrays inside objects inside arrays', { a: [{ b: zeros(1000) }] }],
+    ['arrays inside arrays', [[zeros(1000)]]],
+    ['objects inside objects', { a: { b: Object.fromEntries(zeros(1000).map((v, i) => [i, v])) } }],
+  ])('counts values at any depth: %s', (_, data) => {
+    expect(problemOf(shaped(data, 251, { k: 1 })).rule).toBe('mergedSize')
+  })
+
+  it('accepts 5 arms of 400 values translated in full into 60 locales', () => {
+    const full = Object.fromEntries(
+      Array.from({ length: 400 }, (_, i) => [`k${i.toString(36)}`, 1]),
+    )
+    const locales = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`en-x-${i}`, full]))
+    const many = withExperiment((experiment) => {
+      const arm = (name: string): Raw => ({ name, data: full, locales })
+      experiment.control = arm('control')
+      experiment.variations = ['b', 'c', 'd', 'e'].map(arm)
+      experiment.splits = [2000, 2000, 2000, 2000, 2000]
+    })
+    const bytes = new TextEncoder().encode(JSON.stringify(many))
+    expect(parseDocument(bytes)).toMatchObject({ ok: true })
+  })
+
+  it('does not count an overlay with no keys: it copies nothing', () => {
+    expect(validateDocument(sized(3000, 3000, {})).ok).toBe(true)
+  })
+
+  it('does not count an archived experiment: a server does not keep it', () => {
+    const doc = sized(1000, 251)
+    const [experiment] = doc.experiments as Raw[]
+    experiment!.history = [
+      { change: 'create', at: '2026-01-01T00:00:00.000Z', revision: 1 },
+      { change: 'archive', at: '2026-01-02T00:00:00.000Z', revision: 1 },
+    ]
+    expect(validateDocument(doc).ok).toBe(true)
+  })
+
+  it('refuses it on write as DOCUMENT_TOO_LARGE', () => {
+    expect(() => serializeDocument(sized(1000, 251) as never)).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+})
+
 describe('structure', () => {
   it('refuses an experiment, control or variation that is not an object', () => {
     expectRefused({ formatVersion: 2, experiments: [5] }, 'structure', 'experiments[0]')

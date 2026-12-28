@@ -1,6 +1,12 @@
 /** Failed refreshes in a row after which the configuration counts as stale. */
 export const STALE_AFTER_REFRESHES = 10
 
+/**
+ * Why a refresh did not fully succeed: the store could not be read, it listed no document although
+ * some are held, or a document was refused.
+ */
+export type Setback = 'unreadable' | 'empty' | 'refused'
+
 /** How often `CONFIG_STALE` repeats while the streak lasts. */
 export const STALE_REPEAT_MS = 3_600_000
 
@@ -32,23 +38,18 @@ export class Staleness {
   }
 
   /**
-   * A refresh did not fully succeed: the store could not be read (`storeFailure`), or a document
-   * was refused. Says whether to log `REFRESH_FAILED` (the first store failure of the streak) and
-   * `CONFIG_STALE` (the 10th and then each hour), with the configuration's age.
+   * A refresh did not fully succeed. Says whether to log `REFRESH_FAILED` (the first time in the
+   * streak that the store could not be read) and `CONFIG_STALE` (the 10th and then each hour), with
+   * the configuration's age. An unreadable or emptied store is what `success` reports a recovery from.
    */
   failure(
     now: number,
-    storeFailure: boolean,
+    setback: Setback,
   ): { readonly refreshFailed: boolean; readonly staleAgeMs: number | null } {
     this.#count += 1
-    let refreshFailed = false
-    if (storeFailure) {
-      this.#storeFailed = true
-      if (!this.#failedLogged) {
-        this.#failedLogged = true
-        refreshFailed = true
-      }
-    }
+    if (setback !== 'refused') this.#storeFailed = true
+    const refreshFailed = setback === 'unreadable' && !this.#failedLogged
+    if (refreshFailed) this.#failedLogged = true
     let staleAgeMs: number | null = null
     if (
       this.#count >= STALE_AFTER_REFRESHES &&

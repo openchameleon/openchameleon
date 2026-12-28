@@ -117,7 +117,8 @@ describe('a refresh and the writes this process makes, in any interleaving', () 
   it('the runtime never serves an instance older than its own last write, and ends serving exactly what the store holds', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { maxLength: 16 }), async (ops) => {
-        const h = await startHarness()
+        // A document no step touches, so that another process's removals never empty the store.
+        const h = await startHarness(async (a) => a.put('untouched', doc()))
         const gate = gatedListing(h)
         const reads = gatedReads(h)
         const handles = INSTANCES.map((name) => h.runtime.manage(name))
@@ -201,7 +202,7 @@ describe('a refresh and the writes this process makes, in any interleaving', () 
             await inStore(h, name),
           )
         }
-        const served = [...h.chameleon.getAllInstances()].sort()
+        const served = h.chameleon.getAllInstances().filter((name) => name !== 'untouched')
         const stored = []
         for (const name of INSTANCES) {
           if (JSON.parse(await inStore(h, name)).length > 0 || written.has(INSTANCES.indexOf(name)))
