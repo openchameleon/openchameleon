@@ -715,24 +715,24 @@ rest is written, and the run exits 1 until each is dealt with or skipped by its 
 While any **live** experiment cannot be carried exactly, `--apply` writes nothing at all, not even the other
 instances; a dry run says the same; both exit 1. Each one is listed with its reason and what to do:
 
-| Code                                      | The run is blocked because                                                                  |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index                       |
-| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance                   |
-| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read or belongs to another instance                             |
-| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                                       |
-| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                                      |
-| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                                    |
-| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                                  |
-| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                                    |
-| `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts                  |
-| `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                                  |
-| `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: a bug in the import, so report it                                         |
-| `DOCUMENT_TOO_LARGE`, `NO_ROOM`           | it does not fit the document, alone or beside what the target already holds                 |
-| `OLD_STORE_CHANGED`                       | the old store changed while it was read: freeze edits and run again                         |
-| `NAME_SHARED`                             | the target holds another experiment under a name more than one old name can take            |
-| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                                      |
-| `ANOTHER_EXPERIMENT_LIVE`                 | the target has a live experiment where the old store serves none, or serves a different one |
+| Code                                      | The run is blocked because                                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `INSTANCE_MISSING`                        | an instance is listed as live, or left files behind, and has no index                          |
+| `INDEX_UNREADABLE`                        | an instance's `index.json` cannot be read, or belongs to another instance                      |
+| `ARCHIVE_UNREADABLE`                      | an `archive.json` cannot be read or belongs to another instance                                |
+| `SEED_NOT_CARRIED`                        | the stored `hashSeed` is not a number                                                          |
+| `SPLITS_NOT_CARRIED`                      | its table does not sum to 100, or is not whole numbers                                         |
+| `EXPERIMENT_UNREADABLE`                   | its record lacks the old format's fields                                                       |
+| `NO_DEFAULT`                              | `--defaults` has no entry for its instance                                                     |
+| `INVALID_PAYLOAD` and other library codes | the library refuses it, or the document it would go into                                       |
+| `LOCALES_COLLIDE`                         | two old tags that are one locale (`en-US`, `en_us`) served different texts                     |
+| `PAYLOAD_DIFFERS`                         | an arm's base or an old locale would be served differently                                     |
+| `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`   | the proof failed: run again if the old store was edited meanwhile, else report it: it is a bug |
+| `DOCUMENT_TOO_LARGE`, `NO_ROOM`           | it does not fit the document, alone or beside what the target already holds                    |
+| `OLD_STORE_CHANGED`                       | the old store changed while it was read: freeze edits and run again                            |
+| `NAME_SHARED`                             | the target holds another experiment under a name more than one old name can take               |
+| `EXPERIMENT_EXISTS`                       | the target holds a different experiment under its name                                         |
+| `ANOTHER_EXPERIMENT_LIVE`                 | the target has a live experiment where the old store serves none, or serves a different one    |
 
 The last one is how a second run notices that an experiment was stopped or replaced in the old library after the first
 import, or that someone started one in the new store. Deactivate it in the new store if the old store is right, or
