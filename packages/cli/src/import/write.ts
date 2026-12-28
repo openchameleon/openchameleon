@@ -103,7 +103,7 @@ function marked(report: ReportInstance, status: Status, reason?: Reason): Report
 /**
  * Write one planned instance. The write creates the document when the target has none and otherwise
  * compares against the version read, so it never overwrites anything: a write that loses to another
- * writer is planned again from the document that is there now, up to three times.
+ * writer is planned again from the document that is there now, for three attempts in all.
  */
 async function write(
   planning: Planning,
