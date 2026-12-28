@@ -9,6 +9,8 @@
 export const TREE = 'intern' + 'al'
 export const FOLDER = `docs/${TREE}`
 export const PLANNING_DOC = 'PR' + 'D.md'
+/** A private document that carries no number. */
+export const DECISION_LOG = 'DECI' + 'SIONS.md'
 /** A numbered planning document name, `<two digits>-<CAPITALS>`. */
 export const numbered = (digits, name) => `${digits}-${name}`
 /** The word for the owner's private rules document. */

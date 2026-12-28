@@ -2,14 +2,15 @@
  * The whole plan: every instance worked out, and checked, before the first write, with everything
  * that blocks the run.
  */
-import { blockerOf } from './advice.js'
+import { actionOf, foundOf, type Found } from './advice.js'
 import { convertInstance } from './convert.js'
-import { uniqueKey } from './keys.js'
+import { toKey, uniqueKeys, type MadeKey } from './keys.js'
 import type { Expected } from './old-live.js'
 import {
   notBuilt,
   ON_PURPOSE,
   plan,
+  theirsIn,
   type Entry,
   type Planned,
   type PlannedInstance,
@@ -17,6 +18,8 @@ import {
 } from './plan.js'
 import type { OldStore } from './read-old.js'
 import type { Blocker, Report, ReportInstance } from './report.js'
+import { isLeft, type OfferFacts, type Theirs } from './skips.js'
+import { readExisting } from './target.js'
 import { failureOfError, NOT_ATTEMPTED, type WriteFailure } from './write.js'
 
 export interface RunPlan {
@@ -24,6 +27,8 @@ export interface RunPlan {
   readonly unreadable: readonly ReportInstance[]
   readonly instances: readonly PlannedInstance[]
   readonly blockers: readonly Blocker[]
+  /** What any `--skip` offer is made from. */
+  readonly facts: OfferFacts
   readonly proof: Report['proof']
   /** The store problem or defect that stopped the planning. */
   readonly failure: WriteFailure | undefined
@@ -38,6 +43,8 @@ export interface Run {
   readonly skip: ReadonlySet<string>
   readonly isLeftOut: (one: Expected) => boolean
   readonly nowIso: string
+  readonly names: OfferFacts['names']
+  readonly served: OfferFacts['served']
 }
 
 /**
@@ -48,8 +55,8 @@ function coverageOf(
   expected: readonly Expected[],
   planned: readonly { readonly entry: Entry; readonly plan: Planned }[],
   left: (one: Expected) => boolean,
-  blockers: readonly Blocker[],
-): { readonly proof: Report['proof']; readonly blockers: readonly Blocker[] } {
+  blockers: readonly Found[],
+): { readonly proof: Report['proof']; readonly blockers: readonly Found[] } {
   const proven = new Set(
     planned.filter(({ plan }) => plan.proven).map(({ entry }) => entry.read.old.folder),
   )
@@ -64,7 +71,7 @@ function coverageOf(
       leftOut: expected.filter(left).length,
     },
     blockers: missed.map(({ folder }) =>
-      blockerOf(folder, null, {
+      foundOf(folder, null, {
         code: 'LIVE_NOT_PROVEN',
         message: 'the old store serves an experiment here that the import did not prove',
       }),
@@ -75,10 +82,10 @@ function coverageOf(
 /** A folder that cannot be read; whether it had a live experiment cannot be known, so it counts as one. */
 function unreadableFolders(run: Run): {
   readonly reports: ReportInstance[]
-  readonly blockers: Blocker[]
+  readonly blockers: Found[]
 } {
   const reports: ReportInstance[] = []
-  const blockers: Blocker[] = []
+  const blockers: Found[] = []
   for (const folder of run.old.unreadable) {
     const reason = { code: folder.code, message: folder.reason }
     const leftOut = run.skip.has(folder.folder)
@@ -92,54 +99,93 @@ function unreadableFolders(run: Run): {
       warnings: [],
       experiments: [],
     })
-    if (!leftOut) blockers.push(blockerOf(folder.folder, null, reason))
+    if (!leftOut) blockers.push(foundOf(folder.folder, null, reason))
   }
   return { reports, blockers }
+}
+
+/**
+ * The new name of every old folder. A folder that cannot be read holds its name too when it is a
+ * valid one, so that repairing it changes no other name.
+ */
+function namesFor(old: OldStore): ReadonlyMap<string, MadeKey> {
+  const folders = [
+    ...old.instances.map((read) => read.old.folder),
+    ...old.unreadable.map(({ folder }) => folder).filter((folder) => toKey(folder) === folder),
+  ]
+  const made = uniqueKeys(folders)
+  return new Map(folders.map((folder, i) => [folder, made[i] as MadeKey]))
 }
 
 export async function planRun(run: Run): Promise<RunPlan> {
   const { planning, old, expected, skip, isLeftOut, nowIso } = run
   const { reports, blockers } = unreadableFolders(run)
-  const taken = new Set<string>()
-  const instances: PlannedInstance[] = []
   let failure: WriteFailure | undefined
+  const made = namesFor(old)
+  const theirs = new Map<string, Theirs>()
+  // What the target serves in place of a live experiment that is left out.
+  const note = async (folder: string, key: string): Promise<void> => {
+    try {
+      const found = await theirsIn(key, (await readExisting(planning.target, key))?.bytes)
+      if (found !== undefined) theirs.set(folder, found)
+    } catch (error) {
+      failure ??= failureOfError(error)
+    }
+  }
+  for (const { folder } of old.unreadable) {
+    const key = made.get(folder)?.key
+    if (key !== undefined) await note(folder, key)
+  }
+  const instances: PlannedInstance[] = []
   for (const read of old.instances) {
     // Skipped instances take their names too, so --skip changes no other name.
+    const folder = read.old.folder
     const entry: Entry = {
       read,
-      made: uniqueKey(read.old.folder, taken),
-      converted: convertInstance(read.old, nowIso),
+      made: made.get(folder) as MadeKey,
+      // What --skip leaves out gets no overlays built, so it cannot count against the limits.
+      converted: convertInstance(
+        read.old,
+        nowIso,
+        (key, inArchive) =>
+          skip.has(folder) || isLeft(planning.leftOut.get(folder), key, inArchive),
+      ),
     }
-    let made: Planned
-    if (skip.has(read.old.folder)) {
-      made = notBuilt(entry, 'leftOut', ON_PURPOSE)
+    let planned: Planned
+    if (skip.has(folder)) {
+      planned = notBuilt(entry, 'leftOut', ON_PURPOSE)
     } else if (failure !== undefined) {
-      made = notBuilt(entry, 'notAttempted', NOT_ATTEMPTED)
+      planned = notBuilt(entry, 'notAttempted', NOT_ATTEMPTED)
     } else {
       try {
-        made = await plan(planning, entry)
+        planned = await plan(planning, entry)
       } catch (error) {
         failure = failureOfError(error)
-        made = notBuilt(entry, 'failed', failure.reason)
+        planned = notBuilt(entry, 'failed', failure.reason)
       }
     }
-    instances.push({ entry, plan: made })
-    blockers.push(...made.blockers)
+    if (planned.theirs !== undefined) theirs.set(folder, planned.theirs)
+    if (skip.has(folder) && run.served.has(folder)) await note(folder, entry.made.key)
+    instances.push({ entry, plan: planned })
+    blockers.push(...planned.blockers)
   }
 
   // An archive that cannot be read may hold experiments: it stops the run until it is dealt with.
   for (const read of old.instances) {
     if (read.archiveProblem !== undefined && !skip.has(read.old.folder)) {
       const reason = { code: 'ARCHIVE_UNREADABLE', message: read.archiveProblem }
-      blockers.push(blockerOf(read.old.folder, null, reason))
+      blockers.push(foundOf(read.old.folder, null, reason))
     }
   }
   const coverage = coverageOf(expected, instances, isLeftOut, blockers)
+  const facts: OfferFacts = { names: run.names, served: run.served, theirs }
+  // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
+  const found = [...blockers, ...(failure === undefined ? coverage.blockers : [])]
   return {
     unreadable: reports,
     instances,
-    // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
-    blockers: [...blockers, ...(failure === undefined ? coverage.blockers : [])],
+    blockers: found.map((one) => ({ ...one, action: actionOf(one.code, one.instance, facts) })),
+    facts,
     proof: coverage.proof,
     failure,
   }

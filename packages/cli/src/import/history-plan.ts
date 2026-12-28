@@ -144,14 +144,14 @@ export function planHistory(old: OldExperiment, isLive: boolean, nowIso: string)
   for (const event of events) {
     if ((isoOf(event.ms) as string) > nowIso) {
       note(
-        `a ${event.change} at ${isoOf(event.ms) as string} is later than the import time and was not carried`,
+        `the change '${event.change}' at ${isoOf(event.ms) as string} is later than the import time and was not carried`,
       )
       continue
     }
     const to = next(state, event.change)
     if (to === undefined) {
       note(
-        `a ${event.change} at ${isoOf(event.ms) as string} did not fit the order of states and was not carried`,
+        `the change '${event.change}' at ${isoOf(event.ms) as string} did not fit the order of states and was not carried`,
       )
       continue
     }

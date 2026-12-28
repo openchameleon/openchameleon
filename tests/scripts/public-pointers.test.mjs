@@ -54,6 +54,7 @@ test('a tracked file or link with a pointer fails; a clean one and a deleted one
   t.after(() => rmSync(root, { recursive: true, force: true }))
   writeFileSync(join(root, 'AGENTS.md'), `see ${FOLDER}/${PLANNING_DOC} for the plan`)
   writeFileSync(join(root, 'README.md'), 'plain words, nothing to follow')
+  writeFileSync(join(root, 'NOTES.md'), 'the zzneedle plan')
   writeFileSync(join(root, 'deleted.md'), 'deleted below, and not staged')
   const links = process.platform !== 'win32' // making one there can need a privilege
   if (links) symlinkSync(`${FOLDER}/${PLANNING_DOC}`, join(root, 'dangling'))
@@ -67,7 +68,7 @@ test('a tracked file or link with a pointer fails; a clean one and a deleted one
   }
   rmSync(join(root, 'deleted.md'))
   assert.deepEqual(
-    scanTracked(root, []).map((h) => h.f),
-    links ? ['AGENTS.md', 'dangling'] : ['AGENTS.md'],
+    scanTracked(root, [{ name: 'private needle #1', re: /zzneedle/ }]).map((h) => h.f),
+    links ? ['AGENTS.md', 'NOTES.md', 'dangling'] : ['AGENTS.md', 'NOTES.md'],
   )
 })

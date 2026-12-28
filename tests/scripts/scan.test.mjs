@@ -1,15 +1,16 @@
 /**
  * The scan rules, proven both ways: each fires on its plant and not on the look-alikes (a needle's substring
  * inside an unrelated word, a public repository URL, an example email address). Of the leak scan itself: it
- * finds a needle in a text file, in a binary file and in an old blob a later commit deleted, and its command line
- * never prints a needle and refuses to run without private ones. The needles here are made up; the real ones are never read
+ * finds a needle in a text file, in a binary file, in a path, in a link's text, in an old blob a later commit
+ * deleted and in commit and tag messages on any ref, and its command line never prints a needle and refuses an
+ * empty folder or a run without private ones. The needles here are made up; the real ones are never read
  * (`LEAK_NEEDLES_FILE=/dev/null`).
  */
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +18,7 @@ import { SCAN_NEEDLES, SCAN_RULES, findings, labelPath } from '../../scripts/sca
 import { scanHistory, scanTree } from '../../scripts/scan/leak-scan.mjs'
 import { parseExtraNeedles, scan } from '../../scripts/verify-tarballs.mjs'
 import {
+  DECISION_LOG,
   FOLDER,
   GITHUB_TOKEN,
   HOME_PATH,
@@ -65,6 +67,7 @@ describe('the rules', () => {
     }
     for (const [rule, text] of Object.entries(plants))
       assert.ok(scan(text, SCAN_NEEDLES).includes(rule), `${rule} must fire`)
+    assert.ok(scan(`see ${DECISION_LOG}`, SCAN_NEEDLES).includes('private document name'))
   })
 
   test('look-alikes do not fire', () => {
@@ -147,6 +150,9 @@ describe('snapshot scan', () => {
         Buffer.from([0, 1]),
       ]),
     )
+    writeFileSync(join(dir, 'zzacme.txt'), 'a clean text under a private name\n')
+    // A link to nothing: only its own text can be read. Windows needs a privilege to make one.
+    if (process.platform !== 'win32') symlinkSync('zz-hidden-repo-beta', join(dir, 'link'))
     result = scanTree(dir, RULES)
   })
 
@@ -155,6 +161,9 @@ describe('snapshot scan', () => {
   test('finds a planted needle in a text file and in a binary file', () => {
     assert.deepEqual(hitsFor('text.md'), ['private needle #1'])
     assert.deepEqual(hitsFor('binary.bin'), ['private needle #2'])
+    const inPath = result.hits.filter((h) => h.rule.endsWith('(in the path)'))
+    assert.deepEqual(names(inPath), ['private needle #1 (in the path)'])
+    if (process.platform !== 'win32') assert.deepEqual(hitsFor('link'), ['private needle #2'])
   })
 
   test('the CLI exits 1 on a hit and 0 on a clean folder, and never prints the needle', () => {
@@ -169,6 +178,9 @@ describe('snapshot scan', () => {
     const clean = tmp('snap-clean')
     writeFileSync(join(clean, 'a.md'), 'nothing to see\n')
     assert.equal(run(clean).status, 0)
+    const empty = run(tmp('snap-empty'))
+    assert.equal(empty.status, 2)
+    assert.match(empty.stderr, /holds no file/)
   })
 
   test('the CLI refuses to run without private needles', () => {
@@ -203,7 +215,7 @@ describe('history scan', () => {
     return d
   }
 
-  test('finds a needle in an old blob that a later commit deleted', () => {
+  test('finds a needle in a deleted blob, and in a commit and a tag message off HEAD', () => {
     const d = repo('old')
     writeFileSync(join(d, 'old.md'), 'the zzacme plan\n')
     git(d, ['add', '.'])
@@ -212,11 +224,21 @@ describe('history scan', () => {
     writeFileSync(join(d, 'new.md'), 'clean\n')
     git(d, ['add', '.'])
     git(d, ['commit', '-q', '-m', 'remove'])
-    const { hits, blobs, commits } = scanHistory(d, RULES)
-    assert.equal(commits, 2)
+    git(d, ['switch', '-q', '-c', 'side'])
+    git(d, ['commit', '-q', '--allow-empty', '-m', 'about zzacme'])
+    git(d, ['tag', '--no-sign', '-m', 'from zz-hidden-repo-gamma', 'v0'])
+    git(d, ['switch', '-q', 'main'])
+    const { hits, blobs, commits, tags } = scanHistory(d, RULES)
+    assert.deepEqual([commits, tags], [3, 1])
     assert.ok(blobs >= 2)
-    assert.deepEqual(names(hits), ['private needle #1'])
-    assert.match(hits[0].where, /^old\.md \(blob [0-9a-f]{10}\)$/)
+    assert.deepEqual(
+      hits.map((h) => `${h.rule}: ${h.where.replace(/[0-9a-f]{10}/, 'ID')}`).sort(),
+      [
+        'private needle #1: commit ID message',
+        'private needle #1: old.md (blob ID)',
+        'private needle #2: tag ID message',
+      ],
+    )
     // the working tree is clean: only the history holds it
     assert.deepEqual(names(scanTree(d, RULES).hits), [])
   })
