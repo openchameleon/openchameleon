@@ -106,6 +106,10 @@ async function readArchive(
   if (!isTree(archive.value) || !isTree(archive.value.experiments)) {
     return { problem: `${folder}/${ARCHIVE} does not hold experiments` }
   }
+  const { instanceName } = archive.value
+  if (typeof instanceName === 'string' && instanceName !== folder) {
+    return { problem: `${folder}/${ARCHIVE} belongs to another instance: ${MISSING}` }
+  }
   return { value: archive.value }
 }
 

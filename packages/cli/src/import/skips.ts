@@ -127,6 +127,8 @@ export interface Theirs {
   /** The new instance name. */
   readonly instance: string
   readonly experiment: string
+  /** True when it may be another old name's: nothing is to be done to it. */
+  readonly shared?: boolean
 }
 
 /** What must be known to offer a `--skip` honestly. */
