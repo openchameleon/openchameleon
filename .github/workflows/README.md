@@ -174,7 +174,7 @@ longer be pulled, pin the current one there.
 ## pr-text.yml
 
 Scans a pull request's public text: its title, body, head branch name, and the message, author and committer of every
-commit in `git log BASE..HEAD`. A squash merge copies the title and description into `main`'s history for good, so a
+commit in `git log BASE..HEAD`. All of it is public, and a squash merge puts commit messages into `main`'s history for good, so a
 credential, a local path, a private reference, an email address or a private needle in them is a leak. It runs the same
 rules as the by-hand scans (`scripts/scan/pr-text-scan.mjs --env`; the rules, the modes and the errors are in
 [`scripts/scan/README.md`](../../scripts/scan/README.md#pr-text-scanmjs)).
