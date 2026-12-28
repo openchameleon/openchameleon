@@ -5,7 +5,7 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 /** The severity of a log line. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** The level of every log code the library writes; `STORE_EMPTY` at startup is a `warn`. */
+/** The level of every log code the library writes; `STORE_EMPTY` is a `warn` when a server becomes ready with no document. */
 export const LOG_LEVELS = {
   EXPOSURES_NOT_RECORDED: 'warn',
   REFRESH_FAILED: 'warn',
@@ -425,11 +425,12 @@ export interface Chameleon {
   /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
   status(): RuntimeStatus
   /**
-   * Resolves when `status().ready` is true: everything the store lists is loaded. Without `timeoutMs` it waits as long as it takes. With
-   * it, it rejects with a `StartupError` (`NOT_READY`) after that many milliseconds, and loading
-   * goes on. `close()` rejects it with `CLOSED`, and every later call. A `timeoutMs` that is not an integer from 1
-   * to 2,147,483,647 rejects with a `RangeError`. The process keeps running
-   * while a wait is pending.
+   * Resolves when `status().ready` is true: everything the store lists is loaded. Without
+   * `timeoutMs` it waits as long as it takes. With it, it rejects with a `StartupError`
+   * (`NOT_READY`) after that many milliseconds, and loading goes on. When `close()` comes before
+   * ready it rejects with `CLOSED`, and so does every later call. A `timeoutMs` that is not an
+   * integer from 1 to 2,147,483,647 rejects with a `RangeError`. The process keeps running while a
+   * wait is pending.
    */
   waitUntilReady(options?: { readonly timeoutMs?: number }): Promise<void>
   /**

@@ -161,16 +161,17 @@ is not a function is a `TypeError`.
 - What a listener gets is frozen, lists included: every listener is handed the same object.
 
 `waitUntilReady({ timeoutMs })` gives each caller its own promise, which resolves when ready and
-rejects with a `StartupError`: `NOT_READY` at the timeout, `CLOSED` at `close()` and for every call after it.
-A call after `close()` rejects in a later turn of the event loop, so a program that tries again in a loop still
-hears its signals and timers. A `timeoutMs` outside 1 to
-2^31 - 1, or not an integer, is a rejection with a `RangeError`. One function, `startupProblem`, says why a pass did
+rejects with a `StartupError`: `NOT_READY` at the timeout, `CLOSED` when `close()` comes before
+ready, and for every call after that. A call after `close()` rejects in a later turn of the event loop, so a program
+that tries again in a loop still hears its signals and timers. A `timeoutMs` outside 1 to 2^31 - 1, or not an
+integer, is a rejection with a `RangeError`. One function, `startupProblem`, says why a pass did
 not load everything: `create` rejects with it, a background load is ready at the first pass without one, and a wait
 that gives up carries it as its `cause`. The messages:
 
 ```
  not ready after 2000 ms: the store has not answered yet. Loading goes on
  not ready after 2000 ms: the document of instance 'paywall' is invalid: … Loading goes on
+ not ready after 2000 ms: the store lists no instance document although this server holds some. Loading goes on
  close() was called before the experiments were loaded
 ```
 
@@ -719,21 +720,21 @@ A plain-object memo and a growing string, each planted in the sink once, both fa
 The level of each code is in `LOG_LEVELS` (`types.ts`). Every line is `logger.<level>(message,
 { code, ... })`; a `warn` or `error` line also raises the `error` event with the same code and message.
 
-| Code                     | Level | Written when                                               | Fields beside `code`                                                                                                                                                              |
-| ------------------------ | ----- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EXPOSURES_NOT_RECORDED` | warn  | the first pass, `onExposure` missing                       | none                                                                                                                                                                              |
-| `REFRESH_FAILED`         | warn  | first store failure of a streak                            | `error` (the failure kind)                                                                                                                                                        |
-| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour               | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
-| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store     | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
-| `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one   | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
-| `STORE_EMPTY`            | error | no document listed while some are held; warn at first load | none                                                                                                                                                                              |
-| `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                  | `instance`                                                                                                                                                                        |
-| `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name    | `instance`                                                                                                                                                                        |
-| `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check        | `instance`, `experiment`, `variation`                                                                                                                                             |
-| `INVALID_ID`             | warn  | `getVariation` got an id it cannot bucket                  | `instance`, `idType`                                                                                                                                                              |
-| `ON_EXPOSURE_FAILED`     | error | `onExposure` threw or rejected                             | `instance`, `errorName`, `errorCode` when it has one (never the error's message)                                                                                                  |
-| `LISTENER_FAILED`        | error | a listener of an event threw or rejected                   | `event`, `errorName`, and for `error` `forCode`                                                                                                                                   |
-| `NOT_READY`              | warn  | a default served before ready (`createInBackground`)       | none                                                                                                                                                                              |
+| Code                     | Level | Written when                                                      | Fields beside `code`                                                                                                                                                              |
+| ------------------------ | ----- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXPOSURES_NOT_RECORDED` | warn  | the first pass, `onExposure` missing                              | none                                                                                                                                                                              |
+| `REFRESH_FAILED`         | warn  | first store failure of a streak                                   | `error` (the failure kind)                                                                                                                                                        |
+| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour                      | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
+| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store            | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
+| `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one          | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
+| `STORE_EMPTY`            | error | no document listed while some are held; warn when ready with none | none                                                                                                                                                                              |
+| `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                         | `instance`                                                                                                                                                                        |
+| `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name           | `instance`                                                                                                                                                                        |
+| `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check               | `instance`, `experiment`, `variation`                                                                                                                                             |
+| `INVALID_ID`             | warn  | `getVariation` got an id it cannot bucket                         | `instance`, `idType`                                                                                                                                                              |
+| `ON_EXPOSURE_FAILED`     | error | `onExposure` threw or rejected                                    | `instance`, `errorName`, `errorCode` when it has one (never the error's message)                                                                                                  |
+| `LISTENER_FAILED`        | error | a listener of an event threw or rejected                          | `event`, `errorName`, and for `error` `forCode`                                                                                                                                   |
+| `NOT_READY`              | warn  | a default served before ready (`createInBackground`)              | none                                                                                                                                                                              |
 
 `ON_EXPOSURE_FAILED` is written by the exposure path (see Exposure). Who is called with what is in
 [Events and waitUntilReady](#events-and-waituntilready). A logger that throws is ignored. No line and no
