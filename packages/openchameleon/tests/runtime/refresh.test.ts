@@ -90,6 +90,7 @@ describe('refresh is one listing per interval, with jitter', () => {
   it('serves its default again when the document goes away', async () => {
     const h = await startHarness(async (a) => {
       await a.put('paywall', doc({ state: 'live' }))
+      await a.put('onboarding', doc()) // so the store is not emptied
     })
     const instance = h.runtime.getInstance('paywall', {
       default: { layout: 'classic', trialDays: 7 },

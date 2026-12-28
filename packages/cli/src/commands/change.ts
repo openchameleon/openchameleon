@@ -243,12 +243,22 @@ export function writeOptions(context: Context, expectedVersion?: string | null):
   }
 }
 
+const UNNAMED =
+  'note: the history will not name anybody: give --operator <name> or set OPENCHAMELEON_OPERATOR\n'
+
+/** Say, after a write that a history keeps, that it names nobody. */
+export function noteUnnamed(context: Context): void {
+  if (context.operator === undefined) context.io.stderr.write(UNNAMED)
+}
+
 /** What a write command says about its change: what it does to a document, and the library call that does it. */
 export interface Change<R> {
   /** Work out the change from the experiments as the snapshot holds them (throws `NotFoundError`). */
   readonly plan: (experiments: readonly Listed[]) => Plan
   /** The library call, made with the options it is given (the operator and the version that was shown). */
   readonly call: (handle: ManagementHandle, options: WriteOptions) => Promise<R>
+  /** The change removes the history it would be recorded in, so there is no name to ask for. */
+  readonly leavesNoHistory?: boolean
 }
 
 const CHANGED_WHILE_ASKING = 'the document changed while the question was open'
@@ -268,12 +278,17 @@ export async function applyChange<R>(
 ): Promise<{ plan: Plan; result: R }> {
   let snapshot = await snapshotOf(context, instance)
   let changed = false
+  const written = (plan: Plan, result: R): { plan: Plan; result: R } => {
+    // A change with no difference writes nothing.
+    if (plan.differences.length > 0 && change.leavesNoHistory !== true) noteUnnamed(context)
+    return { plan, result }
+  }
   for (;;) {
     const plan = change.plan(snapshot.experiments)
     const called = (): Promise<R> =>
       change.call(snapshot.handle, writeOptions(context, snapshot.version))
     if ((plan.confirm === null && !changed) || context.yes) {
-      return { plan, result: await called() }
+      return written(plan, await called())
     }
     await rehearse(context, snapshot, instance, change)
     await confirmed(
@@ -282,7 +297,7 @@ export async function applyChange<R>(
     )
     if (snapshot.pinned === undefined || (await snapshot.pinned.unchanged())) {
       try {
-        return { plan, result: await called() }
+        return written(plan, await called())
       } catch (error) {
         // A change that lands after that check is refused by the call itself: ask again.
         if (!(error instanceof ConflictError)) throw error

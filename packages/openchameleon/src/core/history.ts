@@ -109,7 +109,7 @@ export function applyChange(state: ExperimentState, change: Change): ExperimentS
   if ('refuse' in transition) {
     throw new ValidationError(
       transition.refuse,
-      `a ${change} is not allowed on an experiment that is ${state}`,
+      `cannot ${change} an experiment that is ${state === 'draft' ? 'a draft' : state}`,
     )
   }
   return transition.next
@@ -175,7 +175,7 @@ export function replayHistory(history: readonly HistoryEntry[]): ReplayResult {
     if (!('next' in transition) || transition.next === 'gone') {
       return bad(
         `${path}.change`,
-        `a ${entry.change} does not follow an experiment that is ${state}`,
+        `the change '${entry.change}' does not follow the state '${state}'`,
       )
     }
     const expected = entry.change === 'update' ? revision + 1 : revision

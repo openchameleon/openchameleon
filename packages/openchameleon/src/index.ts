@@ -57,6 +57,7 @@ export type {
   ManageOptions,
   ManagementHandle,
   RefreshInfo,
+  RuntimeStatus,
   StartInfo,
   Swapped,
   Variation,

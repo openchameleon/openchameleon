@@ -11,7 +11,8 @@ export interface ExperimentFile {
   readonly continueFrom?: string
   readonly control: ArmInput<JsonValue>
   readonly variations: readonly ArmInput<JsonValue>[]
-  readonly splits: readonly number[]
+  /** Left out with `continueFrom`: the split is the earlier experiment's. */
+  readonly splits?: readonly number[]
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -70,7 +71,14 @@ export function checkExperimentFile(value: unknown): ExperimentFile {
   if (value.control === undefined) refuse("'control' is required")
   const { variations, splits } = value
   if (!Array.isArray(variations)) refuse("'variations' is required and must be an array")
-  if (!Array.isArray(splits)) refuse("'splits' is required and must be an array of percentages")
+  // With continueFrom the library refuses any split given; without it one is required.
+  if (continueFrom !== undefined) {
+    if (splits !== undefined && !Array.isArray(splits)) {
+      refuse("leave 'splits' out: with continueFrom it comes from the earlier experiment")
+    }
+  } else if (!Array.isArray(splits)) {
+    refuse("'splits' is required and must be an array of percentages")
+  }
   return {
     name,
     ...(label === undefined ? {} : { label }),
@@ -78,7 +86,7 @@ export function checkExperimentFile(value: unknown): ExperimentFile {
     ...(continueFrom === undefined ? {} : { continueFrom }),
     control: arm(value.control, 'control'),
     variations: variations.map((entry: unknown, i) => arm(entry, `variations[${i}]`)),
-    splits: splits as number[],
+    ...(splits === undefined ? {} : { splits: splits as number[] }),
   }
 }
 

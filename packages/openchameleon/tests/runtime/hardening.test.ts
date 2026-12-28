@@ -225,7 +225,7 @@ describe('nothing after the read can end the loop or escape as an unhandled reje
 })
 
 describe('a refused document is read once per version', () => {
-  const broken = bytesOf('{"formatVersion":1,"experiments":[{"__proto__":1}]}')
+  const broken = bytesOf('{"formatVersion":2,"experiments":[{"__proto__":1}]}')
   const readsOf = (h: Awaited<ReturnType<typeof startHarness>>): number =>
     h.adapter.calls.reads.filter((key) => key === 'paywall.json').length
 
@@ -247,7 +247,7 @@ describe('a refused document is read once per version', () => {
     await h.clock.advance(INTERVAL)
     await h.clock.advance(INTERVAL)
     expect(readsOf(h)).toBe(1)
-    await h.adapter.put('paywall', bytesOf('{"formatVersion":1,"experiments":[{"__proto__":2}]}'))
+    await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":2}]}'))
     await h.clock.advance(INTERVAL)
     expect(readsOf(h)).toBe(2)
     await h.adapter.put('paywall', doc({ state: 'live' }))
@@ -282,9 +282,9 @@ describe('a clock that steps backwards counts as expired, never as muted', () =>
   it('the staleness repeat restarts when the clock goes back, and an age is never negative', () => {
     const s = new Staleness(1_000_000)
     let line = null as number | null
-    for (let i = 0; i < 10; i++) line = s.failure(1_000_000 + i, true).staleAgeMs
+    for (let i = 0; i < 10; i++) line = s.failure(1_000_000 + i, 'unreadable').staleAgeMs
     expect(line).not.toBeNull()
-    expect(s.failure(500_000, true).staleAgeMs).toBe(0)
+    expect(s.failure(500_000, 'unreadable').staleAgeMs).toBe(0)
     expect(s.success(400_000)).toEqual({ staleMs: 0 })
   })
 })
@@ -376,7 +376,7 @@ describe('INVALID_PAYLOAD says what happens for each case', () => {
 describe('onRefresh follows a successful refresh only', () => {
   it('a refused-only refresh reads the store cleanly and calls onRefresh', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc()))
-    await h.adapter.put('paywall', bytesOf('{"formatVersion":1,"experiments":[{"__proto__":1}]}'))
+    await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":1}]}'))
     await h.clock.advance(INTERVAL)
     expect(h.lines('DOCUMENT_REFUSED')).toHaveLength(1)
     expect(h.refreshes).toHaveLength(1)

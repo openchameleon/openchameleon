@@ -100,7 +100,7 @@ tag, and a publish behind a protected environment — see [`RELEASING.md`](RELEA
 
 ## Invariants
 
-- **Byte-stable bucketing**: the assignment function is specified — one canonical hash, a salt per experiment and the
+- **Byte-stable bucketing**: the assignment function is specified — one canonical hash, a seed per experiment and the
   id rule — and published with cross-language conformance vectors; changing it is a breaking, versioned event.
 - **Exposure logging by construction**: an id put in an arm records one exposure, with a key that lets repeats be
   dropped; the default, a forced view and an invalid id never record one. Wherever `onExposure` is documented, it

@@ -66,7 +66,7 @@ An experiment is live when the index's `activeExperiment` names it, archived whe
 otherwise a draft (never activated) or stopped. `getVariation` served from the index, never from the variation files.
 A first split of `0` made the old bucketing fall back to an equal split (its test is on the truthiness of
 `splits[0]`), and so did a split list that did not match the arm count. Moving an experiment never preserves who
-was in which arm: the old assignment used an instance seed, the new one a salt per experiment.
+was in which arm: the old assignment used an instance seed, the new one a random seed per experiment.
 
 ## The files
 

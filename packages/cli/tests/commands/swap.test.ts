@@ -13,7 +13,15 @@ afterEach(() => h.cleanup())
 describe('swap', () => {
   it('stops one experiment and makes the other live in one write, for a person', async () => {
     const before = h.fake.calls.length
-    const out = await h.run('swap', 'paywall', 'live-one', 'old-one', '--yes')
+    const out = await h.run(
+      'swap',
+      'paywall',
+      'live-one',
+      'old-one',
+      '--yes',
+      '--operator',
+      'alice',
+    )
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout).toBe(
       [
