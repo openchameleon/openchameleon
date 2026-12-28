@@ -65,6 +65,16 @@ describe('waiting for ready keeps the process running', () => {
   })
 
   it(
+    'and not when nobody waits, though the first load is still running',
+    { timeout: LIMIT },
+    async () => {
+      const { output, exited } = run('nobody')
+      expect(await exited).toBe(0)
+      expect(output).toEqual({ out: 'started\n', err: '' })
+    },
+  )
+
+  it(
     'and not after: a program whose wait timed out ends by itself',
     { timeout: LIMIT },
     async () => {

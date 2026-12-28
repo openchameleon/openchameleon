@@ -231,7 +231,12 @@ function assemble(plan: Plan, results: ReadonlyMap<string, Loaded>): Pass {
         break
       case 'refused':
         refused.push({ name, loaded })
-        refusedVersions.set(name, { version: versions.get(name) as string, loaded })
+        // The version of the bytes that were read, when the store gives it: the listing's may be of a
+        // good document that was being written again, and must not be remembered as refused.
+        refusedVersions.set(name, {
+          version: loaded.version ?? (versions.get(name) as string),
+          loaded,
+        })
         break
       case 'unchanged':
         break
@@ -261,6 +266,12 @@ function storeError({
   readonly failure: PassFailure
   readonly cause?: unknown
 }): StartupError {
+  if (failure === 'empty') {
+    return startupError(
+      'STORE_UNREACHABLE',
+      'the store lists no instance document although this server holds some',
+    )
+  }
   return failure === 'accessDenied'
     ? startupError(
         'STORE_ACCESS_DENIED',
@@ -304,7 +315,7 @@ function startupProblem(pass: Pass): StartupError | undefined {
 const NAMES_IN_MESSAGE = 10
 
 function closedBeforeReady(): StartupError {
-  return startupError('NOT_READY', 'close() was called before the experiments were loaded')
+  return startupError('CLOSED', 'close() was called before the experiments were loaded')
 }
 
 function startupError(code: StartupErrorCode, message: string, cause?: unknown): StartupError {
@@ -682,11 +693,17 @@ export class Runtime implements Chameleon {
     if (changed.length > 0 || removed.length > 0) {
       this.#swap(entries, [...changed, ...removed])
     }
-    this.#ready ||= this.#problem === undefined
+    // A listener told of a refused payload may have closed it.
+    if (this.#closed) return
+    if (!wasReady && this.#problem === undefined) {
+      this.#ready = true
+      for (const waiter of this.#waiters) waiter.resolve()
+    }
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
-    if (starting) this.#reportStart(pass)
+    if (!wasReady && this.#ready && pass.listed.size === 0) this.#reportNoDocument()
+    if (starting) for (const name of this.#instances.keys()) this.#reportNotFound(name)
     this.#count(pass, startedAt)
     // Frozen: both events, and every listener, get this same object.
     const moved = Object.freeze({
@@ -702,7 +719,6 @@ export class Runtime implements Chameleon {
   }
 
   #becameReady(): void {
-    for (const waiter of this.#waiters) waiter.resolve()
     // Frozen: a late listener gets this same object.
     const instances = Object.freeze(versionsOf(this.#snapshot.entries).map((i) => Object.freeze(i)))
     this.#events.emit('ready', Object.freeze({ instances }))
@@ -752,7 +768,10 @@ export class Runtime implements Chameleon {
       return Promise.reject(new RangeError(`timeoutMs must be an integer from 1 to ${MAX_WAIT_MS}`))
     }
     if (this.#ready) return Promise.resolve()
-    if (this.#closed) return Promise.reject(closedBeforeReady())
+    if (this.#closed) {
+      // Not at once: a caller that tries again in a loop would never let a timer or a signal run.
+      return new Promise((_, reject) => setImmediate(() => reject(closedBeforeReady())))
+    }
     return new Promise<void>((resolve, reject) => {
       const settle = (): void => {
         this.#waiters.delete(waiter)
@@ -799,17 +818,14 @@ export class Runtime implements Chameleon {
     return this
   }
 
-  /** What only the start says: a store with no document, and instances already asked for that have none. */
-  #reportStart(pass: Pass & { readonly ok: true }): void {
-    if (pass.listed.size === 0) {
-      this.#reporter.emit({
-        code: 'STORE_EMPTY',
-        level: 'warn',
-        message:
-          'the store holds no instance document, so every instance serves its default: a new store, or the wrong bucket, prefix or folder',
-      })
-    }
-    for (const name of this.#instances.keys()) this.#reportNotFound(name)
+  /** Ready with nothing: right for a new store, and the only sign of a wrong one. */
+  #reportNoDocument(): void {
+    this.#reporter.emit({
+      code: 'STORE_EMPTY',
+      level: 'warn',
+      message:
+        'the store holds no instance document, so every instance serves its default: a new store, or the wrong bucket, prefix or folder',
+    })
   }
 
   #reportEmpty(): void {
@@ -1047,11 +1063,7 @@ export class Runtime implements Chameleon {
   close(): Promise<void> {
     this.#closed = true
     this.#events.close()
-    // A listener can close between `ready` turning true and its waiters being told.
-    for (const waiter of this.#waiters) {
-      if (this.#ready) waiter.resolve()
-      else waiter.reject(closedBeforeReady())
-    }
+    for (const waiter of this.#waiters) waiter.reject(closedBeforeReady())
     this.#holdWhileAwaited()
     if (this.#timer !== undefined) {
       this.#clock.clearTimeout(this.#timer)

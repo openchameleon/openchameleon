@@ -29,6 +29,7 @@ const classes: Record<keyof typeof ERROR_CODES, ErrorClass> = {
  * to another class fails as surely as adding or removing one. */
 const specClassOf: Record<keyof typeof ERROR_CODES, readonly string[]> = {
   StartupError: [
+    'CLOSED',
     'INVALID_DOCUMENT',
     'NOT_READY',
     'STORE_ACCESS_DENIED',
@@ -71,6 +72,7 @@ describe('error classes', () => {
 /** The codes the library API's error table lists, written out so a drift in either direction fails. */
 const specCodes = [
   'ANOTHER_EXPERIMENT_LIVE',
+  'CLOSED',
   'CONDITIONAL_WRITES_UNSUPPORTED',
   'CONFLICT',
   'CONTINUE_FROM_MISMATCH',

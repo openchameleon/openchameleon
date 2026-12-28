@@ -29,6 +29,8 @@ export class Events {
     refresh: new Map(),
     error: new Map(),
   }
+  /** The `ready` listeners already told: each hears it once, and is not kept. */
+  readonly #told = new WeakSet<AnyListener>()
   readonly #failed: ListenerFailure
   /** Kept for a `ready` listener that arrives late. */
   #ready: ReadyInfo | undefined
@@ -42,7 +44,7 @@ export class Events {
 
   on<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): void {
     const listeners = this.#of(event, listener)
-    if (listeners.has(listener)) return
+    if (listeners.has(listener) || (event === 'ready' && this.#told.has(listener))) return
     const registration = {}
     listeners.set(listener, registration)
     const ready = this.#ready
@@ -55,6 +57,7 @@ export class Events {
 
   off<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): void {
     this.#of(event, listener).delete(listener)
+    if (event === 'ready') this.#told.delete(listener)
   }
 
   emit<E extends ChameleonEvent>(event: E, info: ChameleonEvents[E]): void {
@@ -64,7 +67,11 @@ export class Events {
       this.#held.push(info as ErrorInfo)
       return
     }
-    for (const listener of [...this.#listeners[event].keys()]) {
+    const listeners = this.#listeners[event]
+    for (const listener of [...listeners.keys()]) {
+      // An earlier listener may have closed the object or removed this one.
+      if (this.#closed) return
+      if (!listeners.has(listener)) continue
       this.#call(event, listener as ChameleonListener<E>, info)
     }
   }
@@ -103,6 +110,10 @@ export class Events {
     listener: ChameleonListener<E>,
     info: ChameleonEvents[E],
   ): void {
+    if (event === 'ready') {
+      this.#listeners.ready.delete(listener)
+      this.#told.add(listener)
+    }
     const failed = (error: unknown): void => this.#failed(event, error, info)
     try {
       Promise.resolve(listener(info)).catch(failed)

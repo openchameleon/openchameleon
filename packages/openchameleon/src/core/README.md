@@ -492,7 +492,7 @@ failure it is; the code says exactly which one.
 Error
 └── ChameleonError                       code: ErrorCode
     ├── StartupError                     STORE_UNREACHABLE, STORE_ACCESS_DENIED,
-    │                                    UNKNOWN_FORMAT_VERSION, INVALID_DOCUMENT, NOT_READY
+    │                                    UNKNOWN_FORMAT_VERSION, INVALID_DOCUMENT, NOT_READY, CLOSED
     ├── ValidationError                  INVALID_NAME, INVALID_PAYLOAD, DOCUMENT_TOO_LARGE,
     │   │                                INVALID_SPLIT_TABLE, DEFAULT_MISMATCH, FORCE_UNRESOLVED,
     │   │                                EXPERIMENT_EXISTS, ANOTHER_EXPERIMENT_LIVE, INVALID_STATE,

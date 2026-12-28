@@ -1,5 +1,5 @@
 // A program that waits for a store, run as its own process to see whether Node keeps it running.
-// Run with one of: timeout, forever, gave-up, ready, listener, create. It awaits inside a function, as a server's
+// Run with one of: timeout, forever, gave-up, ready, listener, create, nobody. It awaits inside a function, as a server's
 // `main` does, so nothing but a timer or a handle keeps it alive.
 import { OpenChameleon } from '../../src/api/open-chameleon.js'
 import type { IStorageAdapter } from '../../src/storage/adapter.js'
@@ -9,7 +9,7 @@ const storage: IStorageAdapter = {
   capabilities: { conditionalWrites: true },
   list: async () => {
     // A store that never answers, with nothing open that would keep Node running.
-    if (mode === 'create') await new Promise(() => undefined)
+    if (mode === 'create' || mode === 'nobody') await new Promise(() => undefined)
     return mode === 'ready' ? { ok: true, entries: [] } : { ok: false, kind: 'unreachable' }
   },
   read: async () => ({ ok: false, kind: 'unreachable' }),
@@ -24,7 +24,10 @@ async function main(): Promise<void> {
     return
   }
   const chameleon = OpenChameleon.createInBackground({ storage, logger: quiet })
-  if (mode === 'listener') {
+  if (mode === 'nobody') {
+    chameleon.on('error', () => undefined)
+    console.log('started')
+  } else if (mode === 'listener') {
     chameleon.on('ready', () => console.log('ready'))
     console.log('waiting')
   } else if (mode === 'timeout') {

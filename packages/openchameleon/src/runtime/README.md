@@ -154,12 +154,16 @@ is not a function is a `TypeError`.
 - `create` resolves only after its first pass, when nobody could be listening. The `error` events of
   that pass are held and delivered on the next tick after it resolves, so a listener added on the line
   after `await` gets them. The logger gets its lines at once.
-- `close()` stops all of them, `ready` for a late listener included. Nothing is raised
-  after it, also when a listener calls it in the middle of a pass.
+- `close()` stops all of them, `ready` for a late listener included. No listener is called after it, also when
+  another listener calls it in the middle of an event; nor is one that an earlier listener removed.
+- A `ready` listener is let go of once it was told. Adding the same function again does not call it again,
+  unless it was removed with `off` in between.
 - What a listener gets is frozen, lists included: every listener is handed the same object.
 
 `waitUntilReady({ timeoutMs })` gives each caller its own promise, which resolves when ready and
-rejects with `StartupError` `NOT_READY` at the timeout or at `close()`. A `timeoutMs` outside 1 to
+rejects with a `StartupError`: `NOT_READY` at the timeout, `CLOSED` at `close()` and for every call after it.
+A call after `close()` rejects in a later turn of the event loop, so a program that tries again in a loop still
+hears its signals and timers. A `timeoutMs` outside 1 to
 2^31 - 1, or not an integer, is a rejection with a `RangeError`. One function, `startupProblem`, says why a pass did
 not load everything: `create` rejects with it, a background load is ready at the first pass without one, and a wait
 that gives up carries it as its `cause`. The messages:
@@ -220,6 +224,8 @@ A refresh of a server that holds both, however it was started:
   keeps serving and `STORE_EMPTY` repeats until a document is back or the server restarts.
 - When the documents return, `CONFIG_RECOVERED` follows as after any store failure.
 - A server that never held a document (no experiment created yet) logs nothing on its refreshes.
+- The same rule holds before ready: a server that loaded some documents and then sees an empty listing stays not
+  ready. (A new server holds nothing, so for it the same store is an empty one, and it is ready.)
 - `INSTANCE_NOT_FOUND` (info) is written once per name per process, when `getInstance` first asks for
   a name the last listing did not show, or at the first listing for names asked for before it. It is
   expected before an instance's first experiment exists, and is the only sign of a mistyped name.
@@ -268,7 +274,8 @@ reads queued behind them. Anything unexpected thrown after the read, or by the c
 random source while scheduling, is caught: it counts as a failed refresh and scheduling is retried
 after one interval on the real timer, so no rejection escapes and the loop does not stop.
 
-A document refused at some version is remembered with that version: while the listing still shows
+A document refused at some version is remembered with the version of the bytes that were read (a good file read
+while it was being written is therefore read again), or the listing's when the adapter stopped before reading: while the listing still shows
 it, it is not downloaded again, yet each refresh still counts as not fully successful and repeats
 `DOCUMENT_REFUSED` (rate-limited). A new version is read again.
 
@@ -738,7 +745,7 @@ and name only structural paths.
 `Reporter` keeps the time of the last line written for each (code, instance) pair, the instance being
 empty for whole-store lines. A line inside 60 seconds of the last one for its pair is dropped for the
 logger and for the `error` event alike, so the two always agree. Every code is limited, `LISTENER_FAILED` and
-`CONFIG_RECOVERED` included, and all listeners share one `LISTENER_FAILED` allowance per minute. The map
+`CONFIG_RECOVERED` included. `LISTENER_FAILED` has one allowance for each event. The map
 is pruned of expired pairs once it passes 1,024.
 
 ```
@@ -774,7 +781,7 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | `create`                                       | listing or a read answers `unreachable` or `failed`, or the adapter throws                                                                              | `StartupError` `STORE_UNREACHABLE` (the throw is the `cause`) (`createInBackground` serves defaults)                                                                                                                                   |
 | `create`                                       | a document with another `formatVersion`                                                                                                                 | `StartupError` `UNKNOWN_FORMAT_VERSION`, naming the instance (not thrown by `createInBackground`)                                                                                                                                      |
 | `create`                                       | a document that is too large, not UTF-8, not JSON or breaks a rule, or a listed name that is a link or a folder                                         | `StartupError` `INVALID_DOCUMENT`, naming the instance and the rule (not thrown by `createInBackground`)                                                                                                                               |
-| `waitUntilReady`                               | the timeout passed, or `close()` before ready                                                                                                           | `StartupError` `NOT_READY`                                                                                                                                                                                                             |
+| `waitUntilReady`                               | the timeout passed; or `close()` before ready                                                                                                           | `StartupError` `NOT_READY`; or `CLOSED`                                                                                                                                                                                                |
 | `waitUntilReady`                               | a `timeoutMs` that is not an integer from 1 to 2^31 - 1                                                                                                 | a rejection with a `RangeError`                                                                                                                                                                                                        |
 | `on`, `off`                                    | an unknown event, or a listener that is not a function                                                                                                  | `TypeError`                                                                                                                                                                                                                            |
 | `getInstance`                                  | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |

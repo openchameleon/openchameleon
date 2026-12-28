@@ -81,7 +81,7 @@
   },
   {
     "entry": "openchameleon (referenced) ERROR_CODES",
-    "reason": "NOT_READY added: waitUntilReady timed out, or close() came first"
+    "reason": "NOT_READY and CLOSED added: waitUntilReady timed out, or close() came first"
   },
   {
     "entry": "openchameleon Chameleon.on",

@@ -9,6 +9,7 @@ export const ERROR_CODES = {
     'UNKNOWN_FORMAT_VERSION',
     'INVALID_DOCUMENT',
     'NOT_READY',
+    'CLOSED',
   ],
   ValidationError: [
     'INVALID_NAME',

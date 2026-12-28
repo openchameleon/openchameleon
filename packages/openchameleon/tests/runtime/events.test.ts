@@ -10,6 +10,7 @@ import {
   doc,
   FakeClock,
   startHarness,
+  type ControlledAdapter,
 } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
@@ -81,15 +82,23 @@ describe('createInBackground returns at once', () => {
 
 describe('before ready', () => {
   it('says ready false, lists no instance, and logs no INSTANCE_NOT_FOUND from getInstance', async () => {
-    const t = await started()
+    const p = await prepared()
+    const list = p.adapter.list.bind(p.adapter)
+    let answer = (): void => undefined
+    p.adapter.list = async (prefix) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return list(prefix)
+    }
+    const t = { ...p, chameleon: p.start() }
     t.chameleon.getInstance('paywal', { default: DEFAULT })
-    await t.chameleon
-      .manage('written')
-      .createExperiment({ name: 'w' }, control, [slideshow], [50, 50])
+    const written = t.chameleon.manage('written')
+    await written.createExperiment({ name: 'w' }, control, [slideshow], [50, 50])
+    await written.activateExperiment({ name: 'w' })
     expect(t.chameleon.status().ready).toBe(false)
     expect(t.chameleon.getAllInstances()).toEqual([])
     expect(t.chameleon.getActiveInstances()).toEqual([])
     expect(t.logs.map((l) => l.code)).not.toContain('INSTANCE_NOT_FOUND')
+    answer()
     await t.clock.advance(0)
     // Once the store has answered, the name with no document is said.
     expect(t.logs.map((l) => l.code)).toContain('INSTANCE_NOT_FOUND')
@@ -160,6 +169,39 @@ describe('before ready', () => {
     await settle()
     expect(t.logs.map((l) => l.code)).not.toContain('NOT_READY')
     await t.chameleon.close()
+  })
+
+  it('says once, not at every refresh, that onExposure is missing', async () => {
+    const h = await backgroundHarness((a) => a.put('paywall', doc()), { onExposure: undefined })
+    await h.clock.advance(5 * INTERVAL)
+    expect(h.lines('EXPOSURES_NOT_RECORDED')).toHaveLength(1)
+    await h.chameleon.close()
+  })
+
+  it('reads a document again that was read while it was being written', async () => {
+    const p = await prepared()
+    const read = p.adapter.read.bind(p.adapter)
+    p.adapter.read = async () => {
+      p.adapter.read = read
+      return { ok: true, status: 'found', bytes: bytesOf('{"half'), version: 'half' }
+    }
+    const chameleon = p.start()
+    await p.clock.advance(0)
+    expect(chameleon.status().ready).toBe(false)
+    // The listing shows the same version as before: that of the whole document.
+    await p.clock.advance(INTERVAL)
+    expect(chameleon.status().ready).toBe(true)
+    await chameleon.close()
+  })
+
+  it('warns STORE_EMPTY when the only document was refused and then goes', async () => {
+    const h = await backgroundHarness((a) => a.put('paywall', bytesOf('{not json')))
+    expect(h.lines('STORE_EMPTY')).toEqual([])
+    h.adapter.remove('paywall')
+    await h.clock.advance(INTERVAL)
+    expect(h.ready).toEqual([{ instances: [] }])
+    expect(h.lines('STORE_EMPTY').map((l) => l.level)).toEqual(['warn'])
+    await h.chameleon.close()
   })
 
   it('close stops everything: no store call, no event, no log line, no timer', async () => {
@@ -262,12 +304,59 @@ describe('waitUntilReady', () => {
     await settle()
     for (const outcome of [rejected, unbounded]) {
       expect(outcome.error).toMatchObject({
-        code: 'NOT_READY',
+        code: 'CLOSED',
         message: 'close() was called before the experiments were loaded',
       })
     }
     expect(down.clock.pending).toBe(0)
     await expect(down.chameleon.waitUntilReady()).rejects.toThrow('close() was called')
+  })
+
+  it('after close, a loop that tries again lets timers and signals run', async () => {
+    const t = await started('down')
+    await t.chameleon.close()
+    let tries = 0
+    let stop = false
+    const loop = async (): Promise<void> => {
+      while (!stop && tries < 10_000) {
+        await t.chameleon.waitUntilReady().catch(() => (tries += 1))
+      }
+    }
+    const looping = loop()
+    await settle()
+    await settle()
+    stop = true
+    await looping
+    expect(tries).toBeGreaterThan(0)
+    expect(tries).toBeLessThan(10_000)
+  })
+
+  it('gives the reason of the last pass, not of the first', async () => {
+    const t = await started('broken')
+    t.adapter.listFault = 'unreachable'
+    await t.clock.advance(0)
+    const waiting = watch(t.chameleon.waitUntilReady({ timeoutMs: 2 * INTERVAL }))
+    t.adapter.listFault = undefined
+    await t.clock.advance(2 * INTERVAL)
+    expect(waiting.error?.message).toContain("the document of instance 'paywall' is invalid")
+    await t.chameleon.close()
+  })
+
+  it('an emptied store before ready is not ready, and the reason says so', async () => {
+    const h = await backgroundHarness(async (a) => {
+      await a.put('alpha', doc())
+      await a.put('beta', bytesOf('{not json'))
+    })
+    h.adapter.remove('alpha')
+    h.adapter.remove('beta')
+    await h.clock.advance(INTERVAL)
+    const waiting = watch(h.chameleon.waitUntilReady({ timeoutMs: 1 }))
+    await h.clock.advance(1)
+    expect(h.lines('STORE_EMPTY').map((l) => l.level)).toEqual(['error'])
+    expect(waiting.error?.message).toBe(
+      'not ready after 1 ms: the store lists no instance document although this server holds some. Loading goes on',
+    )
+    await h.chameleon.close()
   })
 
   it('takes a timeoutMs from 1 to 2^31 - 1 and rejects any other with a RangeError', async () => {
@@ -368,6 +457,31 @@ describe('waitUntilReady', () => {
     expect(chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
   })
 
+  it('closed by a listener in the pass that made it ready: resolves, or rejects if not ready yet', async () => {
+    const closing = async (code: string, fill: (a: ControlledAdapter) => Promise<void>) => {
+      const h = await backgroundHarness(async (a) => {
+        await a.put('alpha', doc({ state: 'live' }))
+        await a.put('beta', bytesOf('{not json'))
+      })
+      h.chameleon.on('error', (info) => void (info.code === code && h.chameleon.close()))
+      const waiting = watch(h.chameleon.waitUntilReady())
+      await fill(h.adapter)
+      h.chameleon.getInstance('beta', { default: { other: 1 } })
+      await h.clock.advance(INTERVAL)
+      return { waiting, ready: h.chameleon.status().ready }
+    }
+    // The line about a document that is gone comes after ready.
+    const removed = await closing('INSTANCE_REMOVED', async (a) => {
+      a.remove('alpha')
+      await a.put('beta', doc())
+    })
+    expect([removed.waiting.state, removed.ready]).toEqual(['resolved', true])
+    // The line about a payload the code refuses comes before it.
+    const refused = await closing('INVALID_PAYLOAD', (a) => a.put('beta', doc({ state: 'live' })))
+    expect([refused.waiting.state, refused.ready]).toEqual(['rejected', false])
+    expect(refused.waiting.error?.code).toBe('CLOSED')
+  })
+
   it('closed by an error listener while it loads: not ready, and the wait rejects', async () => {
     const t = await started('down')
     await t.clock.advance(0)
@@ -421,6 +535,23 @@ describe('on and off', () => {
     await h.clock.advance(INTERVAL)
     expect(calls).toEqual(['first', 'second', 'second'])
     await h.chameleon.close()
+  })
+
+  it('calls no listener that an earlier one removed, nor any after one that closes', async () => {
+    const h = await startHarness((a) => a.put('paywall', doc()))
+    const removed = vi.fn()
+    const after = vi.fn()
+    h.chameleon
+      .on('change', () => void h.chameleon.off('change', removed))
+      .on('change', removed)
+      .on('refresh', () => void h.chameleon.close())
+      .on('refresh', after)
+    await h.adapter.put('paywall', doc({ state: 'live' }))
+    await h.clock.advance(INTERVAL)
+    expect(h.changes).toHaveLength(1)
+    expect(h.refreshes).toHaveLength(1)
+    expect(removed).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
   })
 
   it('refuses an unknown event and a listener that is not a function with a TypeError', async () => {

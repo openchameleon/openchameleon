@@ -427,7 +427,7 @@ export interface Chameleon {
   /**
    * Resolves when `status().ready` is true: everything the store lists is loaded. Without `timeoutMs` it waits as long as it takes. With
    * it, it rejects with a `StartupError` (`NOT_READY`) after that many milliseconds, and loading
-   * goes on. `close()` while it waits rejects it too. A `timeoutMs` that is not an integer from 1
+   * goes on. `close()` rejects it with `CLOSED`, and every later call. A `timeoutMs` that is not an integer from 1
    * to 2,147,483,647 rejects with a `RangeError`. The process keeps running
    * while a wait is pending.
    */
