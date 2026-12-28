@@ -24,7 +24,20 @@ export interface Summary {
   /** What the run leaves out without being asked to: each makes it exit 1. */
   readonly leftOut: readonly SummaryEntry[]
   /** Live experiments left out with `--skip`; `experiment` is `null` when it cannot be read. */
-  readonly liveLeftOut: readonly { readonly instance: string; readonly experiment: string | null }[]
+  readonly liveLeftOut: readonly {
+    readonly instance: string
+    readonly experiment: string | null
+    /** The experiment the new store has live in its place, which goes on serving. */
+    readonly newStoreServes?: string
+  }[]
+  /** Instances with a live experiment whose name the code has to change. */
+  readonly renamed: readonly { readonly oldName: string; readonly newName: string }[]
+  /** What a folder copy holds and the import did not read: each makes it exit 1 until skipped. */
+  readonly unread: readonly {
+    readonly path: string
+    readonly kind: 'experimentFolder' | 'link'
+    readonly do: string
+  }[]
   /** Present when `--map` was asked for and could not be written. */
   readonly mapFailed?: true
   /** Every instance with a payload that does not fit its default, live or not. */
@@ -68,6 +81,8 @@ export interface Reason {
 export interface ReportExperiment {
   /** The `name-id` string the old index filed it under. */
   readonly oldKey: string
+  /** True when the record is the one in `archive.json`. */
+  readonly inArchive: boolean
   readonly oldId: string | null
   /** The old free-text title (kept as the new label); `null` when the record could not be read. */
   readonly oldName: string | null
@@ -154,8 +169,10 @@ export function summaryOf(
     readonly exitCode: number
     readonly needsValidate: readonly string[]
     readonly liveLeftOut: Summary['liveLeftOut']
+    readonly renamed: Summary['renamed']
+    readonly unread: Summary['unread']
     readonly mapFailed: boolean
-    readonly doFor: (code: string, instance: string, oldKey: string | null) => string
+    readonly doFor: (code: string, instance: string, record?: ReportExperiment) => string
   },
 ): Summary {
   const stopped = report.blockers.length > 0 || report.check?.differs === true
@@ -166,8 +183,9 @@ export function summaryOf(
   const leftOut: SummaryEntry[] = []
   const blocked = new Set(report.blockers.map((one) => `${one.instance}\0${one.experiment}`))
   const blockedWhole = new Set(report.blockers.map((one) => one.instance))
-  const add = (instance: string, experiment: string | null, code: string): void => {
-    leftOut.push({ instance, experiment, code, do: more.doFor(code, instance, experiment) })
+  const add = (instance: string, code: string, record?: ReportExperiment): void => {
+    const experiment = record?.oldKey ?? null
+    leftOut.push({ instance, experiment, code, do: more.doFor(code, instance, record) })
   }
   for (const instance of report.instances) {
     const here = instance.experiments.filter((one) => one.status === wanted).length
@@ -179,7 +197,7 @@ export function summaryOf(
     if (instance.status === 'skipped') {
       // One line for the instance: its experiments have no reason of their own.
       if (!blockedWhole.has(instance.oldName)) {
-        add(instance.oldName, null, instance.reason?.code ?? 'UNEXPECTED')
+        add(instance.oldName, instance.reason?.code ?? 'UNEXPECTED')
       }
       continue
     }
@@ -189,11 +207,7 @@ export function summaryOf(
       const served =
         one.reason?.code === 'ANOTHER_EXPERIMENT_LIVE' && blockedWhole.has(instance.oldName)
       if (undone && !served && !blocked.has(`${instance.oldName}\0${one.oldKey}`)) {
-        // Of a name-id filed twice, --skip takes the archived copy: the other goes with its instance.
-        const copied =
-          one.reason?.code !== 'DUPLICATE_RECORD' &&
-          instance.experiments.filter((other) => other.oldKey === one.oldKey).length > 1
-        add(instance.oldName, copied ? null : one.oldKey, one.reason?.code ?? 'UNEXPECTED')
+        add(instance.oldName, one.reason?.code ?? 'UNEXPECTED', one)
       }
     }
   }
@@ -209,6 +223,8 @@ export function summaryOf(
     })),
     leftOut,
     liveLeftOut: more.liveLeftOut,
+    renamed: more.renamed,
+    unread: more.unread,
     ...(more.mapFailed ? { mapFailed: true as const } : {}),
     customValidate: more.needsValidate,
     exitCode: more.exitCode,
@@ -331,7 +347,7 @@ function blockerLines(blockers: readonly Blocker[]): string[] {
 }
 
 /** The one way forward that always works. */
-export const WAY_FORWARD =
+const WAY_FORWARD =
   'to change anything old: copy the old bucket to a folder (on a disk that keeps upper and lower case), edit the copy, and import it with --from-dir; the old store stays as it is'
 
 function proofLines(report: Report): string[] {
@@ -358,6 +374,57 @@ function customLines(report: Report): string[] {
   ]
 }
 
+/** The live experiments left out, apart by what their users get. */
+function liveLeftOutLines(left: Summary['liveLeftOut']): string[] {
+  const line = (one: Summary['liveLeftOut'][number]): string =>
+    one.experiment === null
+      ? `  ${quoted(one.instance)} (which one cannot be read)`
+      : `  ${quoted(one.instance)} ${quoted(one.experiment)}`
+  const toDefault = left.filter((one) => one.newStoreServes === undefined)
+  const toTheirs = left.filter((one) => one.newStoreServes !== undefined)
+  return [
+    ...(toDefault.length === 0
+      ? []
+      : [
+          '',
+          'live experiments left out with --skip: their users will get the default',
+          ...toDefault.map(line),
+        ]),
+    ...(toTheirs.length === 0
+      ? []
+      : [
+          '',
+          'live experiments left out with --skip, where the new store has its own live, which goes on serving:',
+          ...toTheirs.map((one) => `${line(one)}: ${quoted(one.newStoreServes as string)}`),
+        ]),
+  ]
+}
+
+function renamedLines(renamed: Summary['renamed']): string[] {
+  if (renamed.length === 0) return []
+  return [
+    '',
+    'renamed instances with a live experiment: your code must ask for the new name',
+    ...renamed.map((one) => `  ${quoted(one.oldName)} -> getInstance(${quoted(one.newName)}, ...)`),
+  ]
+}
+
+function unreadLines(unread: Summary['unread']): string[] {
+  if (unread.length === 0) return []
+  const what = {
+    experimentFolder: 'files of an experiment that neither index.json nor archive.json lists',
+    link: 'a symbolic link, which is never followed',
+  }
+  return [
+    '',
+    'WARNING, not read from the folder (the run exits 1 until each is dealt with):',
+    ...unread.flatMap((one) => [
+      `  ${quoted(one.path)}: ${what[one.kind]}`,
+      `    do: ${safe(one.do)}`,
+    ]),
+  ]
+}
+
 function summaryLines(report: Report): string[] {
   const { summary } = report
   const stopped = report.blockers.length > 0 || report.check?.differs === true
@@ -375,17 +442,7 @@ function summaryLines(report: Report): string[] {
     `${written}; already there: ${summary.alreadyImported}`,
     `live experiments: ${live} in the old store, ${proven} proven, ${live - proven - leftOut} blocked, ${leftOut} left out with --skip`,
     ...(elsewhere === 0 ? [] : [`live only in the new store: ${elsewhere}, each stopping the run`]),
-    ...(summary.liveLeftOut.length === 0
-      ? []
-      : [
-          '',
-          'live experiments left out with --skip: their users will get the default',
-          ...summary.liveLeftOut.map((one) =>
-            one.experiment === null
-              ? `  ${quoted(one.instance)} (which one cannot be read)`
-              : `  ${quoted(one.instance)} ${quoted(one.experiment)}`,
-          ),
-        ]),
+    ...liveLeftOutLines(summary.liveLeftOut),
     ...blockerLines(report.blockers),
     ...(summary.leftOut.length === 0
       ? []
@@ -397,6 +454,8 @@ function summaryLines(report: Report): string[] {
             `    do: ${safe(one.do)}`,
           ]),
         ]),
+    ...unreadLines(summary.unread),
+    ...renamedLines(summary.renamed),
     ...(flags.length === 0
       ? []
       : [

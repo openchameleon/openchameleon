@@ -17,11 +17,21 @@ export interface UnreadableInstance {
   readonly reason: string
 }
 
+/** A part of a folder copy that the import does not read. */
+export interface Unread {
+  readonly path: string
+  readonly kind: 'experimentFolder' | 'link'
+  /** The old instance it is in, when it is in one. */
+  readonly instance: string | undefined
+}
+
 /** Everything the old store held that the import understands. */
 export interface OldStore {
   /** In the order of their folder names. */
   readonly instances: readonly ReadInstance[]
   readonly unreadable: readonly UnreadableInstance[]
+  /** In the order of their paths; only a folder copy has any. */
+  readonly unread: readonly Unread[]
 }
 
 const WRONG_OR_INCOMPLETE =
@@ -53,6 +63,34 @@ function withoutIndex(keys: readonly string[], folders: readonly string[]): stri
   return [...new Set(found)].filter(
     (folder) => !folders.some((one) => one === folder || one.startsWith(`${folder}/`)),
   )
+}
+
+/**
+ * The links of a folder copy, and the folders with experiment files that neither `index.json` nor
+ * `archive.json` lists. An instance whose files cannot be read is not judged: that stops the run.
+ */
+function unreadOf(
+  keys: readonly string[],
+  links: readonly string[],
+  folders: readonly string[],
+  instances: readonly ReadInstance[],
+): Unread[] {
+  // The longest instance name a path starts with: an instance name may hold '/'.
+  const inside = (path: string): string | undefined =>
+    folders.filter((folder) => path.startsWith(`${folder}/`)).sort((a, b) => b.length - a.length)[0]
+  const found = new Map<string, Unread>()
+  for (const key of keys.filter((one) => one.endsWith('.json'))) {
+    const instance = inside(key)
+    const read = instances.find((one) => one.old.folder === instance)
+    if (instance === undefined || read === undefined || read.archiveProblem !== undefined) continue
+    const rest = key.slice(instance.length + 1)
+    const listed = [...read.old.experiments, ...read.old.unreadable]
+    if (!rest.includes('/') || listed.some((one) => rest.startsWith(`${one.key}/`))) continue
+    const path = `${instance}/${rest.slice(0, rest.lastIndexOf('/'))}`
+    found.set(path, { path, kind: 'experimentFolder', instance })
+  }
+  for (const path of links) found.set(path, { path, kind: 'link', instance: inside(path) })
+  return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
 /** Why the archive of an instance cannot be used, or the value it holds. */
@@ -126,8 +164,13 @@ export async function readOldStore(source: OldSource): Promise<OldStore> {
   for (const folder of [...new Set([...listed, ...withoutIndex(keys, folders)])].sort()) {
     const why = listed.has(folder)
       ? `the index at the root lists it as live and there is no ${folder}/${INDEX}`
-      : `it has files and no ${INDEX}`
+      : `it has files and no ${INDEX}; it may be something else in the same bucket, such as the new store`
     unreadable.push({ folder, code: 'INSTANCE_MISSING', reason: `${why}: ${MISSING}` })
   }
-  return { instances, unreadable }
+  const links = await source.links?.()
+  const unread =
+    links === undefined
+      ? []
+      : unreadOf(keys, links, [...folders, ...unreadable.map((one) => one.folder)], instances)
+  return { instances, unreadable, unread }
 }

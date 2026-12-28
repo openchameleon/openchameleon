@@ -4,7 +4,7 @@ import type { Flags } from '../args.js'
 import { endpointAdvice, type Target } from '../config/load.js'
 import { EXIT, RefusedError, UsageError } from '../errors.js'
 import { readJson } from '../experiment-file.js'
-import { leftOutAction } from '../import/advice.js'
+import { leftOutAction, unreadAction } from '../import/advice.js'
 import { reserveMap, writeMap, type ReservedMap } from '../import/map.js'
 import { isTree } from '../import/old-json.js'
 import { readOldLive, type Expected } from '../import/old-live.js'
@@ -14,7 +14,7 @@ import type { Planning } from '../import/plan.js'
 import { readOldStore } from '../import/read-old.js'
 import { reportText, summaryOf, totalsOf, type Report } from '../import/report.js'
 import { sourceOfBucket } from '../import/s3-source.js'
-import { recordOf, skipsOf } from '../import/skips.js'
+import { servedLeft, skipsOf } from '../import/skips.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
 import { checkIds, type Check } from '../import/verify.js'
 import { checkWritten, writeAll } from '../import/write.js'
@@ -120,17 +120,23 @@ async function doImport(
   if (unknown !== undefined) {
     throw new UsageError(`--custom-validate names nothing in the old store: '${unknown}'`)
   }
-  const skipping = skipsOf(flags.skip ?? [], folders, old.instances)
+  const names = {
+    folders,
+    instances: old.instances,
+    paths: new Set(old.unread.map((one) => one.path)),
+  }
+  const skipping = skipsOf(flags.skip ?? [], names)
   const skip = skipping.instances
   // The index names the live experiment even when its record cannot be read.
   const liveKeys = new Map(old.instances.map(({ old: one }) => [one.folder, one.activeKey]))
-  const isLeftOut = ({ folder }: Expected): boolean => {
-    const key = liveKeys.get(folder)
-    if (skip.has(folder)) return true
-    return (
-      typeof key === 'string' && skipping.records.get(folder)?.has(recordOf(key, false)) === true
-    )
-  }
+  const served = new Map(expected.map(({ folder }) => [folder, liveKeys.get(folder) ?? null]))
+  const isLeftOut = ({ folder }: Expected): boolean =>
+    skip.has(folder) || servedLeft(skipping.records.get(folder), served.get(folder) ?? null)
+  // Skipped by its own path, or with its whole instance.
+  const unread = old.unread.filter(
+    ({ path, instance }) =>
+      flags.skip?.includes(path) !== true && !(instance !== undefined && skip.has(instance)),
+  )
   const planning: Planning = {
     target: await context.storage(),
     defaults,
@@ -148,7 +154,7 @@ async function doImport(
   notes.push(...skipping.notes)
   if (expected.length > 0) notes.push(NUMBER_IDS)
 
-  const run = await planRun({ planning, old, expected, skip, isLeftOut, nowIso })
+  const run = await planRun({ planning, old, expected, skip, isLeftOut, nowIso, names, served })
   const live = run.instances.flatMap(({ plan }) => (plan.live === undefined ? [] : [plan.live]))
   let check: Check | undefined
   if (idsFile !== undefined && run.failure === undefined) check = await checkIds(live, idsFile)
@@ -193,7 +199,7 @@ async function doImport(
     notes,
     totals: totalsOf(instances),
   } as const
-  const judged = exitCodeOf(facts, failure)
+  const judged = exitCodeOf(facts, failure, unread.length)
   const exitCode = mapFailed && judged === EXIT.ok ? EXIT.refused : judged
   const report: Report = {
     ...facts,
@@ -202,12 +208,28 @@ async function doImport(
       needsValidate: run.instances.flatMap(({ entry, plan: one }) =>
         one.needsValidate ? [entry.read.old.folder] : [],
       ),
-      liveLeftOut: expected.filter(isLeftOut).map(({ folder }) => ({
-        instance: folder,
-        experiment: liveKeys.get(folder) ?? null,
-      })),
+      liveLeftOut: expected.filter(isLeftOut).map(({ folder }) => {
+        const theirs = run.facts.theirs.get(folder)
+        return {
+          instance: folder,
+          experiment: served.get(folder) ?? null,
+          ...(theirs === undefined ? {} : { newStoreServes: theirs.experiment }),
+        }
+      }),
+      renamed: run.instances.flatMap(({ entry: { read, made } }) =>
+        made.renamed && served.has(read.old.folder) && !skip.has(read.old.folder)
+          ? [{ oldName: read.old.folder, newName: made.key }]
+          : [],
+      ),
+      unread: unread.map(({ path, kind }) => ({ path, kind, do: unreadAction(path, names) })),
       mapFailed,
-      doFor: leftOutAction,
+      doFor: (code, instance, one) =>
+        leftOutAction(
+          code,
+          instance,
+          one === undefined ? undefined : { key: one.oldKey, inArchive: one.inArchive },
+          run.facts,
+        ),
     }),
   }
   return {

@@ -5,23 +5,16 @@
 import { ChameleonError } from 'openchameleon'
 import type { JsonValue } from 'openchameleon'
 import type { IStorageAdapter } from 'openchameleon/adapter-kit'
-import { blockerOf } from './advice.js'
-import { buildDocument, heldIn, type BuildOutcome } from './build.js'
+import { foundOf, type Found } from './advice.js'
+import { buildDocument, liveIn, type BuildOutcome } from './build.js'
 import type { ConvertedExperiment, ConvertedInstance } from './convert.js'
 import { shares } from './counts.js'
 import type { MadeKey } from './keys.js'
 import type { OldLive } from './old-live.js'
 import type { ReadInstance } from './read-old.js'
-import {
-  quoteFlag,
-  type Blocker,
-  type Reason,
-  type ReportExperiment,
-  type ReportInstance,
-  type Status,
-} from './report.js'
+import { type Reason, type ReportExperiment, type ReportInstance, type Status } from './report.js'
 import { firstMismatch } from './shape-mismatch.js'
-import { recordOf } from './skips.js'
+import { isLeft, servedLeft, type Theirs } from './skips.js'
 import { readExisting } from './target.js'
 import { mergedOver } from './translations.js'
 import { prove, type Checkable } from './verify.js'
@@ -47,6 +40,7 @@ function experimentOf(
 ): ReportExperiment {
   return {
     oldKey: converted.oldKey,
+    inArchive: converted.source.inArchive,
     oldId: converted.oldId,
     oldName: converted.oldName,
     newName: converted.newName,
@@ -91,12 +85,12 @@ function applyOutcome(
   if (outcome === undefined || outcome.status === 'ready') return experimentOf(converted, 'ready')
   if (outcome.status === 'imported') return experimentOf(converted, 'alreadyImported')
   if (outcome.status === 'exists') {
+    const replace = outcome.live
+      ? 'deactivate, archive and delete it, then run again (it stops serving meanwhile)'
+      : 'delete it there (archiving it first, if it is not archived), then run again'
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message:
-        outcome.since === undefined
-          ? `the target already has a different experiment '${converted.newName}'. If the old one changed after your first import, import into a new empty prefix. To replace it in place: deactivate, archive and delete it, then run again (a live one stops serving meanwhile)`
-          : `the target's '${converted.newName}' differs only because it was ${outcome.since} in the new store after the import. To import it again: use a new empty prefix, or deactivate (if it is live), archive and delete it there, then run again`,
+      message: `the target already has a different experiment '${converted.newName}': the old one or the new one changed after your first import. Import into a new empty prefix, or replace it in place: ${replace}`,
     })
   }
   return experimentOf(
@@ -114,7 +108,9 @@ function applyOutcome(
 /** One instance, worked out but not written. */
 export interface Planned {
   readonly report: ReportInstance
-  readonly blockers: readonly Blocker[]
+  readonly blockers: readonly Found[]
+  /** The live experiment the target holds for this instance. */
+  readonly theirs: Theirs | undefined
   /** The document to write, when there is something new. */
   readonly write: { readonly bytes: Uint8Array; readonly version: string | undefined } | undefined
   /** The old live experiment and the document it would be served from. */
@@ -169,14 +165,6 @@ export const ON_PURPOSE: Reason = { code: 'LEFT_OUT', message: 'left out on purp
 
 const NONE: ReadonlySet<string> = new Set()
 
-/** Whether `--skip` leaves this record out. */
-const isLeft = (left: ReadonlySet<string>, key: string, inArchive: boolean): boolean =>
-  left.has(recordOf(key, inArchive))
-
-/** Whether `--skip` leaves out the experiment the index names as live. */
-const servedLeft = (read: ReadInstance, left: ReadonlySet<string>): boolean =>
-  read.old.activeKey !== null && isLeft(left, read.old.activeKey, false)
-
 /** Why a record is left out: of a name-id filed twice, only the archived copy can be lost alone. */
 function onPurpose(converted: ConvertedInstance, key: string, inArchive: boolean): Reason {
   const filed = [...converted.experiments, ...converted.skipped].filter((one) => one.oldKey === key)
@@ -188,9 +176,12 @@ function onPurpose(converted: ConvertedInstance, key: string, inArchive: boolean
 function unreadableOf(
   converted: ConvertedInstance,
   left: (key: string, inArchive: boolean) => boolean,
+  /** The whole instance is left out, so no record of it is lost alone. */
+  whole = false,
 ): ReportExperiment[] {
   return converted.skipped.map((entry): ReportExperiment => ({
     oldKey: entry.oldKey,
+    inArchive: entry.inArchive,
     oldId: null,
     oldName: null,
     newName: null,
@@ -199,7 +190,9 @@ function unreadableOf(
     newState: null,
     status: left(entry.oldKey, entry.inArchive) ? 'leftOut' : 'skipped',
     reason: left(entry.oldKey, entry.inArchive)
-      ? onPurpose(converted, entry.oldKey, entry.inArchive)
+      ? whole
+        ? ON_PURPOSE
+        : onPurpose(converted, entry.oldKey, entry.inArchive)
       : { code: entry.code, message: entry.reason },
     warnings: [],
     notCarried: [],
@@ -241,13 +234,15 @@ export function notBuilt(entry: Entry, status: Status, reason: Reason, left = NO
         ...unreadableOf(
           converted,
           (key, inArchive) => status === 'leftOut' || isLeft(left, key, inArchive),
+          status === 'leftOut',
         ),
       ],
     },
     blockers:
-      live === undefined || status !== 'skipped' || servedLeft(read, left)
+      live === undefined || status !== 'skipped' || servedLeft(left, read.old.activeKey)
         ? []
-        : [blockerOf(read.old.folder, live.oldKey, live.refused ?? reason)],
+        : [foundOf(read.old.folder, live.oldKey, live.refused ?? reason)],
+    theirs: undefined,
     write: undefined,
     live: undefined,
     proven: false,
@@ -255,10 +250,15 @@ export function notBuilt(entry: Entry, status: Status, reason: Reason, left = NO
   }
 }
 
-/** The live experiment of the document the target holds; `undefined` when it has none or is invalid. */
-async function liveInTarget(instance: string, bytes: Uint8Array): Promise<string | undefined> {
+/** The live experiment the target holds under this name; `undefined` also when it is invalid. */
+export async function theirsIn(
+  instance: string,
+  bytes: Uint8Array | undefined,
+): Promise<Theirs | undefined> {
+  if (bytes === undefined) return undefined
   try {
-    return (await heldIn(instance, bytes)).live
+    const experiment = await liveIn(instance, bytes)
+    return experiment === undefined ? undefined : { instance, experiment }
   } catch (error) {
     // The build reports a document the library cannot open.
     if (error instanceof ChameleonError) return undefined
@@ -270,30 +270,18 @@ async function liveInTarget(instance: string, bytes: Uint8Array): Promise<string
  * The blocker for a target that serves an experiment the old store does not serve: someone stopped
  * or replaced it in the old library, or started one in the new store. A run never stops it.
  */
-async function targetStillLive(
-  entry: Entry,
-  bytes: Uint8Array | undefined,
-): Promise<{ readonly blocker: Blocker; readonly theirs: string } | undefined> {
-  const { read, made, converted } = entry
-  if (bytes === undefined) return undefined
-  const theirs = await liveInTarget(made.key, bytes)
-  const live = liveOf(converted)
-  if (theirs === undefined || theirs === live?.newName) return undefined
+function targetStillLive(entry: Entry, theirs: Theirs | undefined): Found | undefined {
+  const live = liveOf(entry.converted)
+  if (theirs === undefined || theirs.experiment === live?.newName) return undefined
   const ours = live === undefined ? 'no experiment' : `'${live.newName}'`
-  const blocker = blockerOf(
-    read.old.folder,
-    live?.oldKey ?? null,
-    {
-      code: 'ANOTHER_EXPERIMENT_LIVE',
-      message: `the new store has '${theirs}' live in '${made.key}' and the old store serves ${ours} here`,
-    },
-    `deactivate it in the new store (openchameleon deactivate ${made.key} ${theirs}) if the old store is right, or import into a new empty prefix, or leave the instance as the new store has it with --skip ${quoteFlag(read.old.folder)}`,
-  )
-  return { blocker, theirs }
+  return foundOf(entry.read.old.folder, live?.oldKey ?? null, {
+    code: 'ANOTHER_EXPERIMENT_LIVE',
+    message: `the new store has '${theirs.experiment}' live in '${theirs.instance}' and the old store serves ${ours} here`,
+  })
 }
 
 /** The blockers the proof finds, one per kind of difference. */
-async function proofBlockers(target: Checkable, experiment: string | null): Promise<Blocker[]> {
+async function proofBlockers(target: Checkable, experiment: string | null): Promise<Found[]> {
   const { assignment, different } = await prove(target)
   const reasons: Reason[] = []
   if (assignment !== undefined) reasons.push({ code: 'ASSIGNMENT_DIFFERS', message: assignment })
@@ -305,7 +293,7 @@ async function proofBlockers(target: Checkable, experiment: string | null): Prom
         .join(', ')}`,
     })
   }
-  return reasons.map((reason) => blockerOf(target.oldInstance, experiment, reason))
+  return reasons.map((reason) => foundOf(target.oldInstance, experiment, reason))
 }
 
 const noDefault = (instance: ReadInstance['old']): Reason => {
@@ -321,14 +309,14 @@ const noDefault = (instance: ReadInstance['old']): Reason => {
 }
 
 /** The live experiment the index names cannot be read at all. */
-function unreadableLive(entry: Entry, left: ReadonlySet<string>): Blocker[] {
+function unreadableLive(entry: Entry, left: ReadonlySet<string>): Found[] {
   const { read, converted } = entry
   // An archived record under the same name-id is not the one that was served.
   const found = converted.skipped.find((one) => !one.inArchive && one.oldKey === read.old.activeKey)
-  return found === undefined || servedLeft(read, left)
+  return found === undefined || servedLeft(left, read.old.activeKey)
     ? []
     : [
-        blockerOf(read.old.folder, found.oldKey, {
+        foundOf(read.old.folder, found.oldKey, {
           code: 'EXPERIMENT_UNREADABLE',
           message: found.reason,
         }),
@@ -344,15 +332,17 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   const folder = read.old.folder
   const left = planning.leftOut.get(folder) ?? NONE
   const existing = await readExisting(planning.target, made.key)
-  const elsewhere = await targetStillLive(entry, existing?.bytes)
+  const theirs = await theirsIn(made.key, existing?.bytes)
+  const elsewhere = targetStillLive(entry, theirs)
   const stopped = (reason: Reason): Planned => {
     const planned = notBuilt(entry, 'skipped', reason, left)
     return {
       ...planned,
+      theirs,
       blockers: [
         ...planned.blockers,
         ...unreadableLive(entry, left),
-        ...(elsewhere === undefined ? [] : [elsewhere.blocker]),
+        ...(elsewhere === undefined ? [] : [elsewhere]),
       ],
     }
   }
@@ -385,7 +375,7 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     const one = applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue)
     const served = one.status === 'exists' || one.status === 'skipped'
     // The new store serves it: the blocker says what to do about it.
-    return served && one.newName === elsewhere?.theirs
+    return served && elsewhere !== undefined && one.newName === theirs?.experiment
       ? {
           ...one,
           reason: {
@@ -402,13 +392,13 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   if (
     live !== undefined &&
     reason !== undefined &&
-    !servedLeft(read, left) &&
+    !servedLeft(left, read.old.activeKey) &&
     !(elsewhere !== undefined && reason.code === 'ANOTHER_EXPERIMENT_LIVE')
   ) {
-    blockers.push(blockerOf(folder, live.oldKey, reason))
+    blockers.push(foundOf(folder, live.oldKey, reason))
   }
-  if (elsewhere !== undefined) blockers.push(elsewhere.blocker)
-  const old = servedLeft(read, left) ? undefined : planning.served.get(folder)
+  if (elsewhere !== undefined) blockers.push(elsewhere)
+  const old = servedLeft(left, read.old.activeKey) ? undefined : planning.served.get(folder)
   let checkable: Checkable | undefined
   let proven = false
   if (old !== undefined && blockers.length === 0) {
@@ -455,6 +445,7 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
       ],
     },
     blockers,
+    theirs,
     write:
       built.bytes === undefined ? undefined : { bytes: built.bytes, version: existing?.version },
     live: checkable,

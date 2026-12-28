@@ -138,7 +138,7 @@ describe('import again: what changed is noticed', () => {
     const outcome = await imp('--apply', '--json')
     expect(outcome.code).toBe(1)
     expect((outcome.json() as Summed).blockers[0]?.message).toBe(
-      "the target already has a different experiment 'test'. If the old one changed after your first import, import into a new empty prefix. To replace it in place: deactivate, archive and delete it, then run again (a live one stops serving meanwhile)",
+      "the target already has a different experiment 'test': the old one or the new one changed after your first import. Import into a new empty prefix, or replace it in place: deactivate, archive and delete it, then run again (it stops serving meanwhile)",
     )
   })
 })
@@ -358,12 +358,15 @@ describe('import: a name-id filed in both files', () => {
     expect((outcome.json() as Summed).blockers).toEqual([])
   })
 
-  it('says to skip the instance when it is the index.json record that cannot be carried', async () => {
+  it('offers no --skip for the index.json record of a pair: no flag names just that one', async () => {
     const short = experiment('Short', { splits: [50, 40] })
     reseed({ paywall: { experiments: [short], archived: [short] } })
     const { summary } = (await imp('--json')).json() as Summed
     expect(summary.leftOut.map((one) => [one.code, one.do])).toEqual([
-      ['SPLITS_NOT_CARRIED', expect.stringContaining("--skip 'paywall'")],
+      [
+        'SPLITS_NOT_CARRIED',
+        'it cannot be carried: create it again by hand if you still want it; no --skip names just this record, so edit it in a copy of the old bucket and import that with --from-dir',
+      ],
       ['DUPLICATE_RECORD', expect.stringContaining("--skip 'paywall/Short-1'")],
     ])
   })
@@ -447,18 +450,22 @@ describe('import: what a rerun says', () => {
   )
 
   it.each([
-    ['stopped', ['deactivateExperiment'] as const],
-    ['stopped and started again', ['deactivateExperiment', 'activateExperiment'] as const],
-  ])('says an experiment differs because it was %s in the new store', async (said, calls) => {
-    seedOld(h, 'old/', 'paywall', live('Test'))
-    await imp('--apply')
-    const handle = await h.manage('paywall', 'new/')
-    for (const call of calls) await handle[call]({ name: 'test' })
-    const { blockers } = (await imp('--json')).json() as Summed
-    expect(blockers.map((one) => one.message)).toEqual([
-      expect.stringContaining(`it was ${said} in the new store`),
-    ])
-  })
+    ['stopped', ['deactivateExperiment'] as const, false],
+    ['stopped and started again', ['deactivateExperiment', 'activateExperiment'] as const, true],
+  ])(
+    'says to deactivate only what is live, for one %s in the new store',
+    async (_, calls, serving) => {
+      seedOld(h, 'old/', 'paywall', live('Test'))
+      await imp('--apply')
+      const handle = await h.manage('paywall', 'new/')
+      for (const call of calls) await handle[call]({ name: 'test' })
+      const { blockers } = (await imp('--json')).json() as Summed
+      expect(blockers.map((one) => one.code)).toEqual(['EXPERIMENT_EXISTS'])
+      expect(blockers[0]?.message).toContain('changed after your first import')
+      expect(blockers[0]?.message.includes('deactivate')).toBe(serving)
+      expect(blockers[0]?.action).not.toContain('deactivate')
+    },
+  )
 
   it('advises leaving out what nobody is in when the document is too large', async () => {
     const big = { title: 'x'.repeat(200_000) }
@@ -581,12 +588,17 @@ describe('import: the exit rule and the advice', () => {
   )
 
   it('calls a failed proof a bug, and does not tell anyone to restart what nobody is in', () => {
+    const facts = {
+      names: { folders: new Set(['a']), instances: [], paths: new Set<string>() },
+      served: new Map(),
+      theirs: new Map(),
+    }
     for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN']) {
-      expect(actionOf(code, 'a')).toContain('This is a bug in the import')
+      expect(actionOf(code, 'a', facts)).toContain('This is a bug in the import')
     }
     for (const code of ['SEED_NOT_CARRIED', 'SPLITS_NOT_CARRIED']) {
-      expect(leftOutAction(code, 'a', 'b-1')).toContain('create it again by hand')
-      expect(leftOutAction(code, 'a', 'b-1')).not.toContain('stop the experiment')
+      expect(leftOutAction(code, 'a', undefined, facts)).toContain('create it again by hand')
+      expect(leftOutAction(code, 'a', undefined, facts)).not.toContain('stop the experiment')
     }
   })
 })

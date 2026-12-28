@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { ArmInput, JsonValue } from 'openchameleon'
 import { oldCounts, type EqualReason } from './counts.js'
 import { planHistory, type HistoryPlan, type NewState } from './history-plan.js'
-import { uniqueKey } from './keys.js'
+import { uniqueKeys, type MadeKey } from './keys.js'
 import type { OldArm, OldExperiment, OldInstance } from './old-format.js'
 import { localeOf } from './locale-tag.js'
 import { overlayFor, unchanged } from './translations.js'
@@ -187,11 +187,10 @@ function convertExperiment(
   old: OldExperiment,
   activeKey: string | null,
   seed: number | null,
-  takenExperiments: Set<string>,
+  made: MadeKey,
   nowIso: string,
 ): ConvertedExperiment {
   const warnings: string[] = []
-  const made = uniqueKey(old.name, takenExperiments)
   if (made.suffixed) {
     warnings.push(
       `another experiment of the instance already has the key '${made.plain}': this one became '${made.key}'`,
@@ -199,10 +198,10 @@ function convertExperiment(
   }
 
   const oldArms = [old.control, ...old.variations]
-  const takenArms = new Set<string>()
+  const names = uniqueKeys(oldArms.map((arm) => arm.name))
   const arms: ArmMap[] = []
-  const converted = oldArms.map((arm) => {
-    const name = uniqueKey(arm.name, takenArms)
+  const converted = oldArms.map((arm, i) => {
+    const name = names[i] as MadeKey
     arms.push({ oldName: arm.name, oldId: arm.id, oldKey: arm.key, newName: name.key })
     if (name.suffixed) {
       warnings.push(`two arms make the key '${name.plain}': the later one became '${name.key}'`)
@@ -277,8 +276,7 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
     reason: entry.reason,
   }))
   const seen = new Set<string>()
-  const taken = new Set<string>()
-  const experiments: ConvertedExperiment[] = []
+  const kept: OldExperiment[] = []
   const ordered = [...old.experiments].sort(
     (a, b) => compare(a.key, b.key) || Number(a.inArchive) - Number(b.inArchive),
   )
@@ -294,8 +292,12 @@ export function convertInstance(old: OldInstance, nowIso: string): ConvertedInst
       continue
     }
     seen.add(experiment.key)
-    experiments.push(convertExperiment(experiment, old.activeKey, old.seed, taken, nowIso))
+    kept.push(experiment)
   }
+  const names = uniqueKeys(kept.map((experiment) => experiment.name))
+  const experiments = kept.map((experiment, i) =>
+    convertExperiment(experiment, old.activeKey, old.seed, names[i] as MadeKey, nowIso),
+  )
   const changed = [...new Set(experiments.flatMap((experiment) => experiment.localeChanges))].sort()
   if (changed.length > 0) {
     warnings.push(

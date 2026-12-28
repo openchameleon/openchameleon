@@ -6,15 +6,13 @@ import { scratchStore } from '../scratch-store.js'
 import { SILENT } from './silent.js'
 import type { ConvertedExperiment } from './convert.js'
 
-type Stopped = 'stopped' | 'stopped and started again'
-
 /** What building one experiment into a document came to. */
 export type BuildOutcome =
   | { readonly status: 'ready' }
   /** The target already holds exactly this experiment. */
   | { readonly status: 'imported' }
-  /** The target holds a different experiment under that name; `since` when only a stop made it so. */
-  | { readonly status: 'exists'; readonly since: Stopped | undefined }
+  /** The target holds a different experiment under that name; `live` when it serves it. */
+  | { readonly status: 'exists'; readonly live: boolean }
   | { readonly status: 'skipped'; readonly code: string; readonly message: string }
 
 /** What `buildDocument` hands back. */
@@ -139,38 +137,11 @@ function sameAsPlanned(
   return isDeepStrictEqual(held, { ...planned, history })
 }
 
-/** Whether the target's experiment is the planned one, stopped (and perhaps started) since. */
-function stoppedSince(
-  held: StoredExperimentShape,
-  planned: StoredExperimentShape,
-  experiment: ConvertedExperiment,
-): Stopped | undefined {
-  const later = held.history.slice(planned.history.length).map((entry) => entry.change)
-  const before = { ...held, history: held.history.slice(0, planned.history.length) }
-  if (
-    !later.includes('deactivate') ||
-    later.some((change) => change !== 'activate' && change !== 'deactivate') ||
-    !sameAsPlanned(before, planned, experiment)
-  ) {
-    return undefined
-  }
-  return later.at(-1) === 'activate' ? 'stopped and started again' : 'stopped'
-}
-
-interface Held {
-  readonly names: ReadonlySet<string>
-  readonly live: string | undefined
-}
-
-/** What a document holds, as the library reads it; throws what opening it throws. */
-export async function heldIn(instance: string, bytes: Uint8Array): Promise<Held> {
+/** The live experiment of a document, as the library reads it; throws what opening it throws. */
+export async function liveIn(instance: string, bytes: Uint8Array): Promise<string | undefined> {
   const key = instanceKey(instance) as string
   const handle = await OpenChameleon.manage(instance, { storage: scratchStore({ key, bytes }) })
-  const all = [...handle.getAllExperiments(), ...(await handle.getAllArchivedExperiments())]
-  return {
-    names: new Set(all.map((experiment) => experiment.name)),
-    live: all.find((experiment) => experiment.state === 'live')?.name,
-  }
+  return handle.getAllExperiments().find((experiment) => experiment.state === 'live')?.name
 }
 
 /** Open the finished document with the library, which reads it as any server would, and check the states. */
@@ -256,8 +227,8 @@ async function attempt(
 ): Promise<Uint8Array | undefined> {
   // The document the target already holds is opened with the library first: one that is invalid
   // stops the instance.
-  const held =
-    input.existing === undefined ? undefined : await heldIn(input.instance, input.existing)
+  const served =
+    input.existing === undefined ? undefined : await liveIn(input.instance, input.existing)
   const scratch = await createOnScratch(input, outcomes)
   if (scratch.bytes === undefined) return undefined
   const ours = withOldValues(scratch.bytes, scratch.made)
@@ -272,8 +243,8 @@ async function attempt(
     if (stored !== undefined) {
       outcome = sameAsPlanned(stored, planned, experiment)
         ? { status: 'imported' }
-        : { status: 'exists', since: stoppedSince(stored, planned, experiment) }
-    } else if (isLive(experiment) && held?.live !== undefined) {
+        : { status: 'exists', live: served === experiment.newName }
+    } else if (isLive(experiment) && served !== undefined) {
       outcome = {
         status: 'skipped',
         code: 'ANOTHER_EXPERIMENT_LIVE',

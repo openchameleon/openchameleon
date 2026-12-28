@@ -452,7 +452,9 @@ describe('import: converting the old format', () => {
     const withSuffix = report.instances[0]?.experiments.find((e) => e.newName === 'big-test-2')
     expect(withSuffix?.warnings.join(' ')).toContain("already has the key 'big-test'")
     // Two arms of one experiment that make the same key are told apart too.
-    expect(state.get('big-test-3')?.variations.map((v) => v.name)).toEqual(['same-2'])
+    // The arm that is a valid key already keeps it, though the other one comes first.
+    expect(state.get('big-test-3')?.control.name).toBe('same-2')
+    expect(state.get('big-test-3')?.variations.map((v) => v.name)).toEqual(['same'])
   })
 
   it('gives the same keys on every run, whatever order the old store lists in', async () => {
@@ -474,7 +476,8 @@ describe('import: converting the old format', () => {
     await defaults({ 'Pay Wall': { sort: 'date' }, 'pay-wall': { sort: 'date' } })
     const outcome = await imp('--defaults', 'defaults.json', '--apply')
     expect(outcome.code).toBe(0)
-    expect(outcome.stdout).toContain("instance 'pay-wall' -> 'pay-wall-2' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'Pay Wall' -> 'pay-wall-2' (renamed): created")
+    expect(outcome.stdout).toContain("instance 'pay-wall' -> 'pay-wall': created")
     expect(h.fake.stored('new/pay-wall.json')).toBeDefined()
     expect(h.fake.stored('new/pay-wall-2.json')).toBeDefined()
   })

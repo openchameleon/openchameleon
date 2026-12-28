@@ -48,3 +48,18 @@ export function uniqueKey(text: string, taken: Set<string>): MadeKey {
   taken.add(key)
   return { key, plain, renamed: key !== text, suffixed: key !== plain }
 }
+
+/**
+ * {@link uniqueKey} for a set of names, in their order: those that are valid keys already take
+ * theirs first, so no converted name can push one of them to a suffix.
+ */
+export function uniqueKeys(texts: readonly string[]): MadeKey[] {
+  const taken = new Set<string>()
+  const made = new Array<MadeKey>(texts.length)
+  for (const valid of [true, false]) {
+    texts.forEach((text, i) => {
+      if ((toKey(text) === text) === valid) made[i] = uniqueKey(text, taken)
+    })
+  }
+  return made
+}

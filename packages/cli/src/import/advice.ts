@@ -1,9 +1,16 @@
 /** What an operator is told to do about each thing that cannot be carried or was left out. */
 import { quoteFlag, type Blocker, type Reason } from './report.js'
+import {
+  skipOffer,
+  skipsSomethingElse,
+  type OfferFacts,
+  type OldNames,
+  type OldRecord,
+} from './skips.js'
 
 const COPY = 'in a copy of the old bucket imported with --from-dir'
-const BUG = (instance: string): string =>
-  `nothing was written. This is a bug in the import: please report it. --skip ${quoteFlag(instance)} imports the rest; keep that instance on the old library`
+const BUG = (offer: string): string =>
+  `nothing was written. This is a bug in the import: please report it. ${offer} imports the rest; keep that instance on the old library`
 
 const validateAdvice = (instance: string): string =>
   `give a default whose shape every payload and translation fits; or pass your own validate to getInstance in the code and add --custom-validate ${quoteFlag(instance)}`
@@ -20,9 +27,7 @@ const REMEDIES: Readonly<Record<string, string>> = {
   SPLITS_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   NO_DEFAULT: 'add the instance to the --defaults file',
   EXPERIMENT_EXISTS:
-    'import into a new empty prefix, or deactivate, archive and delete that experiment in the new store and run again',
-  ANOTHER_EXPERIMENT_LIVE:
-    'deactivate the live experiment in the new store, or import into a new empty prefix',
+    'import into a new empty prefix, or replace that experiment in the new store as its reason says, and run again',
   PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}`,
   LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}`,
 }
@@ -39,25 +44,50 @@ const remedyOf = (code: string, instance: string): string =>
     : (REMEDIES[code] ?? 'fix what the message names')
 
 /** What to do about a live experiment that cannot be carried. */
-export function actionOf(code: string, instance: string): string {
-  const skip = `--skip ${quoteFlag(instance)}`
-  if (code === 'ASSIGNMENT_DIFFERS' || code === 'LIVE_NOT_PROVEN') return BUG(instance)
+export function actionOf(code: string, instance: string, facts: OfferFacts): string {
+  const offer = skipOffer(facts, instance)
+  if (code === 'ASSIGNMENT_DIFFERS' || code === 'LIVE_NOT_PROVEN') return BUG(offer)
   if (code === 'INSTANCE_MISSING') {
-    return `if the application no longer uses this instance, leave it out with ${skip}; if it does, the copy is incomplete: copy the whole old bucket again, onto a disk that keeps upper and lower case`
+    return `if the application no longer uses this instance, or it is not one at all, leave it out with ${offer}; if it does, the copy is incomplete: copy the whole old bucket again, onto a disk that keeps upper and lower case`
   }
-  return `${remedyOf(code, instance)}, or leave the instance out on purpose with ${skip}`
+  const theirs = facts.theirs.get(instance)
+  if (code === 'ANOTHER_EXPERIMENT_LIVE' && theirs !== undefined) {
+    return `deactivate it in the new store (openchameleon deactivate ${theirs.instance} ${theirs.experiment}) if the old store is right, or import into a new empty prefix, or leave the instance as the new store has it with ${offer}`
+  }
+  return `${remedyOf(code, instance)}, or leave the instance out on purpose with ${offer}`
 }
 
-/** What to do about something left out that nothing serves. */
-export function leftOutAction(code: string, instance: string, oldKey: string | null): string {
-  const remedy = NOT_LIVE_REMEDIES[code] ?? remedyOf(code, instance)
-  const skip = quoteFlag(oldKey === null ? instance : `${instance}/${oldKey}`)
-  return `${remedy}; or accept the loss with --skip ${skip}`
-}
-
-export const blockerOf = (
+/** What to do about something left out that nothing serves: an instance, or one record of it. */
+export function leftOutAction(
+  code: string,
   instance: string,
-  experiment: string | null,
-  reason: Reason,
-  action = actionOf(reason.code, instance),
-): Blocker => ({ instance, experiment, code: reason.code, message: reason.message, action })
+  record: OldRecord | undefined,
+  facts: OfferFacts,
+): string {
+  const remedy = NOT_LIVE_REMEDIES[code] ?? remedyOf(code, instance)
+  const offer =
+    record === undefined ? skipOffer(facts, instance) : skipOffer(facts, instance, record)
+  return offer === undefined
+    ? `${remedy}; no --skip names just this record, so edit it in a copy of the old bucket and import that with --from-dir`
+    : `${remedy}; or accept the loss with ${offer}`
+}
+
+/** What to do about a part of a folder copy that is not read. */
+export function unreadAction(path: string, names: OldNames): string {
+  const remedy =
+    'put what you need of it in a copy of the old bucket (as a real file, and listed in index.json or archive.json)'
+  // A path that also reads as an instance or an experiment would leave that out instead.
+  return skipsSomethingElse(path, names)
+    ? `${remedy}; no --skip names just this, so remove it from the copy and import that with --from-dir`
+    : `${remedy}; or accept the loss with --skip ${quoteFlag(path)}`
+}
+
+/** A thing that stops the run, before what to do about it is worked out. */
+export type Found = Omit<Blocker, 'action'>
+
+export const foundOf = (instance: string, experiment: string | null, reason: Reason): Found => ({
+  instance,
+  experiment,
+  code: reason.code,
+  message: reason.message,
+})

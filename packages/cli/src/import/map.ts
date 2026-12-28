@@ -106,7 +106,7 @@ function rowsOf(report: Mapped): MapRow[] {
 }
 
 /** The map as JSON: every instance, experiment and arm, old names beside new, with the old `name-id` strings. */
-export function mapJson(report: Mapped): string {
+function mapJson(report: Mapped): string {
   return `${jsonText({
     instances: report.instances.map((instance) => ({
       oldName: instance.oldName,
@@ -144,7 +144,7 @@ function cell(value: string): string {
 }
 
 /** The map as CSV: one row per instance, experiment and arm, under a header row. */
-export function mapCsv(report: Mapped): string {
+function mapCsv(report: Mapped): string {
   const lines = [COLUMNS.join(',')]
   for (const row of rowsOf(report)) {
     lines.push(

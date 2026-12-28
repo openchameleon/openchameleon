@@ -41,6 +41,7 @@ The library itself never reads old data, and nothing here is reachable from it.
    buildDocument ───► the library on a throwaway store; seed, counts and times put in; opened again
    prove ───────────► (live) seed, 10,000 positions, every arm's base and old locales: old = new?
    ─► blockers: a live experiment that cannot be carried, or a live one in the target that the old store does not serve
+   ─► each blocker's `do:` line, once every instance is planned (what a --skip takes with it)
  CHECK (--check-ids): checkIds ─► old arithmetic (old-assign) against the real getVariation, id by id
    │
  writeAll: --apply, no blocker, check passed?
@@ -89,34 +90,34 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 
 ## The files
 
-| File                | Does                                                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `source.ts`         | `OldSource` (`list`, `read`, no write), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file) |
-| `s3-source.ts`      | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes    |
-| `old-json.ts`       | one old file as parsed JSON or why not; the root index's `activeInstances`; `isTree`                             |
-| `read-old.ts`       | `readOldStore`: every instance, and every one that should be there and is not                                    |
-| `old-format.ts`     | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked      |
-| `keys.ts`           | `toKey` and `uniqueKey`: the one key rule                                                                        |
-| `locale-tag.ts`     | a tag in the form the library matches on (`_` read as `-`)                                                       |
-| `translations.ts`   | `overlayFor`: the smallest overlay that gives a served payload again                                             |
-| `history-plan.ts`   | `planHistory`: the entries and times of an imported experiment's history, and what was not carried               |
-| `counts.ts`         | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                    |
-| `convert.ts`        | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance           |
-| `build.ts`          | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                 |
-| `shape-mismatch.ts` | the first place a payload leaves the default's shape: a path and two kinds, never a value                        |
-| `skips.ts`          | `skipsOf`: what `--skip` names, whole instances and single records; a value that names nothing is a usage error  |
-| `plan.ts`           | `plan`: one instance worked out (document, blockers, what to prove); reads the target, writes nothing            |
-| `plan-run.ts`       | `planRun`: every instance planned before the first write, and every old live experiment accounted for            |
-| `target.ts`         | `readExisting`: the document the target already has                                                              |
-| `write.ts`          | `writeAll`: the writes, with a compare-and-set and up to three tries; store failures and their exit codes        |
-| `outcome.ts`        | `exitCodeOf`: the one exit rule, for a dry run and `--apply`                                                     |
-| `advice.ts`         | the `do:` text of each reason, with the flag to paste                                                            |
-| `old-live.ts`       | the proof's old side: what each instance served, from the old JSON alone                                         |
-| `old-assign.ts`     | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library    |
-| `verify.ts`         | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy               |
-| `silent.ts`         | a logger that says nothing, for libraries opened on throwaway copies                                             |
-| `report.ts`         | the report types, `summaryOf` and `reportText`                                                                   |
-| `map.ts`            | `reserveMap` and `writeMap`: the map of old names to new, `.json` and `.csv`                                     |
+| File                | Does                                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source.ts`         | `OldSource` (`list`, `read`, no write; `links` for a folder), `sourceOfDirectory` (a local copy), the size limit (32 MiB per old file)             |
+| `s3-source.ts`      | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes                                      |
+| `old-json.ts`       | one old file as parsed JSON or why not; the root index's `activeInstances`; `isTree`                                                               |
+| `read-old.ts`       | `readOldStore`: every instance, every one that should be there and is not, and what a folder copy holds that is not read                           |
+| `old-format.ts`     | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked                                        |
+| `keys.ts`           | `toKey`, `uniqueKey` and `uniqueKeys`: the one key rule                                                                                            |
+| `locale-tag.ts`     | a tag in the form the library matches on (`_` read as `-`)                                                                                         |
+| `translations.ts`   | `overlayFor`: the smallest overlay that gives a served payload again                                                                               |
+| `history-plan.ts`   | `planHistory`: the entries and times of an imported experiment's history, and what was not carried                                                 |
+| `counts.ts`         | `oldCounts`: the bucket counts that hold the old bounds, or why none are certain to; `shares`                                                      |
+| `convert.ts`        | `convertInstance`: names, arms, seed, counts, overlays and history for every experiment of an instance                                             |
+| `build.ts`          | `buildDocument`: the library on a throwaway store, the old values put in, the bytes opened again                                                   |
+| `shape-mismatch.ts` | the first place a payload leaves the default's shape: a path and two kinds, never a value                                                          |
+| `skips.ts`          | what a `--skip` value names (`skipsOf`), when a record is left out (`isLeft`, `servedLeft`), and `skipOffer`, the only place a `--skip` is offered |
+| `plan.ts`           | `plan`: one instance worked out (document, blockers, what to prove); reads the target, writes nothing                                              |
+| `plan-run.ts`       | `planRun`: every instance planned before the first write, and every old live experiment accounted for                                              |
+| `target.ts`         | `readExisting`: the document the target already has                                                                                                |
+| `write.ts`          | `writeAll`: the writes, with a compare-and-set and up to three tries; store failures and their exit codes                                          |
+| `outcome.ts`        | `exitCodeOf`: the one exit rule, for a dry run and `--apply`                                                                                       |
+| `advice.ts`         | the `do:` text of each reason                                                                                                                      |
+| `old-live.ts`       | the proof's old side: what each instance served, from the old JSON alone                                                                           |
+| `old-assign.ts`     | the old library's assignment, with its own MurmurHash3: the checking side shares no code with the new library                                      |
+| `verify.ts`         | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy                                                 |
+| `silent.ts`         | a logger that says nothing, for libraries opened on throwaway copies                                                                               |
+| `report.ts`         | the report types, `summaryOf` and `reportText`                                                                                                     |
+| `map.ts`            | `reserveMap` and `writeMap`: the map of old names to new, `.json` and `.csv`                                                                       |
 
 ## The proof
 
@@ -146,7 +147,7 @@ experiment left out, whose users will get the default.
 
 | Code                      | When it happens                                                                | The operator sees                          | What to do                                                        |
 | ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------- |
-| `INSTANCE_MISSING`        | listed as live in the root index, or files left, with no `index.json`          | the instance and both cases                | skip it if the app no longer uses it, else copy the bucket again  |
+| `INSTANCE_MISSING`        | listed as live in the root index, or files left, with no `index.json`          | the instance and the cases                 | skip it if unused or not an instance, else copy the bucket again  |
 | `INDEX_UNREADABLE`        | `index.json` not UTF-8 JSON, not an instance, another instance's, over 32 MiB  | the instance and which                     | repair or restore it in a copy                                    |
 | `ARCHIVE_UNREADABLE`      | `archive.json` not UTF-8 JSON, without experiments, over 32 MiB                | the file and why                           | repair it, or remove it from the copy to go on without it         |
 | `EXPERIMENT_UNREADABLE`   | the live record lacks the old format's fields                                  | the `name-id`                              | repair the record in a copy                                       |
@@ -156,7 +157,7 @@ experiment left out, whose users will get the default.
 | `INVALID_PAYLOAD`         | a payload, or an overlay merged over it, is not the default's shape or refused | arm, locale, first differing path, 2 kinds | change the default, or `validate` in code and `--custom-validate` |
 | `LOCALES_COLLIDE`         | two tags of one arm are one locale and served different payloads               | both tags and the arm                      | keep one, or make them the same, in a copy                        |
 | `PAYLOAD_DIFFERS`         | the new document would serve another payload                                   | arm and locale                             | change that payload or translation in a copy                      |
-| `EXPERIMENT_EXISTS`       | the target holds a different experiment under the name                         | the experiment                             | a new empty prefix, or deactivate, archive and delete it there    |
+| `EXPERIMENT_EXISTS`       | the target holds a different experiment under the name                         | the experiment and the steps for its state | a new empty prefix, or replace it there                           |
 | `ANOTHER_EXPERIMENT_LIVE` | the target has a live experiment and the old store serves none, or another     | both, by name                              | deactivate it in the new store, or a new empty prefix             |
 | `ASSIGNMENT_DIFFERS`      | the seed, the arms or a position differs: a bug in the import                  | what differs                               | report it; `--skip` imports the rest                              |
 | `LIVE_NOT_PROVEN`         | the old store served something the import did not prove: a bug                 | the instance                               | the same                                                          |
@@ -167,8 +168,26 @@ experiment that is not live and cannot be carried, and a name-id filed in both f
 new store has live is not listed there: its blocker says what to do.
 
 `--skip` of a name-id filed twice leaves out the `archive.json` record alone: the old library served the `index.json`
-one, which is converted, proven and written. A live one filed twice, or an `index.json` record that cannot be carried
-beside an archived copy, goes only with `--skip <instance>`, and the summary's `do:` line says so.
+one, which is converted, proven and written. The exact name of an instance always means the instance. A value that
+could be two experiments (`a/b/x-1`: `b/x-1` of `a`, or `x-1` of `a/b`) is a usage error that names both.
+
+`skipOffer` is the only place a flag is offered, so that following a `do:` line never loses a live experiment it did
+not name:
+
+```text
+ what the line is about                       flag offered
+ a whole instance, nothing live       ─►  --skip 'p'
+ a whole instance with a live one     ─►  --skip 'p' (this also leaves out the live 'Main-10': its users get the default)
+    ... the target has its own live   ─►  ... (this also leaves out the live 'Main-10': 'mine' stays live in the new store)
+    ... which cannot be read          ─►  ... (this also leaves out the live experiment, which cannot be read: ...)
+ one record a value names alone       ─►  --skip 'p/Old-11'
+ one record no value names alone      ─►  none: edit it in a copy (the index.json one of a pair; a value that is
+                                          also an instance's name, or two experiments)
+```
+
+With a folder copy, `readOldStore` also lists what is not read: a folder with `.json` files that neither index file
+lists, and every symbolic link (never followed; a bucket has none). An instance whose files cannot be read is not
+judged, since that already stops the run. Each is a warning and exit 1 until its path, or its instance, is skipped.
 
 Errors, not blockers (exit 1, nothing written): no readable root `index.json`, or no instance ("the folder, bucket or
 prefix is wrong, or the copy is incomplete"); a `--check-ids` file that is UTF-16 or holds NUL bytes.
@@ -182,8 +201,9 @@ store after it was read, and an instance deleted from the old store after an imp
   `a-z 0-9 _ -` with `-`, drop leading characters that are not a letter or digit, cut at 64, drop trailing hyphens;
   nothing left is `x`. The result is always checked with the library's own `isValidName`.
 - **Collisions (`uniqueKey`).** The first name to ask keeps the plain key; later ones get `-2`, `-3`... (the plain key
-  is cut to leave room, so a key never passes 64 characters). Instances ask in folder order, experiments in the order of
-  their old `name-id` strings, arms in their old order, so one bucket always gives one answer.
+  is cut to leave room, so a key never passes 64 characters). Names that are valid keys already ask first (`uniqueKeys`),
+  then the rest: instances in folder order, experiments in the order of their old `name-id` strings, arms in their old
+  order, so one bucket always gives one answer. A folder that cannot be read holds its name too, when it is a valid key.
 - **Seed.** The instance's `hashSeed`, copied to every experiment as `seed >>> 0`, the 32-bit value the old hash used
   for any number; 1 when absent; refused when it is not a number. It is read, never recomputed from the name.
 - **Counts.** `oldCounts` follows the old floating-point running bound: an arm's run ends at
@@ -267,6 +287,8 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
 | `--from-endpoint` unusable                                                                           | `USAGE`, from the config module's endpoint rules (no value repeated)                                                                                                                                    | 64                           |
 | a flag of `import` on another command                                                                | `USAGE`: --apply is only for import (and so on for each)                                                                                                                                                | 64                           |
 | `--skip` or `--custom-validate` names nothing in the old store                                       | `USAGE`, quoting the value, before anything is planned or written                                                                                                                                       | 64                           |
+| `--skip` names two experiments                                                                       | `USAGE`, naming both                                                                                                                                                                                    | 64                           |
+| a folder copy holds an unlisted experiment folder or a symbolic link                                 | a `WARNING` in `SUMMARY` with a `do:` line; the rest is written                                                                                                                                         | 1                            |
 | `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                             | 64                           |
 | `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                           | 64                           |
 | `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                          | 1                            |
@@ -294,6 +316,8 @@ None. The command runs when a person or a job runs it. A script should treat exi
 `--skip`, a name-id filed twice, the summary, the map,
 writes that fail), `tests/import/library-rules.test.ts` (the two library rules the import repeats, the
 shape comparison and the locale reading, against the library over random values),
+`tests/commands/import-advice.property.test.ts` (over random old stores, every offered `--skip` followed: no proven
+live experiment is lost unless the line named it), `tests/commands/import-advice.test.ts` (what is offered and said),
 `tests/commands/import-proof.test.ts` (the converter broken on purpose: seed, counts, payloads, a locale, a lost
 instance, each must stop the run), `tests/import/*.test.ts` (one file per piece; `counts.test.ts` compares the counts with an independent copy of the old
 loop for every 2- and 3-arm table and equal splits of 2 to 100 arms), `tests/commands/import.test.ts` (the command
