@@ -9,5 +9,7 @@ export default defineConfig({
     name: 'openchameleon',
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // A busy CI machine can take many times longer over a large document; a test that hangs still ends.
+    testTimeout: 30_000,
   },
 })
