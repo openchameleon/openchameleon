@@ -26,6 +26,7 @@ const PINNED_IMAGE =
 const image = process.env.MINIO_IMAGE ?? PINNED_IMAGE
 
 const PULL_TRIES = 3
+const PULL_LIMIT_MS = 120_000
 const PULL_PAUSE_MS = 10_000
 
 const name = `openchameleon-s3-minio-${randomBytes(4).toString('hex')}`
@@ -69,10 +70,10 @@ async function pullImage() {
   if (present) return true
   for (let attempt = 1; attempt <= PULL_TRIES; attempt += 1) {
     try {
-      await docker('pull', '--quiet', image)
+      await run('docker', ['pull', '--quiet', image], { env: process.env, timeout: PULL_LIMIT_MS })
       return true
     } catch (error) {
-      const said = String(error.stderr ?? error.message).trim()
+      const said = String(error.stderr || error.message).trim()
       console.error(`docker pull failed (try ${attempt} of ${PULL_TRIES}): ${said}`)
       if (attempt < PULL_TRIES) await sleep(PULL_PAUSE_MS)
     }
@@ -181,7 +182,7 @@ async function main() {
   return failures === 0 ? 0 : 1
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     removeContainer().finally(() => process.exit(130))
   })
