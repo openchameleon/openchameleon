@@ -9,6 +9,11 @@ export interface Io {
   /** The folder relative paths and the default config file are read from. */
   readonly cwd: string
   /**
+   * The environment variables the CLI reads. `OPENCHAMELEON_OPERATOR` is the operator of a write
+   * when `--operator` is not given.
+   */
+  readonly env?: { readonly OPENCHAMELEON_OPERATOR?: string | undefined }
+  /**
    * Asks one question on the terminal and resolves to the answer line. Present only when there is a
    * terminal to ask on (standard input and standard error are both one); absent, a command that
    * needs a yes refuses instead of waiting.

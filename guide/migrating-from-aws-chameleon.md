@@ -96,7 +96,7 @@ The steps in the order to do them. Each links to the section that explains it.
    with a free-text message                          typed error that has a stable code
  bucket: index.json, <instance>/index.json,        bucket: <prefix><instance>.json, one document per
    <instance>/archive.json, <instance>/<exp>/<var>   instance; nothing else
- one murmur seed per instance                      one salt per experiment
+ one murmur seed per instance                      one seed per experiment
  nothing recorded about who saw what               onExposure: called when a user is put in a
                                                      variation and shown it
  experiments are retyped by hand                   openchameleon import converts them, with their
@@ -153,13 +153,13 @@ store enforces the condition every write carries.
 | `CHAMELEON_REFRESH_RATE` (whole minutes, default 5) | `refreshIntervalMs` (milliseconds, default 30,000; see [section 13](#13-operations))                                                                                             |
 | credentials and region from the SDK default chain   | the same chain in SDK v3, or `region`, `endpoint` or a ready `client` passed in                                                                                                  |
 | a log line on init and on every refresh             | nothing unless something needs attention; warnings and errors go to `logger` (the console by default) with a stable `code`; the `onStart`, `onRefresh` and `onError` hooks exist |
-| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; the seed is dropped on purpose (each experiment has its own salt)                                                                              |
+| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; the old seed is dropped on purpose (each experiment draws its own)                                                                             |
 | `{ skip_template_validation: true }`                | `getInstance(name, { default, validate })`: your own check replaces the shape check; there is no switch that turns checking off                                                  |
 
 `create()` is asynchronous: it lists the store, reads every instance's document and resolves only when the
 configuration is in memory, so there is no window in which `getVariation` returns nothing useful. If the
 store cannot be reached or a document is invalid it rejects with a `StartupError`; the opt-in `startup: 'serve-defaults'`
-boots on defaults when the store itself is down ([section 2](#2-handles-created-at-module-load-in-commonjs)).
+boots anyway and serves what it can read ([section 2](#2-handles-created-at-module-load-in-commonjs)).
 
 ```ts
 import { OpenChameleon } from 'openchameleon'
@@ -320,34 +320,25 @@ Only the first call waits; every later call resolves from the same promise, and 
 **A polled "is it initialised" flag.** The old instance had an `isInitialized` property, and applications
 polled it (or called `reinitializeMainIndex()` to force a reload). Neither exists. Readiness is the
 resolution of `create()`: delete the polling loop and `await` the promise. A health endpoint that wants
-more than "started" can use the hooks, which are called after the first load and after every refresh that
-reached the store:
+more than "started" asks `status()`, which answers from memory. Its `ready` is true once a listing of the
+store has answered and at least one of the documents it showed was loaded, or it showed none, and stays true from
+then on; it says nothing about one particular instance, which you look for in `status().instances`:
 
 ```ts
 import { OpenChameleon, type Chameleon } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
 let chameleon: Chameleon | undefined
-let lastLoadedAt: number | undefined
-const loaded = (): void => {
-  lastLoadedAt = Date.now()
-}
 
 export async function connect(): Promise<void> {
   chameleon = await OpenChameleon.create({
     storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
     onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
-    onStart: loaded,
-    onRefresh: loaded,
   })
 }
 
-/** True once the library has started. */
-export const started = (): boolean => chameleon !== undefined
-
-/** True while a read of the store has succeeded in the last five minutes. */
-export const fresh = (now = Date.now()): boolean =>
-  lastLoadedAt !== undefined && now - lastLoadedAt < 300_000
+/** False until this server has loaded something, or has seen that there is nothing to load. */
+export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
@@ -362,52 +353,41 @@ import { s3 } from '@openchameleon/s3'
 declare const log: { warn(message: string, fields: object): void }
 
 let chameleon: Chameleon | undefined
-let lastLoadedAt: number | undefined
 
 export async function connect(): Promise<void> {
   chameleon = await OpenChameleon.create({
     storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
     onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
     startup: 'serve-defaults',
-    onStart: () => {
-      lastLoadedAt = Date.now() // the first good read, which may be well after boot
-    },
-    onRefresh: () => {
-      lastLoadedAt = Date.now()
-    },
     onError: ({ code }) => {
       if (code === 'REFRESH_FAILED') log.warn('experiments are on defaults or stale', { code })
     },
   })
 }
 
-/** True once a read of the store has succeeded, whether at boot or later. */
-export const live = (): boolean => lastLoadedAt !== undefined
+/** False until this server has loaded something, at boot or later, or has seen that there is nothing to load. */
+export const ready = (): boolean => chameleon?.status().ready === true
 ```
 
 What the option does, verified in the runtime:
 
-- It absorbs only a failure of the store itself: `STORE_UNREACHABLE` and `STORE_ACCESS_DENIED`. A document that
-  is invalid or written by a newer major version, and invalid options, still reject `create()`, so a bad
-  document is never served around.
-- The first read of the store is given five seconds (a fixed bound, not an option). A store that hangs makes
-  `create()` resolve within five seconds on defaults, and a healthy store that is slower than that on its first
-  read also boots on defaults and goes live at the next refresh. Without the option `create()` waits the full
-  pass deadline (three refresh intervals, at least 30 seconds) and then rejects.
+- It absorbs a failure of the store or of one document: what was read and accepted is served, and an instance
+  whose document is refused (invalid, or another format version) or could not be read serves its default, with
+  `DOCUMENT_REFUSED` or `REFRESH_FAILED` logged. Only invalid options still reject `create()`.
+- The first pass over the store is given five seconds (a fixed bound, not an option): what was read by then is
+  served. A store that hangs makes `create()` resolve within five seconds on defaults. Without the option
+  `create()` waits the full pass deadline (three refresh intervals, at least 30 seconds) and then rejects.
 - While the store has not been read, every `getVariation` answers the default you gave `getInstance`, with
   `variation` and `experiment` `null`, and **no exposure is recorded**, so a test that is not running is never
   counted. A `force` option throws `FORCE_UNRESOLVED` until then, as it does for an instance with no document.
 - The refresh keeps running on its normal schedule, and `create()` has already resolved, so there is nothing to
-  retry by hand. The first pass that reads every document switches to the stored documents and calls `onStart`
-  (not `onRefresh`); from then on it behaves as if startup had succeeded. `REFRESH_FAILED` is written at boot,
-  `CONFIG_STALE` at the tenth failed pass counting the one at boot (about 4.5 minutes at the default interval),
-  and `CONFIG_RECOVERED` at the switch ([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
+  retry by hand. `onStart` is called at the first listing of the store that answers, at boot or later.
+  `CONFIG_STALE` comes at the tenth unsuccessful pass counting the one at boot (about 4.5 minutes at the default
+  interval) ([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
   The reference is [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down).
 
-A hand-written retry loop is needed only for what the option does not cover: a `create()` that must also
-survive an invalid or newer document, or a process that wants to stop after a longer wait than the refresh
-gives. In that case catch the `StartupError`, log its `code`, and call `create()` again later, as the lazy
-pattern above does.
+A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
+instance serves its default, so alert on that code right after switching.
 
 After startup nothing is thrown for a store failure: the library keeps serving the last good copy and writes
 `REFRESH_FAILED` and, after ten refreshes in a row that did not fully succeed, `CONFIG_STALE`
@@ -812,7 +792,7 @@ stored twice.
 | (nothing)                                                                                                                                     | `revision` (starts at 1, rises with every payload or overlay change), `updatedAt`, `unit`, `continueFrom?`, and `history` entries `create`, `activate`, `deactivate`, `swap`, `update`, `label`, `archive`, `unarchive` |
 | instance `template`                                                                                                                           | not stored in the bucket; it was only a shape check. The new default is the value your code served when `getVariation` returned `null` (section 1)                                                                      |
 | instance `activeExperiment` (the `name-id` string)                                                                                            | `getActiveExperiment()`, or the experiment whose `state` is `live`                                                                                                                                                      |
-| instance `hashSeed`, `skipTemplateValidation`                                                                                                 | gone (a salt per experiment; `validate`)                                                                                                                                                                                |
+| instance `hashSeed`, `skipTemplateValidation`                                                                                                 | gone (a seed per experiment; `validate`)                                                                                                                                                                                |
 
 Two consequences. The old timestamps are milliseconds, the new ones are ISO strings: parse with `Date.parse` if
 a client needs numbers. And the history is written at change time by the library's clock, so an experiment you
@@ -1252,20 +1232,19 @@ tracker), do not carry that over silently: a dropped exposure cannot be recovere
 
 ## 12. Running experiments draw users fresh
 
-An experiment you import or recreate in OpenChameleon is a new experiment. It assigns users with a salt of its own, drawn
-when it is created (verified in code: the assignment key is the salt, a colon and the id, hashed with
-MurmurHash3). `aws-chameleon` hashed the id with a seed per instance (a stored number, or one derived from the
+An experiment you import or recreate in OpenChameleon is a new experiment. It assigns users with a seed of its own, drawn
+when it is created (verified in code: MurmurHash3 over the id, started from the experiment's seed). `aws-chameleon` hashed the id with a seed per instance (a stored number, or one derived from the
 instance's name, or `1` when the instance had been created without options), and the old seed is not carried over:
 nothing in OpenChameleon can reproduce an old assignment. So **the users in each arm change**: a user who was in the
 old experiment's `slideshow` may be in the new one's `control`. `continueFrom` keeps users in their arm only from one
-OpenChameleon experiment to the next (same arm names and splits); it does not apply across the two libraries.
+OpenChameleon experiment to the next (same arm names; the split is copied); it does not apply across the two libraries.
 
 ```text
  time ─────────────────────────────────────────────────────────────────────────────►
  aws-chameleon   [ paywall-test running ............ ]  ended
                                                          │ analyse and decide with old cohorts
  OpenChameleon                                            [ draft ]──activate──► [ paywall-test-2 live ]
-                                                                                   fresh draw, new salt
+                                                                                   fresh draw, new seed
  your analytics  rows keyed by the old composite          rows keyed by a NEW name or composite
 ```
 
@@ -1301,9 +1280,9 @@ reads only the documents whose version changed, so a refresh where nothing chang
 reads (verified in code; the S3 adapter's `ETag` is the version). A document holds one instance's experiments,
 payloads and history inline; archived experiments stay in the document but are not held in memory. Derived
 arithmetic, not measured: at the default interval a server makes 86,400 / 30 = 2,880 listing calls a day, and at the
-old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **No startup or refresh
-timing is measured in this repository's benchmarks**: the one benchmark measures `getVariation`
-([its figures](../packages/openchameleon/src/runtime/README.md)). If you have many instances, measure `create()`
+old five minutes 288; the old library made 288 × (instances + 1) reads a day per server. **Startup and
+refresh are measured only over a local folder**, not against a bucket
+([limits and scale](limits-and-scale.md)). If you have many instances, measure `create()`
 against your own bucket before the cutover. Give the documents a dedicated prefix or bucket, because the
 listing walks every key under the prefix.
 
@@ -1334,7 +1313,7 @@ Runbooks and scripts that read the old bucket with the AWS CLI need the new layo
  <bucket>/index.json                                  (none: the instances are the listing)
  <bucket>/<instance>/index.json                       <bucket>/<prefix><instance>.json
    template, hashSeed, activeExperiment,                formatVersion and every experiment: arms,
-   every experiment with payloads                       salt, splits, locales, history
+   every experiment with payloads                       seed, splits, locales, history
  <bucket>/<instance>/archive.json                     (inside <instance>.json; archived experiments
                                                         are not held in memory)
  <bucket>/<instance>/<exp>-<id>/<var>-<id>.json       (none: one copy of each payload)
@@ -1350,8 +1329,12 @@ Runbooks and scripts that read the old bucket with the AWS CLI need the new layo
 | edit `index.json` by hand to change the live experiment | `openchameleon activate`, `deactivate` or `swap`; never edit the document by hand                                                     |
 | check a file before creating an experiment              | `openchameleon validate <file>`: no store, no config file, writes nothing                                                             |
 | copy an older object version back to undo a change      | still works on a versioned bucket: copy the older version of `<prefix><instance>.json` back; servers pick it up at their next refresh |
-| delete an instance's folder                             | delete the one file with your storage tool (`aws s3 rm`); no command or call deletes a file                                           |
+| delete an instance's folder                             | deactivate, wait for every server to refresh, then delete the one file (`aws s3 rm`); see below the table                             |
 | back up the instances                                   | copy the bucket's objects; a versioned bucket keeps every write                                                                       |
+
+No command or call deletes a file. To remove an instance, deactivate its experiment, wait until every
+server has refreshed (about 33 seconds with the default interval), then delete its file with your
+storage tool. A store whose last file is deleted keeps serving what servers hold.
 
 The CLI's verbs are `init`, `list`, `show`, `validate`, `create`, `update`, `activate`, `deactivate`, `archive`,
 `unarchive`, `delete` and `swap`, with `--env`, `--operator` and `--yes` (a script has no terminal to confirm on,
@@ -1517,7 +1500,7 @@ library actually ran, written out), translations as overlays, an arm with no tra
 has gets `{}`, and the history with the old times ([section 8](#8-admin-apis-built-on-the-old-experiment-shape)).
 
 **What it does not carry.** The `template` and `skipTemplateValidation` (the default comes from `--defaults`), the
-`hashSeed` (each experiment draws a salt of its own, so users are drawn fresh when it is activated; who was in which
+`hashSeed` (each experiment draws a seed of its own, so users are drawn fresh when it is activated; who was in which
 arm is not preserved, [section 12](#12-running-experiments-draw-users-fresh)), the ids (the name is the id; they are
 in the map), `variationsMap`, `translatedVariationsMap`, the variation files and the bucket's own `index.json`
 (they repeat what the instance index holds), any old time the new format cannot hold, and the operator of an old
@@ -1673,7 +1656,7 @@ Every export and instance member of `aws-chameleon` 2.0.4 (read in its source), 
 | `require('aws-chameleon')` (starts a cron, checks and creates the bucket, loads the root index)                                                                               | `await OpenChameleon.create(...)`; importing does nothing; no bucket is ever created                | [1](#1-install-and-setup)                                                     |
 | `getInstance(name, template, options)`                                                                                                                                        | `chameleon.getInstance(name, { default, validate? })`                                               | [1](#1-install-and-setup), [2](#2-handles-created-at-module-load-in-commonjs) |
 | `getInstance(name)` with no template, for management                                                                                                                          | `chameleon.manage(name)` or `OpenChameleon.manage(name, { storage })`                               | [3](#3-management-code-that-called-the-instance-getter-without-a-template)    |
-| `options.hash_seed`                                                                                                                                                           | dropped on purpose: a salt per experiment                                                           | [12](#12-running-experiments-draw-users-fresh)                                |
+| `options.hash_seed`                                                                                                                                                           | dropped on purpose: a seed per experiment                                                           | [12](#12-running-experiments-draw-users-fresh)                                |
 | `options.skip_template_validation`                                                                                                                                            | `validate`                                                                                          | [1](#1-install-and-setup)                                                     |
 | `getAllInstances()` (async)                                                                                                                                                   | `chameleon.getAllInstances()` (synchronous array, as of the last refresh)                           | [3](#3-management-code-that-called-the-instance-getter-without-a-template)    |
 | `getActiveInstances()` (async; read a root index that could be wrong)                                                                                                         | `chameleon.getActiveInstances()` (derived from the documents)                                       | [3](#3-management-code-that-called-the-instance-getter-without-a-template)    |
@@ -1706,7 +1689,9 @@ Nothing here has a replacement because it never worked, was a stub, or was a fla
 - `getAllInstancesAndMetaData()` read a field that does not exist on its entries and always threw.
 - `getActiveExperimentVariations()` and the old `deleteExperiment()` returned `{}` and did nothing;
   `deleteInstance()` and `backupInstance()` were marked to do in the old README and are not in the new
-  library. An instance is only its file: delete or copy it with your storage tool.
+  library. An instance is only its file: copy it with your storage tool; to delete it, deactivate, wait
+  until every server has refreshed (about 33 seconds with the default interval), then delete the file. A
+  store whose last file is deleted keeps serving what servers hold.
 - The per-instance seed (`hash_seed`): it correlated users across experiments (every user held the same
   bucket position in every experiment of an instance) and, when changed, silently re-randomised everyone.
 - The silent replacement of invalid splits by an equal split, the 10-experiment cap, the rejection of `0`,

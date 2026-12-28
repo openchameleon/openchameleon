@@ -10,6 +10,7 @@ void run(process.argv.slice(2), {
   stdout: process.stdout,
   stderr: process.stderr,
   cwd: process.cwd(),
+  env: process.env,
   ...(terminal
     ? { prompt: (question: string) => ask(process.stdin, process.stderr, question) }
     : {}),

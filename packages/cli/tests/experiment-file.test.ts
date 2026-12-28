@@ -24,6 +24,11 @@ describe('the experiment file shape', () => {
     })
   })
 
+  it('takes a file with continueFrom and no splits, which the earlier experiment supplies', () => {
+    const file = { ...valid, splits: undefined, continueFrom: 'old' }
+    expect(checkExperimentFile(file)).not.toHaveProperty('splits')
+  })
+
   it('accepts null as an arm payload', () => {
     expect(
       checkExperimentFile({ ...valid, control: { name: 'control', data: null } }).control.data,
@@ -60,6 +65,16 @@ describe('the experiment file shape', () => {
       'a bad second variation',
       { ...valid, variations: [arm('v'), { name: 'w' }] },
       "'variations[1].data' is required",
+    ],
+    [
+      'splits that are not an array, even with continueFrom',
+      { ...valid, splits: 50, continueFrom: 'old' },
+      "leave 'splits' out: with continueFrom it comes from the earlier experiment",
+    ],
+    [
+      'null splits with continueFrom',
+      { ...valid, splits: null, continueFrom: 'old' },
+      "leave 'splits' out: with continueFrom it comes from the earlier experiment",
     ],
     [
       'splits that are not an array',

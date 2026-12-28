@@ -1,6 +1,6 @@
 import { readExperimentFile } from '../experiment-file.js'
 import type { Command } from './command.js'
-import { snapshotOf, writeOptions, writeResult, type Plan } from './change.js'
+import { noteUnnamed, snapshotOf, writeOptions, writeResult, type Plan } from './change.js'
 
 export const create: Command = {
   name: 'create',
@@ -25,6 +25,7 @@ export const create: Command = {
         ...(file.continueFrom === undefined ? {} : { continueFrom: file.continueFrom }),
       },
     )
+    noteUnnamed(context)
     // A new experiment is a draft: it affects nobody until it is activated, so it asks for no yes.
     const plan: Plan = {
       summary: `create '${file.name}' in '${instance}'`,

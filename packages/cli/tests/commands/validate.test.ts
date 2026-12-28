@@ -37,7 +37,7 @@ describe('validate', () => {
   })
 
   it('also says that continueFrom is not compared with the earlier experiment', async () => {
-    await h.write('e.json', experimentFile({ continueFrom: 'paywall-2025' }))
+    await h.write('e.json', experimentFile({ continueFrom: 'paywall-2025', splits: undefined }))
     const out = await h.run('validate', 'e.json', '--json')
     expect(out.code).toBe(0)
     expect(out.json()).toMatchObject({
@@ -48,7 +48,10 @@ describe('validate', () => {
 
 describe('validate with continueFrom and a unit', () => {
   it('passes a file whose unit is not the default: the stand-in earlier experiment shares it', async () => {
-    await h.write('e.json', experimentFile({ unit: 'account', continueFrom: 'paywall-2025' }))
+    await h.write(
+      'e.json',
+      experimentFile({ unit: 'account', continueFrom: 'paywall-2025', splits: undefined }),
+    )
     const out = await h.run('validate', 'e.json')
     expect(out.code).toBe(0)
   })
@@ -60,12 +63,17 @@ describe('validate refuses (exit 1) what create would refuse, with the library c
     ['splits that do not add to 100', { splits: [50, 40] }, 'INVALID_SPLIT_TABLE'],
     ['a fractional split', { splits: [50.5, 49.5] }, 'INVALID_SPLIT_TABLE'],
     ['one arm only', { splits: [100], variations: [] }, 'INVALID_SPLIT_TABLE'],
+    ['splits given with continueFrom', { continueFrom: 'paywall-2025' }, 'CONTINUE_FROM_MISMATCH'],
     [
       'a locale one arm lacks',
       { control: { name: 'control', data: { a: 1 } } },
       'LOCALES_INCOMPLETE',
     ],
-    ['a continueFrom that is not a name', { continueFrom: 'Not A Name' }, 'INVALID_NAME'],
+    [
+      'a continueFrom that is not a name',
+      { continueFrom: 'Not A Name', splits: undefined },
+      'INVALID_NAME',
+    ],
   ])('%s', async (_name, over, code) => {
     await h.write('e.json', experimentFile(over))
     const out = await h.run('validate', 'e.json', '--json')

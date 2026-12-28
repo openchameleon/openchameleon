@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { StartupError } from '@/core/errors.js'
 import { Runtime } from '@/runtime/runtime.js'
-import { bytesOf, controlledAdapter, doc, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import {
+  bytesOf,
+  controlledAdapter,
+  doc,
+  FakeClock,
+  startHarness,
+  OLD_FORMAT_ADVICE,
+} from '../helpers/runtime-kit.js'
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
   const error = await promise.then(
@@ -19,6 +26,13 @@ describe('create() rejects with a StartupError when the store cannot be used', (
         'STORE_UNREACHABLE',
       )
     }
+  })
+
+  it('STORE_UNREACHABLE says a folder may be missing, without naming any location', async () => {
+    const start = startHarness(async (a) => void (a.listFault = 'unreachable'))
+    await expect(start).rejects.toThrow(
+      'the store could not be reached or read: check that the bucket or folder exists (the file adapter never creates its folder)',
+    )
   })
 
   it('STORE_UNREACHABLE when reading a document is unreachable or fails', async () => {
@@ -44,16 +58,26 @@ describe('create() rejects with a StartupError when the store cannot be used', (
 
   it('UNKNOWN_FORMAT_VERSION for a document with a newer major format', async () => {
     const start = startHarness(async (a) => {
-      await a.put('paywall', bytesOf('{"formatVersion":2,"experiments":[]}'))
+      await a.put('paywall', bytesOf('{"formatVersion":3,"experiments":[]}'))
     })
     expect(await codeOf(start)).toBe('UNKNOWN_FORMAT_VERSION')
+  })
+
+  it('tells the owner of a document from an earlier release to keep it, never to delete it', async () => {
+    const start = startHarness(async (a) => {
+      await a.put('paywall', bytesOf('{"formatVersion":1,"experiments":[]}'))
+    })
+    await expect(start).rejects.toMatchObject({
+      code: 'UNKNOWN_FORMAT_VERSION',
+      message: `the document of instance 'paywall' has a format version that ${OLD_FORMAT_ADVICE}`,
+    })
   })
 
   it('INVALID_DOCUMENT for bytes that are not JSON, a broken rule, or an oversize document', async () => {
     const broken = [
       bytesOf('{not json'),
-      bytesOf('{"formatVersion":1,"experiments":[{"name":"Bad Name"}]}'),
-      bytesOf('{"formatVersion":1,"experiments":[{"__proto__":{}}]}'),
+      bytesOf('{"formatVersion":2,"experiments":[{"name":"Bad Name"}]}'),
+      bytesOf('{"formatVersion":2,"experiments":[{"__proto__":{}}]}'),
     ]
     for (const bytes of broken) {
       expect(await codeOf(startHarness(async (a) => a.put('paywall', bytes)))).toBe(
@@ -74,7 +98,7 @@ describe('create() rejects with a StartupError when the store cannot be used', (
 
   it('names the instance but never the document in the message', async () => {
     const error = await startHarness(async (a) =>
-      a.put('paywall', bytesOf('{"formatVersion":1,"experiments":[{"__proto__":"SECRET-VALUE"}]}')),
+      a.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":"SECRET-VALUE"}]}')),
     ).catch((e: unknown) => e as Error)
     expect((error as Error).message).toContain("'paywall'")
     expect((error as Error).message).not.toContain('SECRET-VALUE')
@@ -178,10 +202,9 @@ describe('create() resolves once the configuration is in memory', () => {
     const h = await startHarness(undefined, { onExposure: undefined })
     expect(h.lines('EXPOSURES_NOT_RECORDED')).toHaveLength(1)
     expect(h.logs[0]?.level).toBe('warn')
-    expect(h.errors.map((e) => e.code)).toEqual(['EXPOSURES_NOT_RECORDED'])
-    const quiet = await startHarness()
+    expect(h.errors.map((e) => e.code)).toEqual(['EXPOSURES_NOT_RECORDED', 'STORE_EMPTY'])
+    const quiet = await startHarness((a) => a.put('paywall', doc()))
     expect(quiet.logs).toEqual([])
-    expect(quiet.errors).toEqual([])
   })
 
   it('calls onStart after the first load and before create resolves, and survives an onStart that throws', async () => {
@@ -211,7 +234,9 @@ describe('create() resolves once the configuration is in memory', () => {
     } finally {
       console.warn = original
     }
-    expect(seen).toHaveLength(1)
-    expect(seen[0]?.[1]).toMatchObject({ code: 'EXPOSURES_NOT_RECORDED' })
+    expect(seen.map((line) => line[1])).toMatchObject([
+      { code: 'EXPOSURES_NOT_RECORDED' },
+      { code: 'STORE_EMPTY' },
+    ])
   })
 })

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { arm, bytesOf, doc, startHarness } from '../helpers/runtime-kit.js'
+import type { ControlledAdapter } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
 const SECRET = 'SECRET-PAYLOAD-9'
@@ -100,7 +101,7 @@ describe('failure drill: the store goes down', () => {
 
 describe('failure drill: a corrupt document', () => {
   const corrupt = bytesOf(
-    `{"formatVersion":1,"experiments":[{"name":"x","__proto__":"${SECRET}"}]}`,
+    `{"formatVersion":2,"experiments":[{"name":"x","__proto__":"${SECRET}"}]}`,
   )
 
   it('refuses it, keeps serving the last good copy and logs DOCUMENT_REFUSED without the bytes', async () => {
@@ -197,7 +198,8 @@ describe('failure drill: an oversize document', () => {
 describe('hooks cannot hurt the library', () => {
   it('catches a throwing or rejecting onRefresh and onError and logs HOOK_FAILED without calling onError', async () => {
     const calls: string[] = []
-    const h = await startHarness(undefined, {
+    const stored = async (a: ControlledAdapter): Promise<void> => a.put('paywall', doc())
+    const h = await startHarness(stored, {
       onRefresh: () => {
         throw new Error('nope')
       },

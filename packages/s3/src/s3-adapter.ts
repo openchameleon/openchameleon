@@ -47,8 +47,15 @@ export interface BodyStream extends AsyncIterable<Uint8Array> {
   destroy?: (error?: Error) => unknown
 }
 
-/** Read a body, giving up (and destroying it) as soon as it holds more than `limit` bytes. */
-export async function readBounded(body: unknown, limit: number): Promise<Uint8Array | null> {
+/**
+ * Read a body, giving up (and destroying it) as soon as it holds more than `limit` bytes. Throws for
+ * a body that ends before the `declared` length: the transfer was cut short, so the read failed.
+ */
+export async function readBounded(
+  body: unknown,
+  limit: number,
+  declared?: number,
+): Promise<Uint8Array | null> {
   const stream = body as BodyStream | undefined
   if (stream === undefined || typeof stream[Symbol.asyncIterator] !== 'function') {
     throw new TypeError('the response body is not a stream')
@@ -62,6 +69,9 @@ export async function readBounded(body: unknown, limit: number): Promise<Uint8Ar
       return null
     }
     chunks.push(chunk)
+  }
+  if (declared !== undefined && total < declared) {
+    throw new Error('the response body ended before its declared length')
   }
   const bytes = new Uint8Array(total)
   let offset = 0
@@ -184,7 +194,7 @@ export function s3(options: S3AdapterOptions): IStorageAdapter {
           return storageFailure('tooLarge')
         }
         // The length can be absent or wrong, so the bytes are counted as they arrive too.
-        const bytes = await readBounded(response.Body, maxBytes)
+        const bytes = await readBounded(response.Body, maxBytes, response.ContentLength)
         if (bytes === null) return storageFailure('tooLarge')
         return { ok: true, status: 'found', bytes, version }
       } catch (error) {

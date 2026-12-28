@@ -134,7 +134,9 @@ at `prod/prod/paywall.json`, and is a nested key), answers `failed` without send
   before the body is read: a declared
   `ContentLength` above `maxBytes` answers `tooLarge` and the body stream is destroyed unread. While
   reading, the bytes are counted too, and reading stops past `maxBytes`, in case the length was
-  absent or wrong. A `maxBytes` that is not a positive whole number (`NaN`, zero, a negative, a
+  absent or wrong. A body that ends before its declared `ContentLength` was cut short in transit: the
+  read answers `failed` and is tried again at the next refresh, instead of being judged as a
+  document. A `maxBytes` that is not a positive whole number (`NaN`, zero, a negative, a
   fraction, `Infinity`) answers `failed` before any request is sent, since it would leave the read
   unbounded.
 - **write.** Every write carries a condition, the probe file's included. A refused condition (412) or
@@ -204,14 +206,14 @@ from the SDK error's name, its HTTP status and any connection code. Nothing from
 bucket name, ETag or message) is passed on. What a user sees depends on what the library does with
 the kind:
 
-| Kind           | When                                                                                                                                                                                       | Seen as                                                        |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `notFound`     | a read of a key that does not exist                                                                                                                                                        | the instance's default, or `NOT_FOUND` from a management read  |
-| `conflict`     | a write whose condition failed: stale version (412), a competing write (409), a missing key for `ifMatch`, or a create over an existing key                                                | `CONFLICT`; re-read and retry                                  |
-| `accessDenied` | 401 or 403, `AccessDenied`, no credentials found, an invalid or expired key or token, a bucket owned by another account                                                                    | `STORE_ACCESS_DENIED` at startup, `STORAGE_FAILED` after it    |
-| `unreachable`  | `NoSuchBucket`, a bucket in another region (`PermanentRedirect`, `AuthorizationHeaderMalformed`), DNS, refused or reset connections, timeouts                                              | `STORE_UNREACHABLE` at startup, `STORAGE_FAILED` after it      |
-| `tooLarge`     | a read of an object larger than `maxBytes` (declared or counted), or a write the store refuses for its size (`EntityTooLarge`, or a 413 from the store or a proxy)                         | `DOCUMENT_TOO_LARGE`, `INVALID_DOCUMENT` or `DOCUMENT_REFUSED` |
-| `failed`       | anything else: a 5xx or throttling answer, a response with no ETag, a malformed listing, a key the adapter does not own, a `maxBytes` that is not a positive whole number, anything thrown | `STORAGE_FAILED`                                               |
+| Kind           | When                                                                                                                                                                                       | Seen as                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `notFound`     | a read of a key that does not exist                                                                                                                                                        | the instance's default, or `NOT_FOUND` from a management read                                                       |
+| `conflict`     | a write whose condition failed: stale version (412), a competing write (409), a missing key for `ifMatch`, or a create over an existing key                                                | `CONFLICT`; re-read and retry                                                                                       |
+| `accessDenied` | 401 or 403, `AccessDenied`, no credentials found, an invalid or expired key or token, a bucket owned by another account                                                                    | `STORE_ACCESS_DENIED` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh |
+| `unreachable`  | `NoSuchBucket`, a bucket in another region (`PermanentRedirect`, `AuthorizationHeaderMalformed`), DNS, refused or reset connections, timeouts                                              | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh   |
+| `tooLarge`     | a read of an object larger than `maxBytes` (declared or counted), or a write the store refuses for its size (`EntityTooLarge`, or a 413 from the store or a proxy)                         | `DOCUMENT_TOO_LARGE`, `INVALID_DOCUMENT` or `DOCUMENT_REFUSED`                                                      |
+| `failed`       | anything else: a 5xx or throttling answer, a response with no ETag, a malformed listing, a key the adapter does not own, a `maxBytes` that is not a positive whole number, anything thrown | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh   |
 
 A missing bucket and a wrong region are both reported as `unreachable`: the adapter treats S3's
 `NoSuchBucket`, `PermanentRedirect` and `AuthorizationHeaderMalformed` answers that way. Those names
@@ -238,7 +240,8 @@ const read = await reader.read('paywall/index.json', 1024 * 1024) // { ok: true,
 - **`list()`** returns every key under the prefix, nested ones included and relative to it, from a
   complete listing (every page is followed; a page that is not a listing answers `failed`).
 - **`read(key, maxBytes)`** returns the object's bytes. A declared length over `maxBytes`, or bytes that
-  outgrow it, answer `tooLarge` and the body is destroyed; a `maxBytes` that is not a positive whole
+  outgrow it, answer `tooLarge` and the body is destroyed; bytes that end before the declared length
+  answer `failed`; a `maxBytes` that is not a positive whole
   number answers `failed` before any request.
 - Every outcome is a result, never a throw, with the failure kinds of [Failures](#failures)
   (`notFound`, `tooLarge`, `accessDenied`, `unreachable`, `failed`), decided the same way and holding
@@ -250,12 +253,12 @@ const read = await reader.read('paywall/index.json', 1024 * 1024) // { ok: true,
 import { S3Client } from '@aws-sdk/client-s3'
 import { s3 } from '@openchameleon/s3'
 
-// A private bucket in eu-west-1 whose owner must be account 123456789012.
+// A private bucket in eu-west-1 whose owner must be account 111122223333.
 const storage = s3({
   bucket: 'acme-experiments',
   prefix: 'prod',
   region: 'eu-west-1',
-  expectedBucketOwner: '123456789012',
+  expectedBucketOwner: '111122223333',
 })
 
 // The same against MinIO on your own machine.

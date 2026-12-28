@@ -66,7 +66,7 @@ describe('one line per code per instance per minute, shared by the logger and on
 
   it('limits a failure that repeats on every refresh: logger and onError see the same lines', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc()))
-    await h.adapter.put('paywall', bytesOf('{"formatVersion":1,"experiments":[{"__proto__":1}]}'))
+    await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":1}]}'))
     for (let i = 0; i < 6; i++) await h.clock.advance(30_000)
     // Refreshes at 30, 60, 90, 120, 150, 180 s: lines at 30, 90 and 150 s.
     expect(h.lines('DOCUMENT_REFUSED')).toHaveLength(3)

@@ -10,9 +10,51 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: every experiment assigns users differently.** An experiment now has a `seed`, a random whole number from 0 to 4,294,967,295, in place of its salt, and the seed goes into the hash itself: the bucket is `floor(MurmurHash3(id, seed) * 10000 / 2^32)`. This is assignment algorithm version 2 (`algorithmVersion` 2 in exposure events), with new conformance vectors (`specVersion` 2); version 1 is removed. See [How an id becomes a variation](https://github.com/openchameleon/openchameleon/blob/main/guide/assignment.md).
+- **Breaking: documents written by 0.2.0 are refused.** The document format is now 2, so `create()` rejects with `UNKNOWN_FORMAT_VERSION` until each 0.2.0 document is moved out of the store's folder (with `startup: 'serve-defaults'` it starts, and those instances serve their defaults).
+- **Breaking: `continueFrom` takes no splits.** It copies the earlier experiment's seed and stored split, including one that whole percentages cannot express (such as 50.01 and 49.99). Pass `undefined` for `splits` (leave it out of the CLI's experiment file); giving splits as well is refused with `CONTINUE_FROM_MISMATCH`.
+- `updateExperiment` accepts a result's `splits` handed back exactly, as unchanged.
+- **`startup: 'serve-defaults'` serves what it can.** A refused or unread document no longer rejects `create()` or keeps every instance on its default: what loaded is served, and the rest serve their defaults and record no exposure. `onStart` is called at the first listing of the store that answers. The default, `'fail-fast'`, still rejects.
+- `CONFIG_STALE` names the instances that are refused or unread when only some are, also in a new `instances` field.
+
+### Added
+
+- A [code map](https://github.com/openchameleon/openchameleon/blob/main/guide/code-map.md): every folder and source file, and where to look for a task. The library README's first example now runs as pasted, with no bucket, and shows its output.
+- A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
+- A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
+- Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
+- `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.
+- `openchameleon explain <instance> <id>`: which arm an id gets and why, recording no exposure.
+- `openchameleon list` shows each live experiment's split, since when it is live and who made it so (`arms`, `activatedAt` and `activatedBy` with `--json`).
+- `OPENCHAMELEON_OPERATOR` names the operator when `--operator` is not given. For scripts: a write that records a history and names nobody now writes one line on standard error, with the same exit code and output; `import` and `delete` write none.
+
+### Performance
+
+- **`getVariation` is faster**, with the same assignments, payloads and exposure events: about 3.5 times for a live experiment with ASCII ids over many instances (more on one instance or with short ids), and about 1.5 times with a requested locale such as `es-MX` or an id that is not ASCII. Other calls take about as long as before (measured side by side on one Apple M3 Pro core). One thing to know: the frozen result object is now shared per arm and language until that instance's document changes, and a forced view still makes a new one, so do not use the object's identity to tell calls apart.
+
 ### Fixed
 
+- **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
+- A refused state change reads "cannot activate an experiment that is live"; it used to say "a activate is not allowed". The error codes are the same.
+- A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
+- With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
+- A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
+- The `STORE_UNREACHABLE` message says the bucket or folder may be missing, and that the file adapter never creates its folder.
 - The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for about half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
+
+### Security
+
+- Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
+
+### Upgrading from 0.2.0
+
+1. Finish your running experiments.
+2. Save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which includes the payloads) or a copy of the file, and keep it.
+3. Move each 0.2.0 document out of the store's folder. Servers still on 0.2.0 then serve their defaults; the new version would not start while one is there.
+4. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
+5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, so if one ran on 0.2.0, create a new name with `continueFrom` the imported one and activate that. `continueFrom` cannot reach an experiment in a 0.2.0 document.
 
 ## [0.2.0] — 2026-12-08
 

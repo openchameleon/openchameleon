@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-25",
+  "node": "24.22.3",
+  "cpu": "Apple M3 Pro",
+  "calls": [
+    {
+      "name": "a live experiment",
+      "one": 4270437,
+      "many": 2883979
+    },
+    {
+      "name": "with a locale",
+      "one": 468792,
+      "many": 435660
+    },
+    {
+      "name": "an id that is not ASCII",
+      "one": 1161349,
+      "many": 997478
+    },
+    {
+      "name": "no `onExposure`",
+      "one": 6537977,
+      "many": 4280552
+    },
+    {
+      "name": "no live experiment",
+      "one": 2578565,
+      "many": 2326812
+    },
+    {
+      "name": "an invalid id",
+      "one": 4543917,
+      "many": 2947463
+    },
+    {
+      "name": "a forced view",
+      "one": 13452940,
+      "many": 5841880
+    }
+  ],
+  "instances": {
+    "startMs": 82,
+    "refreshMs": 36.3,
+    "heapKb": 48
+  }
+}

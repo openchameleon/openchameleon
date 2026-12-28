@@ -5,10 +5,12 @@ import {
   FORMAT_VERSION,
   parseDocument,
   serializeDocument,
+  validateDocument,
 } from '@/core/document.js'
 import type { DocumentProblem, DocumentRule, StoredDocument } from '@/core/document.js'
 import { ValidationError } from '@/core/errors.js'
 import { isTextWithoutControls } from '@/core/names.js'
+import { OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
 
 const MARKER = 'zq9-unique-marker-4471'
 
@@ -17,8 +19,8 @@ const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
 
 /** The format's documented example document, as the one compact line it is stored as. */
 const SPEC_EXAMPLE =
-  '{"formatVersion":1,"experiments":[{"name":"paywall-2026","label":"Paywall test, 2026","unit":"user",' +
-  '"salt":"9f86d081884c7d659a2feaa0c55ad015","algorithmVersion":1,"splits":[5000,5000],' +
+  '{"formatVersion":2,"experiments":[{"name":"paywall-2026","label":"Paywall test, 2026","unit":"user",' +
+  '"seed":2903771455,"algorithmVersion":2,"splits":[5000,5000],' +
   '"control":{"name":"control","data":{"layout":"classic","trialDays":7},"locales":{"es":{"layout":"clásico"}}},' +
   '"variations":[{"name":"slideshow","data":{"layout":"slideshow","trialDays":7},"locales":{"es":{"layout":"presentación"}}}],' +
   '"continueFrom":"paywall-2025","history":[' +
@@ -31,8 +33,8 @@ function baseExperiment(name = 'paywall-2026'): Raw {
   return {
     name,
     unit: 'user',
-    salt: '9f86d081884c7d659a2feaa0c55ad015',
-    algorithmVersion: 1,
+    seed: 2903771455,
+    algorithmVersion: 2,
     splits: [5000, 5000],
     control: { name: 'control', data: { layout: 'classic' } },
     variations: [{ name: 'slideshow', data: { layout: 'slideshow' } }],
@@ -41,7 +43,7 @@ function baseExperiment(name = 'paywall-2026'): Raw {
 }
 
 function baseDoc(): Raw {
-  return { formatVersion: 1, experiments: [baseExperiment()] }
+  return { formatVersion: 2, experiments: [baseExperiment()] }
 }
 
 /** A valid document with `change` applied to a copy of its first experiment. */
@@ -132,7 +134,7 @@ describe('parseDocument: a valid document', () => {
   })
 
   it('accepts an empty experiment list and a 0% arm', () => {
-    expect(parseDocument(encode('{"formatVersion":1,"experiments":[]}')).ok).toBe(true)
+    expect(parseDocument(encode('{"formatVersion":2,"experiments":[]}')).ok).toBe(true)
     expect(
       parseDocument(encode(JSON.stringify(withExperiment((e) => (e.splits = [0, 10000]))))).ok,
     ).toBe(true)
@@ -232,7 +234,7 @@ describe('encoding and JSON: bytes that are not a document', () => {
     expect(parseDocument(bytes)).toMatchObject({ ok: false, problem: { rule: 'json' } })
   })
 
-  it.each(['', 'not json', '{"formatVersion":1,', 'undefined', "{'a':1}", '{"a":1}{"b":2}'])(
+  it.each(['', 'not json', '{"formatVersion":2,', 'undefined', "{'a':1}", '{"a":1}{"b":2}'])(
     'refuses non-JSON %j',
     (text) => {
       expect(parseDocument(encode(text))).toMatchObject({ ok: false, problem: { rule: 'json' } })
@@ -254,8 +256,8 @@ describe('forbidden keys: __proto__, constructor and prototype', () => {
 
   it('reports a newer formatVersion as newer even when the document also holds a forbidden key', () => {
     const text = SPEC_EXAMPLE.replace(
-      '{"formatVersion":1,',
-      '{"__proto__":{"polluted":true},"formatVersion":2,',
+      '{"formatVersion":2,',
+      '{"__proto__":{"polluted":true},"formatVersion":3,',
     )
     expect(parseDocument(encode(text))).toMatchObject({
       ok: false,
@@ -271,8 +273,8 @@ describe('forbidden keys: __proto__, constructor and prototype', () => {
 
   it.each(keys)('refuses %s at the top level', (key) => {
     const text = SPEC_EXAMPLE.replace(
-      '{"formatVersion":1,',
-      `{"${key}":{"polluted":true},"formatVersion":1,`,
+      '{"formatVersion":2,',
+      `{"${key}":{"polluted":true},"formatVersion":2,`,
     )
     expect(parseDocument(encode(text))).toMatchObject({
       ok: false,
@@ -313,8 +315,8 @@ describe('forbidden keys: __proto__, constructor and prototype', () => {
 
   it('refuses a forbidden key in a field the format does not know', () => {
     const text = SPEC_EXAMPLE.replace(
-      '{"formatVersion":1,',
-      '{"future":[{"constructor":1}],"formatVersion":1,',
+      '{"formatVersion":2,',
+      '{"future":[{"constructor":1}],"formatVersion":2,',
     )
     expect(parseDocument(encode(text))).toMatchObject({
       ok: false,
@@ -363,7 +365,7 @@ describe('depth: no limit, and no overflow', () => {
 
 describe('formatVersion', () => {
   it('refuses a version higher than the reader knows', () => {
-    expectRefused({ ...baseDoc(), formatVersion: 2 }, 'formatVersion', 'formatVersion')
+    expectRefused({ ...baseDoc(), formatVersion: 3 }, 'formatVersion', 'formatVersion')
     expectRefused({ formatVersion: 99 }, 'formatVersion')
   })
 
@@ -372,8 +374,8 @@ describe('formatVersion', () => {
   })
 
   it('refuses an experiments field that is not an array', () => {
-    expectRefused({ formatVersion: 1, experiments: {} }, 'structure', 'experiments')
-    expectRefused({ formatVersion: 1 }, 'structure', 'experiments')
+    expectRefused({ formatVersion: 2, experiments: {} }, 'structure', 'experiments')
+    expectRefused({ formatVersion: 2 }, 'structure', 'experiments')
   })
 })
 
@@ -594,35 +596,52 @@ describe('duplicates', () => {
   })
 })
 
-describe('salt and algorithmVersion', () => {
+describe('seed and algorithmVersion', () => {
   it.each([
-    '',
-    'short',
-    '9F86D081884C7D659A2FEAA0C55AD015',
-    '9f86d081884c7d659a2feaa0c55ad01',
-    '9f86d081884c7d659a2feaa0c55ad0155',
-    'g'.repeat(32),
-    '9f86d081884c7d659a2feaa0c55ad015\n',
-  ])('refuses the salt %j', (salt) => {
+    ['a string', '17'],
+    ['a fraction', 1.5],
+    ['a negative number', -1],
+    ['one above 4,294,967,295', 4294967296],
+    ['NaN', NaN],
+    ['-0', -0],
+    ['null', null],
+  ])('refuses a seed that is %s', (_name, seed) => {
+    const result = validateDocument(withExperiment((e) => (e.seed = seed)))
+    expect(result.ok).toBe(false)
+  })
+
+  it.each(['17', 1.5, -1, 4294967296, null])('names the seed rule for %j', (seed) => {
     expectRefused(
-      withExperiment((e) => (e.salt = salt)),
-      'salt',
-      'experiments[0].salt',
+      withExperiment((e) => (e.seed = seed)),
+      'seed',
+      'experiments[0].seed',
     )
   })
 
-  it('refuses a salt that is not a string', () => {
+  it('refuses -0 written in the stored bytes, and coerces nothing', () => {
+    const text = SPEC_EXAMPLE.replace('"seed":2903771455', '"seed":-0')
+    expect(parseDocument(encode(text))).toMatchObject({
+      ok: false,
+      problem: {
+        rule: 'seed',
+        message: 'must be a whole number from 0 to 4294967295',
+      },
+    })
+  })
+
+  it('refuses a missing seed', () => {
     expectRefused(
-      withExperiment((e) => (e.salt = 5)),
-      'salt',
-    )
-    expectRefused(
-      withExperiment((e) => delete e.salt),
-      'salt',
+      withExperiment((e) => delete e.seed),
+      'seed',
     )
   })
 
-  it.each([0, 2, 99, -1, 1.5, '1', null])('refuses the algorithmVersion %j', (version) => {
+  it.each([0, 1, 4294967295])('accepts the seed %d and keeps it as given', (seed) => {
+    const result = validateDocument(withExperiment((e) => (e.seed = seed)))
+    expect(result.ok && result.document.experiments[0]?.seed).toBe(seed)
+  })
+
+  it.each([0, 1, 99, -1, 1.5, '2', null])('refuses the algorithmVersion %j', (version) => {
     expectRefused(
       withExperiment((e) => (e.algorithmVersion = version)),
       'algorithmVersion',
@@ -635,6 +654,22 @@ describe('salt and algorithmVersion', () => {
       withExperiment((e) => delete e.algorithmVersion),
       'algorithmVersion',
     )
+  })
+})
+
+describe('a document written by an earlier release', () => {
+  it('is refused by its format version, saying to keep it and create or import again', () => {
+    const result = parseDocument(encode('{"formatVersion":1,"experiments":[]}'))
+    expect(result).toMatchObject({
+      ok: false,
+      problem: { rule: 'formatVersion', path: 'formatVersion' },
+    })
+    expect(!result.ok && result.problem.message).toBe(OLD_FORMAT_ADVICE)
+  })
+
+  it('is reported by its format even when the rest breaks this format', () => {
+    const result = validateDocument({ formatVersion: 1, experiments: [{ name: 'x' }] })
+    expect(!result.ok && result.problem.rule).toBe('formatVersion')
   })
 })
 
@@ -922,9 +957,93 @@ describe('the rules that need a replay of the history', () => {
   })
 })
 
+describe('mergedSize: the payload values across locales, summed over every arm a server keeps', () => {
+  /** `keys` payload values per arm and `locales` non-empty overlays per arm, on the two arms. */
+  const sized = (keys: number, locales: number, overlay: Raw = { k0: 2 }): Raw =>
+    shaped(
+      Object.fromEntries(Array.from({ length: keys }, (_, i) => [`k${i}`, 1])),
+      locales,
+      overlay,
+    )
+
+  /** The same `data` and the same `locales` overlays on both arms. */
+  const shaped = (data: unknown, locales: number, overlay: Raw): Raw =>
+    withExperiment((experiment) => {
+      const tags = Object.fromEntries(
+        Array.from({ length: locales }, (_, i) => [`en-x-${i}`, overlay]),
+      )
+      const arms = [experiment.control, ...(experiment.variations as Raw[])] as Raw[]
+      for (const arm of arms) Object.assign(arm, { data, locales: tags })
+    })
+
+  const zeros = (length: number): number[] => Array.from({ length }, () => 0)
+
+  it('accepts exactly 500,000 and refuses one overlay more, with both numbers', () => {
+    expect(validateDocument(sized(1000, 250)).ok).toBe(true)
+    expect(problemOf(sized(1000, 251))).toEqual({
+      rule: 'mergedSize',
+      path: '',
+      message: expect.stringContaining('502000 payload values, over the limit of 500000'),
+    })
+  })
+
+  it('counts array elements, on read and on write', () => {
+    const long = shaped({ a: zeros(80_000), b: 0 }, 16_000, { b: 1 })
+    const bytes = new TextEncoder().encode(JSON.stringify(long))
+    expect(bytes.byteLength).toBeLessThan(DEFAULT_MAX_DOCUMENT_BYTES)
+    expect(parseDocument(bytes)).toMatchObject({ ok: false, problem: { rule: 'mergedSize' } })
+    expect(() => serializeDocument(long as never)).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+
+  it.each([
+    ['arrays inside objects inside arrays', { a: [{ b: zeros(1000) }] }],
+    ['arrays inside arrays', [[zeros(1000)]]],
+    ['objects inside objects', { a: { b: Object.fromEntries(zeros(1000).map((v, i) => [i, v])) } }],
+  ])('counts values at any depth: %s', (_, data) => {
+    expect(problemOf(shaped(data, 251, { k: 1 })).rule).toBe('mergedSize')
+  })
+
+  it('accepts 5 arms of 400 values translated in full into 60 locales', () => {
+    const full = Object.fromEntries(
+      Array.from({ length: 400 }, (_, i) => [`k${i.toString(36)}`, 1]),
+    )
+    const locales = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`en-x-${i}`, full]))
+    const many = withExperiment((experiment) => {
+      const arm = (name: string): Raw => ({ name, data: full, locales })
+      experiment.control = arm('control')
+      experiment.variations = ['b', 'c', 'd', 'e'].map(arm)
+      experiment.splits = [2000, 2000, 2000, 2000, 2000]
+    })
+    const bytes = new TextEncoder().encode(JSON.stringify(many))
+    expect(parseDocument(bytes)).toMatchObject({ ok: true })
+  })
+
+  it('does not count an overlay with no keys: it copies nothing', () => {
+    expect(validateDocument(sized(3000, 3000, {})).ok).toBe(true)
+  })
+
+  it('does not count an archived experiment: a server does not keep it', () => {
+    const doc = sized(1000, 251)
+    const [experiment] = doc.experiments as Raw[]
+    experiment!.history = [
+      { change: 'create', at: '2026-01-01T00:00:00.000Z', revision: 1 },
+      { change: 'archive', at: '2026-01-02T00:00:00.000Z', revision: 1 },
+    ]
+    expect(validateDocument(doc).ok).toBe(true)
+  })
+
+  it('refuses it on write as DOCUMENT_TOO_LARGE', () => {
+    expect(() => serializeDocument(sized(1000, 251) as never)).toThrow(
+      expect.objectContaining({ code: 'DOCUMENT_TOO_LARGE' }),
+    )
+  })
+})
+
 describe('structure', () => {
   it('refuses an experiment, control or variation that is not an object', () => {
-    expectRefused({ formatVersion: 1, experiments: [5] }, 'structure', 'experiments[0]')
+    expectRefused({ formatVersion: 2, experiments: [5] }, 'structure', 'experiments[0]')
     expectRefused(
       withExperiment((e) => (e.control = [])),
       'structure',
@@ -957,7 +1076,7 @@ describe('problems and errors never carry a payload', () => {
   const cases: [string, (raw: Raw) => void][] = [
     ['an invalid label', () => {}],
     ['a bad name', (raw) => (raw.experiments[0].name = MARKER)],
-    ['a bad salt', (raw) => (raw.experiments[0].salt = MARKER)],
+    ['a bad seed', (raw) => (raw.experiments[0].seed = MARKER)],
     ['a bad split', (raw) => (raw.experiments[0].splits = [MARKER, 1])],
     ['a bad time', (raw) => (raw.experiments[0].history[0].at = MARKER)],
     ['a bad change', (raw) => (raw.experiments[0].history[0].change = MARKER)],
@@ -1043,17 +1162,17 @@ describe('serializeDocument: the exact bytes', () => {
           variations: [{ data: { b: 1, a: 2 }, name: 'v' }],
           control: { data: 1, name: 'c' },
           splits: [1, 9999],
-          algorithmVersion: 1,
-          salt: '9f86d081884c7d659a2feaa0c55ad015',
+          algorithmVersion: 2,
+          seed: 2903771455,
           unit: 'user',
           name: 'e',
         },
       ],
-      formatVersion: 1,
+      formatVersion: 2,
     }
     const text = decode(serializeDocument(scrambled as unknown as StoredDocument))
     expect(text).toBe(
-      '{"formatVersion":1,"experiments":[{"name":"e","unit":"user","salt":"9f86d081884c7d659a2feaa0c55ad015","algorithmVersion":1,"splits":[1,9999],"control":{"name":"c","data":1},"variations":[{"name":"v","data":{"b":1,"a":2}}],"history":[{"change":"create","at":"2026-03-01T10:00:00.000Z","revision":1,"operator":"sk"}]}]}',
+      '{"formatVersion":2,"experiments":[{"name":"e","unit":"user","seed":2903771455,"algorithmVersion":2,"splits":[1,9999],"control":{"name":"c","data":1},"variations":[{"name":"v","data":{"b":1,"a":2}}],"history":[{"change":"create","at":"2026-03-01T10:00:00.000Z","revision":1,"operator":"sk"}]}]}',
     )
     expect(text).not.toContain('null')
   })
@@ -1092,9 +1211,9 @@ describe('serializeDocument: the exact bytes', () => {
     expect(code(dup)).toBe('EXPERIMENT_EXISTS')
   })
 
-  it('throws a RangeError, a defect and not a caller error, for a salt or a history entry that is wrong', () => {
+  it('throws a RangeError, a defect and not a caller error, for a seed or a history entry that is wrong', () => {
     expect(() =>
-      serializeDocument(withExperiment((e) => (e.salt = 'x')) as unknown as StoredDocument),
+      serializeDocument(withExperiment((e) => (e.seed = -1)) as unknown as StoredDocument),
     ).toThrow(RangeError)
     expect(() =>
       serializeDocument(
@@ -1114,7 +1233,7 @@ describe('serializeDocument: the exact bytes', () => {
 describe('a byte-stable round trip', () => {
   const fixtures: [string, string][] = [
     ['the documented example', SPEC_EXAMPLE],
-    ['no experiments', '{"formatVersion":1,"experiments":[]}'],
+    ['no experiments', '{"formatVersion":2,"experiments":[]}'],
     [
       'integer-like keys in payloads and overlays',
       JSON.stringify(
@@ -1155,7 +1274,7 @@ describe('a byte-stable round trip', () => {
     [
       'two experiments and a 0% arm',
       JSON.stringify({
-        formatVersion: 1,
+        formatVersion: 2,
         experiments: [baseExperiment('a'), { ...baseExperiment('b'), splits: [0, 10000] }],
       }),
     ],
@@ -1232,11 +1351,11 @@ describe('property: serialize after parse is the identity on valid documents', (
           {
             label: text,
             unit: text.filter((s) => s.length > 0),
-            salt: fc.stringMatching(/^[0-9a-f]{32}$/),
+            seed: fc.integer({ min: 0, max: 4294967295 }),
             continueFrom: name,
             history: createEntry.map((first) => [first]),
           },
-          { requiredKeys: ['unit', 'salt', 'history'] },
+          { requiredKeys: ['unit', 'seed', 'history'] },
         ),
         fc.array(fc.integer({ min: 0, max: 10_000 }), { minLength: 3, maxLength: 3 }),
       )
@@ -1254,7 +1373,7 @@ describe('property: serialize after parse is the identity on valid documents', (
           .map(([control, variations]) => ({
             name: expName,
             ...fields,
-            algorithmVersion: 1,
+            algorithmVersion: 2,
             splits,
             control,
             variations,
@@ -1265,7 +1384,7 @@ describe('property: serialize after parse is the identity on valid documents', (
     .chain((count) =>
       fc
         .tuple(...Array.from({ length: count }, (_, i) => experiment(`e${i}`)))
-        .map((experiments) => ({ formatVersion: 1, experiments })),
+        .map((experiments) => ({ formatVersion: 2, experiments })),
     )
 
   // A fixed-seed property whose duration depends on the machine load: it carries an explicit timeout.

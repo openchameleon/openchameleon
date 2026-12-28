@@ -46,7 +46,9 @@ the tag goes on the commit that pull request makes on `main`.
    now carry, and open a new, empty `## [Unreleased]` above it. The release notes are that section:
    `scripts/changelog-section.mjs` quotes it, and the workflow refuses a tag whose version has no section or an empty one,
    before anything is published. Update every place the documents state the version, and the roadmap rows that say "in the
-   next release". Empty `api-surface/allowed.json` to `[]` in the same change: a row the release base already has excuses
+   next release". That includes the status lines of [`README.md`](README.md) and [`guide/README.md`](guide/README.md):
+   the release number, and the link to the pages at its tag (`tree/v<version>`), which works once step 5 has pushed the
+   tag. Empty `api-surface/allowed.json` to `[]` in the same change: a row the release base already has excuses
    nothing, so the next change adds its own rows.
 4. **Open the pull request, wait for green, and squash-merge it.**
 5. **Tag the merge commit by SHA and push the tag**, once its CI run on `main` is green. A SHA, so that a pull request

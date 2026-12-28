@@ -4,7 +4,6 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assign } from '@/core/assign.js'
 import { parseDocument, serializeDocument } from '@/core/document.js'
 import type { StoredArm, StoredDocument } from '@/core/document.js'
 import {
@@ -14,15 +13,15 @@ import {
   EMPTY_DOCUMENT,
   updateExperiment,
 } from '@/core/lifecycle.js'
-import { countsToRanges } from '@/core/splits.js'
 import { Runtime } from '@/runtime/runtime.js'
 import { RATE_LIMIT_WINDOW_MS } from '@/runtime/reporter.js'
 import type { ExposureEvent, GetVariationOptions } from '@/runtime/types.js'
 import type { VectorCase, VectorsFile } from '../conformance/runner.js'
 import { arm, controlledAdapter, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import { referenceAssign } from '../helpers/reference-assign.js'
 
 const VECTORS_URL = new URL('../conformance/assignment-vectors.json', import.meta.url)
-const SALT = '9f86d081884c7d659a2feaa0c55ad015'
+const SEED = 2903771455
 const EXPERIMENT = 'paywall-2026'
 const classic = { layout: 'classic', trialDays: 7 }
 const slideshow = { layout: 'slideshow', trialDays: 7 }
@@ -35,8 +34,10 @@ type State = 'none' | 'draft' | 'live' | 'stopped'
 
 interface DocInput {
   readonly state?: State
-  readonly salt?: string
+  readonly seed?: number
   readonly splits?: readonly number[]
+  /** Stored counts written over the ones the percentages give, for splits percentages cannot say. */
+  readonly counts?: readonly number[]
   readonly unit?: string
   readonly arms?: readonly StoredArm[]
   readonly secret?: string
@@ -51,7 +52,7 @@ function document(input: DocInput = {}): StoredDocument {
     EMPTY_DOCUMENT,
     {
       name: EXPERIMENT,
-      salt: input.salt ?? SALT,
+      seed: input.seed ?? SEED,
       ...(input.unit === undefined ? {} : { unit: input.unit }),
       control: arms[0] as StoredArm,
       variations: arms.slice(1),
@@ -59,6 +60,9 @@ function document(input: DocInput = {}): StoredDocument {
     },
     at,
   )
+  if (input.counts !== undefined) {
+    d = { ...d, experiments: [{ ...d.experiments[0]!, splits: input.counts }] }
+  }
   if (state !== 'draft') d = activateExperiment(d, EXPERIMENT, at)
   if (state === 'stopped') d = deactivateExperiment(d, EXPERIMENT, at)
   return d
@@ -117,7 +121,7 @@ describe('the event', () => {
     expect(event.unit).toBe('account')
     expect(event.unitId).toBe('user-42')
     expect(event.revision).toBe(1)
-    expect(event.algorithmVersion).toBe(1)
+    expect(event.algorithmVersion).toBe(2)
     expect(event.configVersion).toBe(
       createHash('sha256')
         .update(bytesOfDoc(document({ unit: 'account' })))
@@ -578,24 +582,24 @@ describe('E5: a missing onExposure', () => {
 })
 
 describe('E6: an event plus the configuration at its configVersion reproduces the assignment', () => {
-  // Every case of the published assignment vectors is served through getVariation, grouped by salt
-  // and split table (the file gives bucket counts; a document is created from percentages, which
-  // are those counts over 100). Each result must equal the variation the file publishes, and the event it
+  // Every case of the published assignment vectors is served through getVariation, grouped by seed
+  // and split table (the file gives bucket counts, which are written into the stored document). Each result must equal the variation the file publishes, and the event it
   // records, with the configuration stored at its configVersion, must reproduce that assignment.
   const vectors = JSON.parse(readFileSync(VECTORS_URL, 'utf8')) as Pick<VectorsFile, 'cases'>
   const groups = new Map<string, VectorCase[]>()
   for (const c of vectors.cases) {
-    const key = `${c.salt} ${c.splits.join('/')}`
+    const key = `${c.seed} ${c.splits.join('/')}`
     groups.set(key, [...(groups.get(key) ?? []), c])
   }
 
   for (const [key, cases] of groups) {
-    it(`salt ${key.slice(0, 6)}, splits ${(cases[0] as VectorCase).splits.join('/')} (${cases.length} ids)`, async () => {
+    it(`seed ${key.split(' ')[0]}, splits ${(cases[0] as VectorCase).splits.join('/')} (${cases.length} ids)`, async () => {
       const first = cases[0] as VectorCase
       const arms = first.arms.map((name, i) => arm(name, { layout: `l${i}`, trialDays: i }))
       const stored = document({
-        salt: first.salt,
-        splits: first.splits.map((count) => count / 100),
+        seed: first.seed,
+        splits: first.arms.map((_, i) => (i === 0 ? 100 : 0)),
+        counts: first.splits,
         arms,
       })
       // Stored as pretty-printed JSON, not the library's own serialization, so a configVersion taken
@@ -626,19 +630,15 @@ describe('E6: an event plus the configuration at its configVersion reproduces th
           if (!parsed.ok) throw new Error('the replay document must parse')
           const experiment = parsed.document.experiments.find((e) => e.name === event.experiment)
           if (experiment === undefined) throw new Error('the experiment must be in the document')
-          const table = countsToRanges(
+          expect(event.algorithmVersion).toBe(2)
+          const replay = referenceAssign(
+            event.unitId,
+            experiment.seed,
             [experiment.control.name, ...experiment.variations.map((v) => v.name)],
             experiment.splits,
           )
-          const replay = assign(event.unitId, {
-            salt: experiment.salt,
-            algorithmVersion: event.algorithmVersion,
-            table,
-          })
-          expect(replay.kind).toBe('assigned')
-          expect(replay.kind === 'assigned' && replay.variation).toBe(c.variation)
           // The bucket too: an event whose unitId changed but landed in the same arm would pass on the arm alone.
-          expect(replay.kind === 'assigned' && replay.bucket).toBe(c.bucket)
+          expect(replay).toMatchObject({ variation: c.variation, bucket: c.bucket })
         }
       } finally {
         await h.runtime.close()
