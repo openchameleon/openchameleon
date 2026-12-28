@@ -112,7 +112,8 @@ proportion and delays a change by as much.
 The two options are `maxDocumentBytes` and `maxLocaleValues`. A payload value is an object member or an
 array element of an arm's payload, at any depth; each counts once for every locale overlay of that arm
 that has keys. Give every server and tool on one store the same values. The `openchameleon` command uses
-the defaults.
+the defaults. So once an application raises `maxLocaleValues` and a document grows past 500,000, the
+command can no longer read that instance, and a change such as `deactivate` has to be made from code.
 
 Measured on an Apple M3 Pro: one file with 5 arms, 60 languages and 1,600 values per arm, 480,000 in all,
 loads in about 80 ms and keeps about 22 MB per server.

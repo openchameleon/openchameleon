@@ -258,7 +258,7 @@ and to a refresh log line after that.
 | `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                              | `INVALID_NAME`            |
 | `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                               | `RangeError`              |
 | `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
-| `mergedSize`          | more than 500,000 payload values across the locales (below)                                                                                                                                                                                                                                                             | `DOCUMENT_TOO_LARGE`      |
+| `mergedSize`          | more than `maxLocaleValues` (500,000 by default) payload values across the locales (below)                                                                                                                                                                                                                              | `DOCUMENT_TOO_LARGE`      |
 | `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                   | `INVALID_SPLIT_TABLE`     |
 | `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) | `RangeError`              |
 | `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                          | `ANOTHER_EXPERIMENT_LIVE` |
@@ -279,8 +279,8 @@ is a member of an object or an element of an array, at any depth. The values ins
 not counted: each is in the document once, so `maxDocumentBytes` bounds them. An overlay of `{}` is
 not counted either, because nothing is copied for it. Example: two arms of 1,000 keys with 250
 locales each is exactly 500,000; one more locale is refused. A stored document over the limit is
-refused like any other bad document, so management calls cannot change it either: edit the file, or
-restore an earlier version of it.
+refused like any other bad document, so management calls cannot change it either: raise
+`maxLocaleValues` on every server and tool, edit the file, or restore an earlier version of it.
 
 No limit is set on experiments, variations, keys or depth as such. Depth is safe
 because `freezeJson` and `stringifyJson` walk with an explicit stack; a payload nested 100,000 levels

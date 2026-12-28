@@ -314,6 +314,11 @@ export class Management<T> implements ManagementHandle<T> {
             `the stored document is already over the limit of ${limits.maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes in code (the openchameleon command is capped at 1 MiB)`,
           )
         }
+        if (read.problem.rule === 'mergedSize') {
+          throw storageFailed(
+            `the stored document is already over the limit, so no call can read it: ${read.problem.message}`,
+          )
+        }
         throw storageFailed(
           read.problem.rule === 'formatVersion'
             ? `the stored document has a format version that ${read.problem.message}`

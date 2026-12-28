@@ -707,6 +707,21 @@ describe('maxLocaleValues holds for every management write', () => {
       ValidationError,
     )
     expect(error.message).toContain('over the limit of 1:')
-    expect(error.message).toContain('raise maxLocaleValues')
+    expect(error.message).toContain('archive old experiments, or raise maxLocaleValues')
+  })
+
+  it('a stored document already over the limit refuses every call, and the message offers only a higher limit', async () => {
+    const h = await startHarness(undefined, { maxLocaleValues: 59 })
+    await h.adapter.put('paywall', translatedBytes(10, 3))
+    for (const call of [
+      () => admin(h).archiveExperiment(ref),
+      () => admin(h).updateExperiment(ref, { label: 'x' }),
+      () => admin(h).readExperiments(),
+    ]) {
+      const error = await refused(h, call, 'STORAGE_FAILED', StorageError)
+      expect(error.message).toContain('already over the limit, so no call can read it')
+      expect(error.message).toContain('raise maxLocaleValues in code on every server and tool')
+      expect(error.message).not.toMatch(/archive|fewer locales/)
+    }
   })
 })

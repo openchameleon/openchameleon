@@ -11,6 +11,7 @@ import {
   translatedBytes,
 } from '../helpers/runtime-kit.js'
 import type { Harness } from '../helpers/runtime-kit.js'
+import { control, slideshow } from '../helpers/management-kit.js'
 import { OpenChameleon } from '@/api/open-chameleon.js'
 
 async function codeOf(promise: Promise<unknown>): Promise<string> {
@@ -256,7 +257,8 @@ describe('the maxLocaleValues option of create', () => {
   })
 
   it('refuses at load a document over a lowered limit, naming that limit', async () => {
-    await expect(start(10, 3, 59)).rejects.toThrow('over the limit of 59:')
+    await expect(start(10, 3, 59)).rejects.toThrow('over the limit of 59: raise maxLocaleValues')
+    await expect(start(10, 3, 59)).rejects.not.toThrow(/archive|fewer locales/)
     expect(await loaded(start(10, 3, 60))).toEqual(['paywall'])
   })
 
@@ -285,10 +287,32 @@ describe('the maxLocaleValues option of create', () => {
     expect(h.lines('DOCUMENT_REFUSED')).toEqual([])
   })
 
+  it('reads the option once, at create: changing the options object later changes nothing', async () => {
+    const options = {
+      storage: controlledAdapter(),
+      maxLocaleValues: 1,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    }
+    const runtime = await Runtime.start(options)
+    options.maxLocaleValues = 500_000
+    const locales = { es: { layout: 'clásico' } }
+    await expect(
+      runtime
+        .manage('paywall')
+        .createExperiment(
+          { name: 'paywall-2026' },
+          { ...control, locales },
+          [{ ...slideshow, locales }],
+          [50, 50],
+        ),
+    ).rejects.toThrow('over the limit of 1:')
+    await runtime.close()
+  })
+
   it('rejects a value that is not a positive integer, in create and in the static manage', async () => {
     const storage = controlledAdapter()
     const error = new RangeError('maxLocaleValues must be a positive integer')
-    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY]) {
+    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY, 2 ** 53]) {
       const options = { storage, maxLocaleValues: bad as number }
       await expect(Runtime.start(options)).rejects.toThrow(error)
       await expect(OpenChameleon.manage('paywall', options)).rejects.toThrow(error)

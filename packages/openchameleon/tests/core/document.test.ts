@@ -989,10 +989,15 @@ describe('mergedSize: the payload values across locales, summed over every arm a
       rule: 'mergedSize',
       path: '',
       message: expect.stringContaining('502000 payload values, over the limit of 500000'),
+      writeMessage: expect.any(String),
     })
     // Archived experiments are not counted, so that frees room too.
-    expect(problemOf(sized(1000, 251)).message).toMatch(
-      /archive old experiments, or raise maxLocaleValues in code \(the openchameleon command is capped at 500000\)$/,
+    // A stored document can only be read with a higher limit; a refused write has more ways out.
+    const { message, writeMessage } = problemOf(sized(1000, 251))
+    expect(message).toMatch(/limit of 500000: raise maxLocaleValues in code on every server/)
+    expect(message).not.toMatch(/archive|fewer locales/)
+    expect(writeMessage).toMatch(
+      /use fewer locales or smaller payloads, archive old experiments, or raise maxLocaleValues/,
     )
   })
 
@@ -1032,7 +1037,7 @@ describe('mergedSize: the payload values across locales, summed over every arm a
   })
 
   it('refuses a maxLocaleValues that is not a positive integer', () => {
-    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY]) {
+    for (const bad of [0, -1, 1.5, Number.NaN, '5', Number.POSITIVE_INFINITY, 2 ** 53]) {
       expect(() => parseDocument(encode('{}'), { maxLocaleValues: bad as number })).toThrow(
         new RangeError('maxLocaleValues must be a positive integer'),
       )

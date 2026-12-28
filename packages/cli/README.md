@@ -960,6 +960,8 @@ the live one: cut locales or payload size in a copy, or leave it out with `--ski
 document already holds: one that fits alone and not beside it is `NO_ROOM`, and the way on is a new empty prefix. After the import, `openchameleon show <instance>` lists what
 was created.
 Both limits are fixed in the command: the library options `maxDocumentBytes` and `maxLocaleValues` have no flag.
+Once an application raises `maxLocaleValues` and a document grows past 500,000 payload values across locales,
+the command can no longer read that instance, so a change such as `deactivate` has to be made from code.
 
 ## Output
 

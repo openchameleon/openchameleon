@@ -263,16 +263,16 @@ The adapter owns the prefix: the library asks it for `paywall.json` and the adap
 and, without `region`, the region come from the AWS SDK's default chain. Every `create()` option is in
 the table below.
 
-| Option                            | Meaning                                                                                                    |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `storage`                         | Required. Where the files live: `s3(...)` or `file({ dir })`.                                              |
-| `onExposure`                      | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.           |
-| `logger`                          | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console. |
-| `refreshIntervalMs`               | How often the bucket is re-read. Default 30 seconds.                                                       |
-| `startup`                         | `'fail-fast'` (default) rejects when the store cannot be read at boot; `'serve-defaults'` boots anyway.    |
-| `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                  |
-| `maxLocaleValues`                 | The most translated payload values in one instance file. Default 500,000.                                  |
-| `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                             |
+| Option                            | Meaning                                                                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`                         | Required. Where the files live: `s3(...)` or `file({ dir })`.                                                                                              |
+| `onExposure`                      | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.                                                           |
+| `logger`                          | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console.                                                 |
+| `refreshIntervalMs`               | How often the bucket is re-read. Default 30 seconds.                                                                                                       |
+| `startup`                         | `'fail-fast'` (default) rejects when the store cannot be read at boot; `'serve-defaults'` boots anyway.                                                    |
+| `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                                                                  |
+| `maxLocaleValues`                 | The most payload values in one instance file: each arm's payload values times its translated languages, archived experiments not counted. Default 500,000. |
+| `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                                                                             |
 
 **Booting while the store is down.** With `startup: 'serve-defaults'`, `create()` resolves even when
 the store or a file cannot be read, and serves what it can. If the bucket cannot be listed, every
@@ -1313,7 +1313,7 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
-`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads, archive old experiments, or raise `maxLocaleValues` in code on every server and writer: the CLI is fixed at 500,000; else delete archived experiments, or raise `maxDocumentBytes` in code on every server and
+`DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads, archive old experiments, or raise `maxLocaleValues` in code on every server and writer: the CLI is fixed at 500,000. A stored file already over it can only be read with a higher limit; else delete archived experiments, or raise `maxDocumentBytes` in code on every server and
 writer: the CLI is capped at 1 MiB. Where not even archiving fits, archive and delete with a `manage` handle with a larger one, one call right after the other. When the store itself refused the write, raise the store's limit instead) and the other
 typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
 exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.

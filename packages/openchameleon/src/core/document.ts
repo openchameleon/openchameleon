@@ -87,7 +87,10 @@ export type DocumentRule =
 export interface DocumentProblem {
   readonly rule: DocumentRule
   readonly path: string
+  /** What is wrong with a stored document, and what still works on it. */
   readonly message: string
+  /** Said instead by a refused write, where more ways out work. */
+  readonly writeMessage?: string
 }
 
 export type ParseResult =
@@ -137,8 +140,13 @@ class Refusal {
   constructor(readonly problem: DocumentProblem) {}
 }
 
-function refuse(rule: DocumentRule, path: string, message: string): never {
-  throw new Refusal({ rule, path, message })
+function refuse(rule: DocumentRule, path: string, message: string, writeMessage?: string): never {
+  throw new Refusal({
+    rule,
+    path,
+    message,
+    ...(writeMessage === undefined ? {} : { writeMessage }),
+  })
 }
 
 type Obj = { readonly [key: string]: JsonValue }
@@ -403,10 +411,14 @@ export function validateDocument(raw: unknown, options: DocumentOptions = {}): P
       0,
     )
     if (localeValues > maxLocaleValues) {
+      const over = `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${maxLocaleValues}`
+      const raise = `raise maxLocaleValues in code on every server and tool that uses this store (the openchameleon command is capped at ${DEFAULT_MAX_LOCALE_VALUES})`
+      // Every management call reads first, so only a higher limit helps a stored document.
       refuse(
         'mergedSize',
         '',
-        `the locales would multiply the payloads into ${localeValues} payload values, over the limit of ${maxLocaleValues}: use fewer locales or smaller payloads, archive old experiments, or raise maxLocaleValues in code (the openchameleon command is capped at ${DEFAULT_MAX_LOCALE_VALUES})`,
+        `${over}: ${raise}`,
+        `${over}: use fewer locales or smaller payloads, archive old experiments, or ${raise}`,
       )
     }
     let live = -1
@@ -504,7 +516,7 @@ const REFUSAL_CODES: Partial<Record<DocumentRule, ValidationErrorCode>> = {
 
 function refusedWrite(found: DocumentProblem): Error {
   const where = found.path === '' ? '' : ` at ${found.path}`
-  const text = `the document was not written: ${found.message}${where}`
+  const text = `the document was not written: ${found.writeMessage ?? found.message}${where}`
   const code = REFUSAL_CODES[found.rule]
   // A rule with no caller-facing code (a seed, a version, a history entry, the shape) can only be
   // broken by a defect in the library's own code, never by a caller's input.
