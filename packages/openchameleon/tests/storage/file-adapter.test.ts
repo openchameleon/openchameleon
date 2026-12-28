@@ -41,7 +41,8 @@ const staleLstat = vi.hoisted(() => ({
   // Runs once, right after the next rename away from `from` completes.
   afterRename: null as { from: string; run: () => Promise<void> } | null,
   // Refuses the next `times` calls of one kind on `path` with this code, as Windows does for a moment.
-  // For a rename `path` is the new name; `create` is an exclusive open and `open` any other.
+  // For a rename `path` is the new name and for `move` the old one; `create` is an exclusive open and
+  // `open` any other.
   refused: null as { call: string; path: string; code: string; times: number } | null,
   // Makes `lstat` of `path` report another device than the handle of the file has.
   device: null as { path: string; dev: bigint } | null,
@@ -86,6 +87,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof real.stat,
     rename: (async (from: string, to: string) => {
       refuse('rename', to)
+      refuse('move', from)
       await real.rename(from, to)
       const hook = staleLstat.afterRename
       if (hook?.from === from) {
@@ -632,6 +634,36 @@ describe('a file call that Windows refuses for a moment', () => {
     expect(Date.now() - before).toBeGreaterThanOrEqual(500)
     expect(await readdir(dir)).toEqual(['x.json'])
     expect(await readFile(path, 'utf8')).toBe('one')
+  })
+
+  it('is given up where the clock stands still', async () => {
+    onPlatform('win32')
+    const { adapter, version, path } = await holding('one')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      staleLstat.refused = { call: 'rename', path, code: 'EPERM', times: Infinity }
+      expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+        ok: false,
+        kind: 'accessDenied',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not move a stale lock again: by then it could be a fresh one', async () => {
+    onPlatform('win32')
+    const { dir, adapter, version, path } = await holding('one')
+    const lock = `${path}.lock`
+    await writeFile(lock, '')
+    const past = new Date(Date.now() - 11_000)
+    await utimes(lock, past, past)
+    staleLstat.refused = { call: 'move', path: lock, code: 'EPERM', times: 1 }
+    expect(await adapter.write('x.json', encoder.encode('two'), version)).toEqual({
+      ok: false,
+      kind: 'accessDenied',
+    })
+    expect((await readdir(dir)).sort()).toEqual(['x.json', 'x.json.lock'])
   })
 
   it.each([

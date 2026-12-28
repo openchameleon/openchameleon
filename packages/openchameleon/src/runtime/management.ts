@@ -125,7 +125,7 @@ export class Management<T> implements ManagementHandle<T> {
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>> {
     const name = nameOf(spec)
-    return this.#change(options, (document, meta) => {
+    const changed = await this.#change(options, (document, meta) => {
       const made = createExperiment(
         document,
         {
@@ -143,7 +143,8 @@ export class Management<T> implements ManagementHandle<T> {
       )
       this.#checkPayloads(find(made, name), [control, ...variations])
       return made
-    }).then((document) => this.#resultOf(document, name))
+    })
+    return this.#resultOf(changed, name)
   }
 
   async updateExperiment(
@@ -152,7 +153,7 @@ export class Management<T> implements ManagementHandle<T> {
     options?: WriteOptions,
   ): Promise<Experiment<T>> {
     const name = nameOf(ref)
-    return this.#change(options, (document, meta) => {
+    const changed = await this.#change(options, (document, meta) => {
       const made = updateExperiment(
         document,
         name,
@@ -172,7 +173,8 @@ export class Management<T> implements ManagementHandle<T> {
       ]
       this.#checkPayloads(find(made, name), written)
       return made
-    }).then((document) => this.#resultOf(document, name))
+    })
+    return this.#resultOf(changed, name)
   }
 
   activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
@@ -189,12 +191,10 @@ export class Management<T> implements ManagementHandle<T> {
     options?: WriteOptions,
   ): Promise<Swapped<T>> {
     const names = { from: nameOf(from), to: nameOf(to) }
-    return this.#change(options, (document, meta) =>
+    const changed = await this.#change(options, (document, meta) =>
       swapExperiment(document, names.from, names.to, meta),
-    ).then((document) => ({
-      from: this.#resultOf(document, names.from),
-      to: this.#resultOf(document, names.to),
-    }))
+    )
+    return { from: this.#resultOf(changed, names.from), to: this.#resultOf(changed, names.to) }
   }
 
   archiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
@@ -249,9 +249,8 @@ export class Management<T> implements ManagementHandle<T> {
     change: (document: StoredDocument, name: string, meta: ChangeMeta) => StoredDocument,
   ): Promise<Experiment<T>> {
     const name = nameOf(ref)
-    return this.#change(options, (document, meta) => change(document, name, meta)).then(
-      (document) => this.#resultOf(document, name),
-    )
+    const changed = await this.#change(options, (document, meta) => change(document, name, meta))
+    return this.#resultOf(changed, name)
   }
 
   #resultOf(document: StoredDocument, name: string): Experiment<T> {

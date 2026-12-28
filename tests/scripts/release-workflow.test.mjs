@@ -255,6 +255,11 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
     assert.equal(String(onMain.if).trim(), TAG_REF)
     assert.match(onMain.run, /git merge-base --is-ancestor HEAD FETCH_HEAD/)
     assert.match(onMain.run, /exit 1/)
+    // The approver reads this on the run's summary page.
+    assert.match(
+      onMain.run,
+      /echo "### Tagged commit"[\s\S]*- commit: [\s\S]*on main: yes[\s\S]*\} >> "\$GITHUB_STEP_SUMMARY"/,
+    )
     // A shallow checkout cannot answer whether the tagged commit is on main.
     const checkout = job('verify').steps.find((s) => (s.uses ?? '').startsWith('actions/checkout'))
     assert.equal(checkout?.with?.['fetch-depth'], 0)
@@ -263,6 +268,19 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
   test('verify: the whole gate runs on the tagged commit, without the private needles', () => {
     const gate = job('verify').steps[atRun('verify', /^pnpm run check$/)]
     assert.equal(gate.if, undefined, 'the gate runs on every run, dry runs included')
+    // Nothing may switch off the audit or the checksums either, by a repository variable for one.
+    for (const [name, step] of [
+      ['verify', 'Audit what actually ships'],
+      ['verify', 'Record the tarball checksums'],
+      ['publish', 'Check the tarball checksums'],
+    ]) {
+      assert.equal(job(name).steps[at(name, step)].if, undefined, step)
+    }
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+    const gates = scripts.check.split(' && ')
+    for (const script of ['typecheck', 'test', 'lint', 'check:leaks', 'check:release']) {
+      assert.ok(gates.includes(`pnpm run ${script}`), `pnpm run check must run ${script}`)
+    }
     // The gate runs every dependency and test, so no secret may reach it, from the job or the workflow either.
     assert.deepEqual([gate.env, job('verify').env], [undefined, undefined])
     assert.doesNotMatch(JSON.stringify(wf.env), /secrets/)

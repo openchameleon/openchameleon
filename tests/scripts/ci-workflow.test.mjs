@@ -29,6 +29,7 @@ const jobs = workflows
 describe('the workflows that run on a pull request', () => {
   test('are found', () => {
     assert.ok(jobs.some(({ at }) => at === 'ci.yml: build-test'))
+    assert.ok(jobs.some(({ at }) => at === 'codeql.yml: analyze'))
     assert.ok(jobs.some(({ at }) => at === 'pr-text.yml: pr-text'))
   })
 
