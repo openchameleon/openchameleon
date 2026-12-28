@@ -38,6 +38,8 @@ export interface Summary {
     readonly kind: 'experimentFolder' | 'link'
     readonly do: string
   }[]
+  /** Instances the old root index lists as live whose own index names no live experiment. */
+  readonly idle?: readonly string[]
   /** Present when `--map` was asked for and could not be written. */
   readonly mapFailed?: true
   /** Every instance with a payload that does not fit its default, live or not. */
@@ -140,6 +142,8 @@ export interface Report {
     /** Old live experiments that were not compared, and why. */
     readonly notCompared: { readonly blocked: number; readonly leftOut: number }
   }
+  /** Why the check after the writes could not be made; then there is no `check`. */
+  readonly checkFailed?: Reason
   readonly summary: Summary
   readonly notes: readonly string[]
   readonly totals: {
@@ -172,6 +176,7 @@ export function summaryOf(
     readonly renamed: Summary['renamed']
     readonly unread: Summary['unread']
     readonly mapFailed: boolean
+    readonly idle: NonNullable<Summary['idle']>
     readonly doFor: (code: string, instance: string, record?: ReportExperiment) => string
   },
 ): Summary {
@@ -223,6 +228,7 @@ export function summaryOf(
     })),
     leftOut,
     liveLeftOut: more.liveLeftOut,
+    ...(more.idle.length === 0 ? {} : { idle: more.idle }),
     renamed: more.renamed,
     unread: more.unread,
     ...(more.mapFailed ? { mapFailed: true as const } : {}),
@@ -259,14 +265,15 @@ const quoted = (text: string): string => {
   return `'${clean.length > MOST_SHOWN ? `${clean.slice(0, MOST_SHOWN)}...` : clean}'`
 }
 
-const SKIP_FLAG = /--skip '(?:[^']|'\\'')*'/g
+const NAME_FLAG = /--(skip|custom-validate) '(?:[^']|'\\'')*'/g
 
 /** A `do:` line made safe to print, saying so when a flag on it can then no longer be pasted. */
 function advice(text: string): string {
-  const changed = (text.match(SKIP_FLAG) ?? []).some((flag) => safe(flag) !== flag)
-  return changed
-    ? `${safe(text)} (a name is printed here with a replacement: take the --skip value from --json)`
-    : safe(text)
+  const changed = [...text.matchAll(NAME_FLAG)].filter(([flag]) => safe(flag) !== flag)
+  const names = [...new Set(changed.map(([, name]) => `--${name}`))].join(' and ')
+  return changed.length === 0
+    ? safe(text)
+    : `${safe(text)} (a name is printed here with a replacement: take the ${names} value from --json)`
 }
 
 function experimentLines(experiment: ReportExperiment): string[] {
@@ -466,12 +473,25 @@ function summaryLines(report: Report): string[] {
         ]),
     ...unreadLines(summary.unread),
     ...renamedLines(summary.renamed),
+    ...(summary.idle === undefined
+      ? []
+      : [
+          '',
+          "WARNING, listed as live in the old store's root index, but its own index names no live experiment, so nothing arrives live:",
+          ...summary.idle.map((one) => `  ${quoted(one)}`),
+        ]),
+    ...(report.checkFailed === undefined
+      ? []
+      : [
+          '',
+          `the check after writing could not be made: ${safe(report.checkFailed.message)} (${safe(report.checkFailed.code)}). What the report says was written is in the store`,
+        ]),
     ...(flags.length === 0
       ? []
       : [
           '',
           'payloads that do not fit their default: fix the defaults, or pass your own validate in the code and add all of these at once:',
-          `  ${safe(flags.join(' '))}`,
+          `  ${advice(flags.join(' '))}`,
         ]),
     ...customLines(report),
     '',
