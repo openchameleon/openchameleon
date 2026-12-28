@@ -23,7 +23,9 @@ packages on npm. Their public surfaces may still change in a minor release befor
 - [**Usage guide**](usage.md): create the bucket, run `openchameleon init`, start the library, name the part of the product
   under test, send exposures to your analytics, create and activate an experiment, and read the result. It ends with a recipe
   book for the things the library leaves to your own code (dropping repeated exposures, leaving out staff and test accounts,
-  building the default per request).
+  building the default per request, undoing a change, starting and stopping at a set time).
+- [**Results you can trust**](trustworthy-results.md): what to check before you believe a result (the split check, ramping up,
+  repeats, several experiments, who is counted, the minutes around a change and when to stop).
 
 ## Find your way in the code
 

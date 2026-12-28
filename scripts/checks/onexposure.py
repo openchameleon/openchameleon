@@ -34,7 +34,7 @@ import docscope
 SENTENCE = "called when a user is put in a variation and shown it"
 TYPES_FILE = "packages/openchameleon/src/runtime/types.ts"
 # Documents beyond the globs below, as repo-relative paths. Add the usage guide here.
-EXTRA_DOCS = ["guide/usage.md", "guide/migrating-from-aws-chameleon.md"]
+EXTRA_DOCS = ["guide/usage.md", "guide/trustworthy-results.md", "guide/migrating-from-aws-chameleon.md"]
 
 
 def normalize(text):

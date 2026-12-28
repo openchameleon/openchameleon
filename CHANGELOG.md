@@ -22,6 +22,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Added
 
 - A [code map](https://github.com/openchameleon/openchameleon/blob/main/guide/code-map.md): every folder and source file, and where to look for a task. The library README's first example now runs as pasted, with no bucket, and shows its output.
+- A guide to [results you can trust](https://github.com/openchameleon/openchameleon/blob/main/guide/trustworthy-results.md): the split check, ramping up, repeats, several experiments at once, who is counted and when to stop. The usage guide adds recipes to undo a change or restore a deleted file, to start and stop at a set time and to list the arm for many ids; its recipes that drop repeated exposures now mark an event as done after it is sent, not before.
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
 - `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.

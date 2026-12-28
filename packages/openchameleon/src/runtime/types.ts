@@ -62,8 +62,8 @@ export interface Hooks {
 }
 
 /**
- * What `onExposure` receives: the record that a user was put in an arm and shown it. It never
- * carries the payload, the locale or anything else about the user.
+ * What `onExposure` receives: the record that a user was put in an arm and handed its payload. It
+ * never carries the payload, the locale or anything else about the user.
  */
 export interface ExposureEvent {
   /** The version of this event's shape. */
@@ -78,7 +78,7 @@ export interface ExposureEvent {
   readonly unit: string
   /** The id the caller passed, as the string the assignment used. */
   readonly unitId: string
-  /** The experiment's revision the user saw. */
+  /** The experiment's revision the user was served. */
   readonly revision: number
   /** The SHA-256 hash of the instance document's bytes that decided it. */
   readonly configVersion: string

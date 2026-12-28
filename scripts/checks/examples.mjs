@@ -38,6 +38,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // The documents whose examples are checked. Add a document here, one line.
 const EXTRA_DOCS = [
   'guide/usage.md',
+  'guide/trustworthy-results.md',
   'guide/migrating-from-aws-chameleon.md',
   'packages/openchameleon/src/storage/README.md',
   'packages/s3/src/README.md',
