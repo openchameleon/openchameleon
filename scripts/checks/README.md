@@ -5,11 +5,11 @@ Status: implemented; living.
 Eight checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading
 anchor resolves, every module and folder of scripts has a README beside it and every README opens with a status line
 and a table of contents, CI runs the same gates as `scripts.check`, the code map lists every source file, the
-TypeScript examples in the public READMEs compile, each package's tarball holds only its own files, no packed file
+TypeScript examples in the public READMEs and guides compile, each package's tarball holds only its own files, no packed file
 holds a credential, and a pull request that changes what a package ships adds a changeset note. `tarballs.mjs` and
 `examples.mjs` are Node scripts and the other six are plain Python 3; `readmes.py`, `codemap.py` (both through
 `tracked.py`) and `changesets.py` also read git. The tarball, credential and example checks need the built packages,
-so they run after `pnpm build`. None has a dependency, they run before every push and in CI (those in
+so they run after `pnpm build`. None adds a dependency (`examples.mjs` uses the repository's TypeScript compiler), they run before every push and in CI (those in
 `pnpm check:docs` also before every commit), and each one fails closed: when it cannot read what it expects, it fails
 rather than passing on nothing.
 
@@ -273,7 +273,7 @@ into `dist`, the allowance must go (the tarball check catches a packed `src/` pa
 
 ## tarballs.mjs
 
-A package is published by what `npm pack` puts in its tarball. The check does not re-derive npm's `files`
+What a package publishes is its tarball. The check does not re-derive npm's `files`
 rules; it holds the tarball to a fixed allow-list. For every `packages/<pkg>`, it runs
 `npm pack --dry-run --json --ignore-scripts`, which lists the files without writing a tarball, running a
 lifecycle script or contacting the registry, and fails when a listed file:
@@ -328,7 +328,7 @@ A file fails when its bytes hold:
 Figure — what is read (expected)
 
   pnpm pack x3 ──► openchameleon-0.1.0.tgz ─┐
-                   openchameleon-s3-0.1.0.tgz ├─► every file inside, as bytes ─► 6 content rules + the name rule
+                   openchameleon-s3-0.1.0.tgz ├─► every file inside, as bytes ─► 7 content rules + the name rule
                    openchameleon-cli-0.1.0.tgz┘                                    │ none ──► OK (exit 0)
                                                                                    ▼
                               `openchameleon-0.1.0.tgz!package/dist/x.js: an AWS access key id` ──► FAILED (exit 1)
@@ -353,7 +353,7 @@ Example: `python3 scripts/checks/leaks.py ./release` over the three tarballs pri
 An example that does not compile is worse than none. The check takes every fenced `ts`, `tsx`,
 `mts`, `cts` or `typescript` block from the documents listed at the top of the script (today the
 root `README.md`, each `packages/<pkg>/README.md`, and the five entries of `EXTRA_DOCS`:
-`guide/usage.md`, `guide/trustworthy-results.md`, `guide/migrating-from-aws-chameleon.md`, the storage README, `packages/openchameleon/src/storage/README.md`, and
+`guide/usage.md`, `guide/trustworthy-results.md`, `guide/migrating-from-aws-chameleon.md`, `packages/openchameleon/src/storage/README.md` and
 `packages/s3/src/README.md`) and type-checks each as a consumer would. The other `src/**` READMEs are outside its list. The storage
 README's `ts` blocks are type-checked here, and its two adapter sketches are also run against the
 conformance suite by a vitest test (`packages/openchameleon/tests/storage/readme-sketches.test.ts`),
