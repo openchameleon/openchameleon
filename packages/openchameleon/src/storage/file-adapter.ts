@@ -35,8 +35,8 @@ const STALE_MARK = '.stale-'
 /** What Windows answers for a file that another process has open, or whose name is still being deleted. */
 const REFUSED = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
-/** How long, and how often, a file call that Windows refused is made again before the refusal stands. */
-const REFUSED_FOR_MS = 500
+/** How often, and how far apart, a file call that Windows refused is made again before the refusal stands. */
+const REFUSED_RETRIES = 50
 const REFUSED_PAUSE_MS = 10
 
 /** The size of one read when a file is read up to a limit. */
@@ -60,13 +60,13 @@ function errorCode(error: unknown): string | undefined {
  */
 function patient<F extends (...args: never[]) => Promise<unknown>>(call: F): F {
   const made = async (...args: Parameters<F>): Promise<unknown> => {
-    const until = Date.now() + REFUSED_FOR_MS
-    for (;;) {
+    // Counted, not timed: a clock can stand still or jump.
+    for (let retry = 0; ; retry++) {
       try {
         return await call(...args)
       } catch (error) {
         const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
-        if (!refused || Date.now() >= until) throw error
+        if (!refused || retry >= REFUSED_RETRIES) throw error
       }
       await sleep(REFUSED_PAUSE_MS)
     }
@@ -254,7 +254,8 @@ async function acquireLock(lockPath: string): Promise<boolean> {
 async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean> {
   const stalePath = join(dirname(lockPath), `.${basename(lockPath)}${STALE_MARK}${randomUUID()}`)
   try {
-    await rename(lockPath, stalePath)
+    // Asked once: after a pause, the path could hold another writer's fresh lock.
+    await fs.rename(lockPath, stalePath)
   } catch (error) {
     // Another writer broke it first: the path is free or holds its fresh lock; create decides.
     if (errorCode(error) !== 'ENOENT') throw error

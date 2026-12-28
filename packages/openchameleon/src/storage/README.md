@@ -463,15 +463,20 @@ Listings ignore it, and the next write to the same key removes it once it is old
 
 Windows refuses two things that other systems allow: replacing a file while another process has it open, and creating or
 opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
-(`EPERM`, `EACCES` or `EBUSY`). So on Windows each file call that is refused is made again every 10 ms for up to half a
-second, and only then does the refusal stand. A write keeps its lock while it waits, so another writer gets `conflict`, as
-always. What could repeat without a bound, removing old leftovers, is not waited for, so waiting adds at most about 2.5
-seconds to the time the lock is held, well short of the ten after which another writer may break it. A real missing
-permission is reported after half a second, or up to a second and a half for a write.
+(`EPERM`, `EACCES` or `EBUSY`). So on Windows these calls, when refused, are made again up to 50 times, 10 ms apart
+(about half a second; longer where timers are coarse), and only then does the refusal stand: `stat`, `lstat`, `open`
+(including the create of a lock or a temporary file), `readFile`, the delete of a lock or a temporary file, and the rename of
+the temporary file over the document. A write keeps its lock while it waits, so another writer gets `conflict`, as always.
+
+These are asked once: the move of a stale lock (by the time it was asked again, the path could hold another writer's fresh
+lock), the hard link that puts a lock back, the folder listing, the folder flush, and the removal of old leftovers, which
+could otherwise repeat without a bound. So waiting adds a few seconds at most to the time the lock is held, short of the ten
+after which another writer may break it. A real missing permission is reported after about half a second, or about a second
+and a half for a write.
 
 ### Known limits
 
-- **On Windows, a file held longer than half a second fails the call**: by a virus scanner, for example, or by readers that
+- **On Windows, a file held longer than about half a second fails the call**: by a virus scanner, for example, or by readers that
   never leave a gap. If what it holds is the lock of a finished write, further writes get `conflict` for up to 10 seconds.
 - **On Windows the folder may not be flushed after a write** (the flush is best effort, and Windows can refuse it), so a power
   cut in the same moment can bring back the document as it was before.
