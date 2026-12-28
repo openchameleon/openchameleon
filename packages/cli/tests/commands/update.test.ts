@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
+import { FAKE_BUCKET, harness, type Harness, UNCHECKED } from '../helpers/harness.js'
 import { seedPaywall, stored } from '../helpers/seed.js'
 
 let h: Harness
@@ -19,7 +19,7 @@ describe('update with a file', () => {
     await h.run('deactivate', 'paywall', 'live-one', '--yes')
     await h.write('fix.json', fix)
     const out = await h.run('update', 'paywall', 'live-one', 'fix.json', '--operator', 'alice')
-    expect(out).toMatchObject({ code: 0, stderr: '' })
+    expect(out).toMatchObject({ code: 0, stderr: UNCHECKED })
     expect(out.stdout).toBe(
       [
         "update 'live-one' in 'paywall': done",
@@ -31,6 +31,19 @@ describe('update with a file', () => {
       revision: 2,
       variations: [{ data: { layout: 'carousel' } }],
     })
+  })
+
+  it('shows a long payload losing a key named like a method every object has', async () => {
+    await h.run('deactivate', 'paywall', 'live-one', '--yes')
+    const text = 'x'.repeat(400)
+    const slideshow = (data: object) =>
+      JSON.stringify({ variations: [{ name: 'slideshow', data }] })
+    await h.write('with.json', slideshow({ layout: 'a', text, toString: 'kept' }))
+    await h.write('without.json', slideshow({ layout: 'a', text }))
+    expect((await h.run('update', 'paywall', 'live-one', 'with.json')).code).toBe(0)
+    const out = await h.run('update', 'paywall', 'live-one', 'without.json')
+    expect(out.code).toBe(0)
+    expect(out.stdout).toContain('toString')
   })
 
   it('--json prints the new revision and the change', async () => {

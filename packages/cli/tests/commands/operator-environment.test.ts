@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { FAKE_BUCKET, experimentFile, harness, type Harness } from '../helpers/harness.js'
+import {
+  FAKE_BUCKET,
+  experimentFile,
+  harness,
+  type Harness,
+  UNCHECKED,
+} from '../helpers/harness.js'
 import { seedPaywall, stored } from '../helpers/seed.js'
 
 let h: Harness
@@ -18,6 +24,10 @@ afterEach(() => h.cleanup())
 const NOTE =
   'note: the history will not name anybody: give --operator <name> or set OPENCHAMELEON_OPERATOR\n'
 
+/** What a write says besides the operator: \`create\` and \`update\` with a file check no default here. */
+const unchecked = (args: readonly string[]): string =>
+  args[0] === 'create' || (args[0] === 'update' && !args.includes('--label')) ? UNCHECKED : ''
+
 const lastOperator = async (name: string): Promise<string | undefined> =>
   (await stored(h, 'paywall', name))?.history.at(-1)?.operator
 
@@ -34,11 +44,11 @@ const WRITES: readonly (readonly [args: readonly string[], experiment: string])[
 ]
 
 describe('OPENCHAMELEON_OPERATOR names the operator when --operator is not given', () => {
-  it('is recorded by every command that writes a history, with nothing on stderr', async () => {
+  it('is recorded by every command that writes a history, with no note about a name', async () => {
     h.env.OPENCHAMELEON_OPERATOR = 'from-env'
     for (const [args, experiment] of WRITES) {
       const out = await h.run(...args)
-      expect([out.code, out.stderr], args.join(' ')).toEqual([0, ''])
+      expect([out.code, out.stderr], args.join(' ')).toEqual([0, unchecked(args)])
       expect(await lastOperator(experiment), args.join(' ')).toBe('from-env')
     }
   })
@@ -72,7 +82,7 @@ describe('OPENCHAMELEON_OPERATOR names the operator when --operator is not given
 describe('a write that names nobody goes ahead and says so once', () => {
   it('but a write that was refused says nothing about a history', async () => {
     const first = await h.run('create', 'paywall', 'new.json')
-    expect(first.stderr).toBe(NOTE)
+    expect(first.stderr).toBe(NOTE + UNCHECKED)
     const again = await h.run('create', 'paywall', 'new.json')
     expect(again.code).not.toBe(0)
     expect(again.stderr).not.toContain('name anybody')
@@ -81,7 +91,7 @@ describe('a write that names nobody goes ahead and says so once', () => {
   it('for every command that writes a history, on stderr, with --json too', async () => {
     for (const [args, experiment] of WRITES) {
       const out = await h.run(...args, '--json')
-      expect([out.code, out.stderr], args.join(' ')).toEqual([0, NOTE])
+      expect([out.code, out.stderr], args.join(' ')).toEqual([0, NOTE + unchecked(args)])
       expect(await lastOperator(experiment), args.join(' ')).toBeUndefined()
       expect(() => out.json()).not.toThrow()
     }
