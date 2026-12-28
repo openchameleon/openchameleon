@@ -215,6 +215,20 @@ describe('history scan', () => {
     return d
   }
 
+  test("finds a needle in a commit's author, and a second one in its committer", () => {
+    const d = repo('who')
+    git(d, ['commit', '-q', '--allow-empty', '-m', 'clean'], {
+      GIT_AUTHOR_NAME: 'zzacme',
+      GIT_COMMITTER_NAME: 'zz-hidden-repo-delta',
+    })
+    assert.deepEqual(
+      scanHistory(d, RULES)
+        .hits.map((h) => `${h.rule}: ${h.where.replace(/[0-9a-f]{10}/, 'ID')}`)
+        .sort(),
+      ['private needle #1: commit ID author', 'private needle #2: commit ID committer'],
+    )
+  })
+
   test('finds a needle in a deleted blob, and in a commit and a tag message off HEAD', () => {
     const d = repo('old')
     writeFileSync(join(d, 'old.md'), 'the zzacme plan\n')

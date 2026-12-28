@@ -74,7 +74,13 @@ describe('OPENCHAMELEON_OPERATOR names the operator when --operator is not given
     delete h.env.OPENCHAMELEON_OPERATOR
     const byFlag = await h.run('archive', 'paywall', 'draft-one', '--operator', 'a\u0007b')
     expect(byEnv.code).toBe(1)
-    expect(byEnv.stderr).toBe(byFlag.stderr)
+    expect(byFlag.stderr).not.toContain('OPENCHAMELEON_OPERATOR')
+    expect(byEnv.stderr).toBe(
+      byFlag.stderr.replace(
+        ' (INVALID_NAME)',
+        ': it came from OPENCHAMELEON_OPERATOR (INVALID_NAME)',
+      ),
+    )
     expect((await stored(h, 'paywall', 'draft-one'))?.state).toBe('draft')
   })
 })

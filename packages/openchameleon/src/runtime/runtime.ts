@@ -617,7 +617,8 @@ export class Runtime implements Chameleon {
     if (changed.length > 0 || removed.length > 0) {
       this.#swap(entries, [...changed, ...removed])
     }
-    this.#ready ||= pass.listed.size === 0 || this.#snapshot.entries.size > 0
+    // By what the pass itself holds: a document this process wrote meanwhile was not loaded by it.
+    this.#ready ||= pass.listed.size === 0 || [...pass.listed].some((n) => pass.entries.has(n))
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
@@ -759,7 +760,7 @@ export class Runtime implements Chameleon {
       code: 'CONFIG_STALE',
       message:
         affected.length === 0
-          ? 'the configuration has not been refreshed for a long time: the last good copy keeps serving'
+          ? 'the configuration has not been refreshed for a long time: the last good copy keeps serving, or the default where there is none'
           : `some instances have not been refreshed for a long time, their documents refused or unread: ${names}. The other instances are current`,
       fields: { ageMs, ...(affected.length === 0 ? {} : { instances: affected }) },
     })

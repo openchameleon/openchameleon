@@ -96,7 +96,7 @@ function isValidLimit(value: unknown): value is number {
 
 /** The only keys the adapter touches: an instance document, or the probe file. */
 function isAcceptedKey(key: string): boolean {
-  return key === probeKey() || instanceNameFromKey(key) !== null
+  return typeof key === 'string' && (key === probeKey() || instanceNameFromKey(key) !== null)
 }
 
 /** The root folder is reachable, or the failure to answer with. */
@@ -267,6 +267,8 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
     // Asked once: after a pause, the path could hold another writer's fresh lock.
     await fs.rename(lockPath, stalePath)
   } catch (error) {
+    // Windows refuses to move a file that another process has open: somebody is at the lock.
+    if (process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')) return false
     // Another writer broke it first: the path is free or holds its fresh lock; create decides.
     if (errorCode(error) !== 'ENOENT') throw error
     return createLock(lockPath)

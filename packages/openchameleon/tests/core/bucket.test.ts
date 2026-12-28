@@ -5,6 +5,7 @@ import { murmur3_32 } from '@/core/hash.js'
 import { N_BUCKETS } from '@/core/splits.js'
 
 const SEED = 17
+const TOP_SEED = 3551283564
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length
 
 // Independent of the library's own scan: encodeURIComponent throws on a lone surrogate.
@@ -102,11 +103,10 @@ describe('bucketFor', () => {
     expect(bucketFor(seed, id)).toBe(bucket)
   })
 
-  it('agrees with 64-bit integer arithmetic for the largest digest', () => {
-    const top = 0xffffffff
-    expect(Math.floor((top * N_BUCKETS) / 2 ** 32)).toBe(
-      Number((BigInt(top) * BigInt(N_BUCKETS)) >> 32n),
-    )
+  it('puts the largest digest in the last bucket', () => {
+    // MurmurHash3 can be run backwards for a four-byte id: this seed gives 'abcd' the digest 2^32 - 1.
+    expect(murmur3_32(new TextEncoder().encode('abcd'), TOP_SEED)).toBe(0xffffffff)
+    expect(bucketFor(TOP_SEED, 'abcd')).toBe(N_BUCKETS - 1)
   })
 
   it.each([0, 1, 2 ** 31, MAX_SEED])('accepts the seed %d', (seed) => {
@@ -222,11 +222,14 @@ describe('properties', () => {
     )
   })
 
-  it('never alters a string id', () => {
+  it('never alters a string id: its bucket is that of the bytes exactly as given', () => {
     fc.assert(
-      fc.property(fc.oneof(wellFormedId, anyCharId), (id) => {
+      fc.property(seedArb, fc.oneof(wellFormedId, anyCharId), (seed, id) => {
+        const hash = BigInt(murmur3_32(new TextEncoder().encode(id), seed))
         const r = normalizeId(id)
-        return r.ok && r.id === id
+        return (
+          r.ok && r.id === id && bucketFor(seed, r.id) === Number((hash * BigInt(N_BUCKETS)) >> 32n)
+        )
       }),
       FC,
     )

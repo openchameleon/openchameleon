@@ -201,7 +201,9 @@ def self_check():
         ("a file of specVersion 1", {**good, "specVersion": 1}),
         ("a seed of 2^32", {**good, "cases": [{**case, "seed": MAX_SEED + 1}]}),
     )
-    return [f"self-check: accepted {name}" for name, bad in made_up if not check_vectors(bad)]
+    problems = [f"self-check: accepted {name}" for name, bad in made_up if not check_vectors(bad)]
+    # Without this the two above would pass for any reason at all, such as a mistake in `good`.
+    return problems + [f"self-check: refused the good file: {line}" for line in check_vectors(good)]
 
 
 def check_vectors(data):

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ArmInput, Experiment, JsonValue } from 'openchameleon'
 import { readDefault } from '../default-check.js'
 import { UsageError } from '../errors.js'
@@ -16,7 +17,9 @@ interface AnyArm {
 const armOf = (arm: AnyArm | undefined) =>
   arm === undefined ? null : { name: arm.name, data: arm.data, locales: arm.locales ?? {} }
 
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** Whether two values are the same JSON: the order of an object's keys does not count. */
+const same = (a: unknown, b: unknown): boolean => isDeepStrictEqual(asJson(a), asJson(b))
+const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value)) as unknown
 
 /**
  * What the file would change, from the experiment as it is now. Only a difference is listed. This is
