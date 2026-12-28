@@ -9,7 +9,7 @@ import { foundOf, type Found } from './advice.js'
 import { buildDocument, liveIn, type BuildOutcome } from './build.js'
 import type { ConvertedExperiment, ConvertedInstance } from './convert.js'
 import { shares } from './counts.js'
-import type { MadeKey } from './keys.js'
+import { sharedKeys, toKey, type MadeKey } from './keys.js'
 import type { OldLive } from './old-live.js'
 import type { ReadInstance } from './read-old.js'
 import { type Reason, type ReportExperiment, type ReportInstance, type Status } from './report.js'
@@ -86,6 +86,18 @@ function applyOutcome(
   if (converted.refused !== undefined) return experimentOf(converted, 'skipped', converted.refused)
   if (outcome === undefined || outcome.status === 'ready') return experimentOf(converted, 'ready')
   if (outcome.status === 'imported') return experimentOf(converted, 'alreadyImported')
+  if (outcome.status === 'exists' && outcome.other === 'notThisOne') {
+    return experimentOf(converted, 'exists', {
+      code: 'EXPERIMENT_EXISTS',
+      message: `the target already has a different experiment '${converted.newName}', which was not made from this old one (it was created at another time), so it may be correct. Import into a new empty prefix`,
+    })
+  }
+  if (outcome.status === 'exists' && outcome.other === 'sharedName') {
+    return experimentOf(converted, 'exists', {
+      code: 'NAME_SHARED',
+      message: `the target already has a different experiment '${converted.newName}', and more than one old experiment can take that name: what is there may be another one, and correct. Import into a new empty prefix`,
+    })
+  }
   if (outcome.status === 'exists') {
     const replace = outcome.live
       ? 'deactivate, archive and delete it, then run again (it stops serving meanwhile)'
@@ -143,7 +155,35 @@ export interface Planning {
 export interface Entry {
   readonly read: ReadInstance
   readonly made: MadeKey
+  /** True when what the target holds under the new name may be another old instance's. */
+  readonly shared: boolean
+  /** True when more than one old folder makes the key, so each experiment there may be another's. */
+  readonly mayBeAnothers: boolean
   readonly converted: ConvertedInstance
+}
+
+/** The new experiment names that more than one old name of the instance can take. */
+function sharedIn(converted: ConvertedInstance): ReadonlySet<string> {
+  const names = converted.experiments.map((experiment) => ({
+    key: experiment.newName,
+    plain: toKey(experiment.oldName),
+  }))
+  const shared = sharedKeys(names)
+  return new Set([...shared, ...names.flatMap((one) => (shared.has(one.plain) ? [one.key] : []))])
+}
+
+/**
+ * True when the live experiment the target holds may be a correct one that carries a name more than
+ * one old name can take: stopping it on the old name's word could lose it.
+ */
+function liveMayBeAnothers(entry: Entry, name: string): boolean {
+  const live = liveOf(entry.converted)
+  // The old live one's name, with or without a suffix: it may have been imported under that.
+  const earlier =
+    live !== undefined &&
+    new RegExp(`^${toKey(live.oldName)}(-[0-9]+)?$`).test(name) &&
+    name !== live.newName
+  return entry.shared || earlier || sharedIn(entry.converted).has(name)
 }
 
 function baseOf({ read, made, converted }: Entry) {
@@ -350,7 +390,12 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   const folder = read.old.folder
   const left = planning.leftOut.get(folder) ?? NONE
   const existing = await readExisting(planning.target, made.key)
-  const theirs = await theirsIn(made.key, existing?.bytes)
+  const found = await theirsIn(made.key, existing?.bytes)
+  const theirs =
+    found !== undefined && liveMayBeAnothers(entry, found.experiment)
+      ? { ...found, shared: true }
+      : found
+  const sharedNames = sharedIn(converted)
   const elsewhere = targetStillLive(entry, theirs)
   const stopped = (reason: Reason): Planned => {
     const planned = notBuilt(entry, 'skipped', reason, left)
@@ -383,6 +428,7 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
       ownValidate: planning.ownValidate.has(folder),
       experiments: wanted.filter((experiment) => experiment.refused === undefined),
       existing: existing?.bytes,
+      shared: (name) => entry.mayBeAnothers || sharedNames.has(name),
     })
   } catch (error) {
     if (!(error instanceof ChameleonError)) throw error
