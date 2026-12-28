@@ -9,7 +9,7 @@ import { foundOf, type Found } from './advice.js'
 import { buildDocument, liveIn, type BuildOutcome } from './build.js'
 import type { ConvertedExperiment, ConvertedInstance } from './convert.js'
 import { shares } from './counts.js'
-import { sharedKeys, toKey, type MadeKey } from './keys.js'
+import { isSuffixedKey, sharedKeys, toKey, type MadeKey } from './keys.js'
 import type { OldLive } from './old-live.js'
 import type { ReadInstance } from './read-old.js'
 import { type Reason, type ReportExperiment, type ReportInstance, type Status } from './report.js'
@@ -157,20 +157,20 @@ export interface Entry {
   readonly made: MadeKey
   /** True when what the target holds under the new name may be another old instance's. */
   readonly shared: boolean
-  /** True when more than one old folder makes the key, so each experiment there may be another's. */
+  /** True when more than one old folder can take the key, so each experiment there may be another's. */
   readonly mayBeAnothers: boolean
   readonly converted: ConvertedInstance
 }
 
 /** The new experiment names that more than one old name of the instance can take. */
-function sharedIn(converted: ConvertedInstance): ReadonlySet<string> {
-  const names = converted.experiments.map((experiment) => ({
-    key: experiment.newName,
-    plain: toKey(experiment.oldName),
-  }))
-  const shared = sharedKeys(names)
-  return new Set([...shared, ...names.flatMap((one) => (shared.has(one.plain) ? [one.key] : []))])
-}
+const sharedIn = (converted: ConvertedInstance): ReadonlySet<string> =>
+  sharedKeys(
+    converted.experiments.map(({ newName, oldName }) => ({
+      key: newName,
+      plain: toKey(oldName),
+      renamed: newName !== oldName,
+    })),
+  )
 
 /**
  * True when the live experiment the target holds may be a correct one that carries a name more than
@@ -178,11 +178,12 @@ function sharedIn(converted: ConvertedInstance): ReadonlySet<string> {
  */
 function liveMayBeAnothers(entry: Entry, name: string): boolean {
   const live = liveOf(entry.converted)
+  const plain = live === undefined ? undefined : toKey(live.oldName)
   // The old live one's name, with or without a suffix: it may have been imported under that.
   const earlier =
-    live !== undefined &&
-    new RegExp(`^${toKey(live.oldName)}(-[0-9]+)?$`).test(name) &&
-    name !== live.newName
+    plain !== undefined &&
+    name !== live?.newName &&
+    (name === plain || isSuffixedKey(name, new Set([plain])))
   return entry.shared || earlier || sharedIn(entry.converted).has(name)
 }
 
