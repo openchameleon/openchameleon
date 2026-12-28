@@ -4,7 +4,12 @@ import type { Instance, JsonValue } from 'openchameleon'
 import { instanceKey } from 'openchameleon/adapter-kit'
 import { scratchStore } from '../scratch-store.js'
 import { SILENT } from './silent.js'
-import { MOST_DOCUMENT_BYTES, type ConvertedExperiment } from './convert.js'
+import {
+  MAX_LOCALE_PAYLOAD_VALUES,
+  MOST_DOCUMENT_BYTES,
+  localeValues,
+  type ConvertedExperiment,
+} from './convert.js'
 
 /** What building one experiment into a document came to. */
 export type BuildOutcome =
@@ -12,7 +17,15 @@ export type BuildOutcome =
   /** The target already holds exactly this experiment. */
   | { readonly status: 'imported' }
   /** The target holds a different experiment under that name; `live` when it serves it. */
-  | { readonly status: 'exists'; readonly live: boolean }
+  | {
+      readonly status: 'exists'
+      readonly live: boolean
+      /**
+       * Why what the target holds may be another experiment's, when it may: more than one old name
+       * takes this name, or it was not made from this old experiment.
+       */
+      readonly other: 'sharedName' | 'notThisOne' | undefined
+    }
   | { readonly status: 'skipped'; readonly code: string; readonly message: string }
 
 /** What `buildDocument` hands back. */
@@ -34,6 +47,8 @@ export interface BuildInput {
   readonly experiments: readonly ConvertedExperiment[]
   /** The instance's document as the target holds it now, when it has one. */
   readonly existing: Uint8Array | undefined
+  /** New names that more than one old name of this instance, or of the store, can take. */
+  readonly shared?: (newName: string) => boolean
 }
 
 /** More than any document the library accepts; the scratch store is in memory. */
@@ -80,6 +95,13 @@ interface StoredExperimentShape {
   seed: number
   splits: readonly number[]
   history: { change: string; at: string }[]
+  control: StoredArmShape
+  variations: StoredArmShape[]
+}
+
+interface StoredArmShape {
+  readonly data: unknown
+  readonly locales?: Record<string, unknown>
 }
 
 interface StoredShape {
@@ -192,18 +214,37 @@ async function createAlone(
   }
 }
 
+/** The payload values across locales the library counts for a document: not the archived ones. */
+function valuesOf(experiment: StoredExperimentShape): number {
+  const filed = experiment.history.findLast(
+    (entry) => entry.change === 'archive' || entry.change === 'unarchive',
+  )
+  if (filed?.change === 'archive') return 0
+  return [experiment.control, ...experiment.variations].reduce(
+    (sum, arm) => sum + localeValues(arm.data, Object.values(arm.locales ?? {})),
+    0,
+  )
+}
+
 /**
- * Create every experiment the library accepts and put them in one document while it stays inside the
- * size limit. Each is built alone, so the time grows with their number and not with its square.
+ * Create every experiment the library accepts, and put in one document those that are new, while it
+ * stays inside both limits with what the target already holds. Each is built alone, so the time
+ * grows with their number and not with its square.
  */
 async function createOnScratch(
   input: BuildInput,
   outcomes: Map<string, BuildOutcome>,
+  target: StoredShape | undefined,
+  served: string | undefined,
 ): Promise<{ readonly made: ConvertedExperiment[]; readonly document: StoredShape | undefined }> {
   const made: ConvertedExperiment[] = []
   const experiments: StoredExperimentShape[] = []
   let envelope: StoredShape | undefined
-  let size = 0
+  const held = target?.experiments ?? []
+  const names = new Set(held.map((experiment) => experiment.name))
+  let size = target === undefined ? 0 : encoded(target).length
+  let count = held.length
+  let values = held.reduce((sum, experiment) => sum + valuesOf(experiment), 0)
   const refuse = (experiment: ConvertedExperiment, code: string, message: string): void => {
     outcomes.set(experiment.oldKey, { status: 'skipped', code, message })
   }
@@ -219,21 +260,56 @@ async function createOnScratch(
       refuse(experiment, error.code, error.message)
       continue
     }
-    const alone = parsed(bytes)
+    // Measured as it will be written: with the old seed, counts and times.
+    const alone = withOldValues(parsed(bytes), [experiment])
+    const stored = alone.experiments[0] as StoredExperimentShape
     const empty = { ...alone, experiments: [] }
     const around = encoded(empty).length
-    // What it adds to the document: itself, and the comma before it.
-    const adds = bytes.length - around + (made.length === 0 ? 0 : 1)
-    if (around + size + adds > MOST_DOCUMENT_BYTES) {
-      refuse(experiment, 'DOCUMENT_TOO_LARGE', 'the document would be over the size limit')
-      continue
+    // One the target holds, or a second live one, is only compared: it takes no room.
+    if (!names.has(experiment.newName) && !(isLive(experiment) && served !== undefined)) {
+      const itself = encoded(alone).length - around
+      if (around + itself > MOST_DOCUMENT_BYTES) {
+        refuse(experiment, 'DOCUMENT_TOO_LARGE', 'the document would be over the size limit')
+        continue
+      }
+      // What it adds to the document: itself, and the comma before it.
+      const total = (size === 0 ? around : size) + itself + (count === 0 ? 0 : 1)
+      const more = valuesOf(stored)
+      if (total > MOST_DOCUMENT_BYTES || values + more > MAX_LOCALE_PAYLOAD_VALUES) {
+        if (held.length === 0) {
+          refuse(experiment, 'DOCUMENT_TOO_LARGE', 'the document would be over the size limit')
+        } else {
+          refuse(
+            experiment,
+            'NO_ROOM',
+            'it does not fit the instance document beside what the new store already holds',
+          )
+        }
+        continue
+      }
+      size = total
+      count += 1
+      values += more
     }
-    size += adds
     envelope ??= empty
-    experiments.push(alone.experiments[0] as StoredExperimentShape)
+    experiments.push(stored)
     made.push(experiment)
   }
   return { made, document: envelope === undefined ? undefined : { ...envelope, experiments } }
+}
+
+/** Why the target's experiment of this name may be another one than the old one planned here. */
+function otherThan(
+  input: BuildInput,
+  held: StoredExperimentShape,
+  experiment: ConvertedExperiment,
+): 'sharedName' | 'notThisOne' | undefined {
+  if (input.shared?.(experiment.newName) === true) return 'sharedName'
+  const created = experiment.plan.entries[0]
+  // Every import of one old experiment records the same creation time.
+  return created?.atImportTime !== true && held.history[0]?.at !== created?.at
+    ? 'notThisOne'
+    : undefined
 }
 
 async function attempt(
@@ -244,10 +320,11 @@ async function attempt(
   // stops the instance.
   const served =
     input.existing === undefined ? undefined : await liveIn(input.instance, input.existing)
-  const scratch = await createOnScratch(input, outcomes)
-  if (scratch.document === undefined) return undefined
-  const ours = withOldValues(scratch.document, scratch.made)
-  const theirs = input.existing === undefined ? [] : parsed(input.existing).experiments
+  const target = input.existing === undefined ? undefined : parsed(input.existing)
+  const scratch = await createOnScratch(input, outcomes, target, served)
+  const ours = scratch.document
+  if (ours === undefined) return undefined
+  const theirs = target?.experiments ?? []
   const added: ConvertedExperiment[] = []
   const fresh: StoredExperimentShape[] = []
   for (const experiment of scratch.made) {
@@ -258,7 +335,11 @@ async function attempt(
     if (stored !== undefined) {
       outcome = sameAsPlanned(stored, planned, experiment)
         ? { status: 'imported' }
-        : { status: 'exists', live: served === experiment.newName }
+        : {
+            status: 'exists',
+            live: served === experiment.newName,
+            other: otherThan(input, stored, experiment),
+          }
     } else if (isLive(experiment) && served !== undefined) {
       outcome = {
         status: 'skipped',
@@ -274,11 +355,10 @@ async function attempt(
   if (added.length === 0) return undefined
   // The new experiments were built alone, so what the target holds cannot stop their history from
   // being recorded; they are appended to it.
-  const base = input.existing === undefined ? ours : parsed(input.existing)
-  const document: StoredShape = {
-    ...base,
-    experiments: input.existing === undefined ? fresh : [...base.experiments, ...fresh],
-  }
+  const document: StoredShape =
+    target === undefined
+      ? { ...ours, experiments: fresh }
+      : { ...target, experiments: [...theirs, ...fresh] }
   const bytes = encoded(document)
   await proveReadable(input.instance, bytes, added)
   return bytes

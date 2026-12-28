@@ -181,7 +181,7 @@ function localesOf(old: OldExperiment, arm: OldArm, name: string, warnings: stri
 export const MOST_DOCUMENT_BYTES = 1_048_576
 
 /** The library's limit on payload values across the locales of the experiments not archived. */
-const MAX_LOCALE_PAYLOAD_VALUES = 500_000
+export const MAX_LOCALE_PAYLOAD_VALUES = 500_000
 
 /** The fewest bytes one overlay takes in a document: `"ab":0,`. */
 const LEAST_OVERLAY_BYTES = 7
@@ -199,6 +199,15 @@ function valuesIn(root: unknown): number {
     }
   }
   return count
+}
+
+/** The payload values one arm's overlays multiply its payload into; an empty overlay adds none. */
+export function localeValues(data: unknown, overlays: Iterable<unknown>): number {
+  let count = 0
+  for (const overlay of overlays) {
+    if (!isTree(overlay) || Object.keys(overlay).length > 0) count += 1
+  }
+  return count === 0 ? 0 : valuesIn(data) * count
 }
 
 /** The tags whose overlays one experiment would get, for every arm. */
@@ -231,11 +240,9 @@ function budget(): Fits {
       const repeated = isTree(arm.data) ? 0 : tags.length - locales.size
       if (repeated > 0) moreBytes += repeated * Buffer.byteLength(JSON.stringify(arm.data))
       if (archived) continue
-      let overlays = repeated
-      for (const overlay of locales.values()) {
-        if (!isTree(overlay) || Object.keys(overlay).length > 0) overlays += 1
-      }
-      if (overlays > 0) moreValues += valuesIn(arm.data) * overlays
+      // A repeated payload is an overlay like any other.
+      moreValues += localeValues(arm.data, locales.values())
+      if (repeated > 0) moreValues += valuesIn(arm.data) * repeated
     }
     if (
       values + moreValues > MAX_LOCALE_PAYLOAD_VALUES ||
@@ -256,7 +263,7 @@ const OVER_LIMIT = {
   refused: {
     code: 'DOCUMENT_TOO_LARGE',
     message:
-      'its translations do not fit one document: with those counted before it, they would multiply past 500,000 payload values across locales, or past 1 MiB',
+      'its translations do not fit one document: they would multiply past 500,000 payload values across locales, or past 1 MiB',
   },
 }
 
@@ -304,8 +311,15 @@ function convertExperiment(
   const carried = [...new Set(converted.flatMap((entry) => [...entry.locales.keys()]))].sort()
   const plan = planHistory(old, isServed(old, activeKey), nowIso)
   const expansion = { arms: converted, tags: carried, archived: plan.finalState === 'archived' }
-  const over = fits !== undefined && !fits(old, expansion)
-  const tags = fits === undefined || over ? [] : carried
+  // One that is refused anyway is not built, so it takes no room from one that can be.
+  const assigned: string[] = []
+  const refusal = {
+    ...assignmentOf(old, seed, assigned),
+    ...collisionOf(converted.flatMap((entry) => entry.collisions)),
+  }
+  const built = fits !== undefined && refusal.refused === undefined
+  const over = built && !fits(old, expansion)
+  const tags = !built || over ? [] : carried
   const inputs = converted.map((entry): ArmInput<JsonValue> => {
     const missing = tags.filter((tag) => !entry.locales.has(tag))
     if (missing.length > 0) {
@@ -330,6 +344,8 @@ function convertExperiment(
     )
   }
 
+  warnings.push(...assigned)
+
   const [control, ...variations] = inputs as [ArmInput<JsonValue>, ...ArmInput<JsonValue>[]]
   return {
     oldKey: old.key,
@@ -342,8 +358,7 @@ function convertExperiment(
     newState: plan.finalState,
     control,
     variations,
-    ...assignmentOf(old, seed, warnings),
-    ...collisionOf(converted.flatMap((entry) => entry.collisions)),
+    ...refusal,
     ...(over ? OVER_LIMIT : {}),
     source: old,
     arms,

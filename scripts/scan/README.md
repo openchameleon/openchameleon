@@ -131,7 +131,9 @@ It does what a consumer's `npm install` does: it runs `pnpm pack` for each publi
 fresh temporary folder outside the one under test (with `--ignore-scripts`), then imports and requires every entry of every
 `exports` map (wildcard entries and `./package.json` are skipped), checks that each `bin` file is in the installed package and
 runs it with `--help` (it must exit 0 and print something on standard output). A `workspace:` or `catalog:` range left in a packed manifest makes npm refuse the install, which is reported as a failed install. It is the `consumer install` job of `ci.yml`
-(after `pnpm -r run build`, on Node 22 and 24).
+(after `pnpm -r run build`, on Node 22.0.0 and 24) and runs on Windows in `adapters.yml`. On Windows
+`pnpm` and `npm` are `.cmd` files, which Node starts only through a shell, so there the script passes them one quoted
+command line.
 This catches what the workspace links of `scripts/smoke.mjs` hide: a file missing from the tarball, an `exports` map pointing at
 nothing, a dependency that does not resolve. The packages must already be built (`pnpm build`), and the npm registry must be
 reachable for third-party dependencies.
@@ -228,16 +230,20 @@ install-check: 3 package(s), 5 entry(ies) loaded from a fresh install
 
 ## Tests
 
-`tests/scripts/scan.test.mjs` proves the scans on made-up folders, repositories and pull requests, with made-up needles (the
-real ones are never read: `LEAK_NEEDLES_FILE=/dev/null`). Each mode finds a needle planted in a text file, a binary file, a
-deleted old blob, an unmerged branch, a commit message, an author email, a tag message and a pull request comment (through a
-stub `gh`), and does not fire on a needle's substring inside another word, a public `github.com/openchameleon/...` URL or
-`user@example.com`. It also checks the exit codes, that the needle is never printed, and that a run without private needles
-refuses. `tests/scripts/install-check.test.mjs` builds small packages and proves `install-check.mjs`: a good one passes; a bin that exits non-zero, a bin that prints nothing and a packed manifest that keeps a `workspace:` range (npm refuses it) each fail; a dependency's install script does not run (`--ignore-scripts`). The entries it loads are tested through `entriesOf`.
+`tests/scripts/scan.test.mjs` proves the rules each mode shares: each public rule fires on its plant and not on the
+look-alikes (a needle's substring inside another word, a public `github.com/openchameleon/...` URL, `user@example.com`),
+and a path that matches a rule is withheld. Of the tools run by hand it proves less: the leak scan finds a needle in a
+text file, in a binary file and in a deleted old blob, refuses to run without private needles, and with `--snapshot` exits 1 on
+a hit and 0 when clean and never prints the needle. No test covers its
+other places (an unmerged branch, a commit message or author, a tag message), the exit codes of `--history`, or
+`pr-text-scan.mjs <repository> <number>`, which reads a pull request through `gh`.
+`tests/scripts/install-check.test.mjs` builds small packages and proves `install-check.mjs`: a good one passes; a bin
+that exits non-zero, a bin that prints nothing and an `exports` entry that points at nothing each fail; a package's
+install script does not run (`--ignore-scripts`).
 
-`tests/scripts/pr-text-env.test.mjs` proves `--env` on made-up repositories: a clean text passes (with the look-alikes); each
-public rule fires on a planted text, and in each place it reads (title, body, branch name, a commit's message, author and
-committer) with the place named and the text never printed; a private needle fires by number; the needles required and
+`tests/scripts/pr-text-env.test.mjs` proves `--env` on made-up repositories: a clean text passes (with the look-alikes); a planted
+text fails in each place it reads (title, body, branch name, a commit's message, author and committer), with the place
+named and the text never printed; a private needle fires by number; the needles required and
 missing is exit 2, absent and not required runs and says so; each missing input, an id that is not a full hexadecimal id and an
 id git does not know are exit 2; only the one exact Dependabot trailer line, in the final trailer block, is removed; a NUL in a message cuts nothing; an empty range is exit 2. `tests/scripts/ci-workflow.test.mjs` reads `ci.yml` and
 `pr-text.yml`: permissions, triggers, that text reaches the script through `env`, no cache or secret in the jobs that run
