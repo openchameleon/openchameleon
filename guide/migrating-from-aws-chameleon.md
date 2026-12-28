@@ -120,8 +120,10 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
    `--map rehearsal`: the map file never overwrites, and the release must not ship the rehearsal's (for step 3 of the rehearsal,
    point the mapping module at `rehearsal.json` and your code at the rehearsal prefix). Fix what it reports.
    **Change the names your code asks for after the rehearsal's import, before its step 3:** an instance whose old
-   name is not a valid key arrives under a new one, and the old name would serve only the default. The `SUMMARY`
-   lists those that had a live experiment under `renamed instances with a live experiment`; the map file has every one.
+   name is not a valid key arrives under a new one, and `getInstance` with the old name throws `INVALID_NAME`, so a call you
+   miss fails when that code runs. (A valid old name that still changed, because another took it, serves only the default.)
+   The map file lists every renamed instance; the `SUMMARY` lists those that had a live experiment, under
+   `renamed instances with a live experiment`.
 
 ### The day
 
@@ -158,8 +160,8 @@ exit: 0
 ```
 
 `--apply` also says `written:` where the dry run says `to be written:`. A live experiment you left out with `--skip`
-was not compared, so the `check:` line says how many instead of `passed`. Compare the list under
-`renamed instances with a live experiment` with the names your branch asks for.
+was not compared: the `check:` line says how many instead of `passed`, and the other two count it as left out, not as
+proven. Compare the renamed instances, from the map file, with the names your branch asks for.
 
 **`--skip` on a live experiment gives its users the default**, unless the new store has its own live experiment there,
 which keeps serving. The report may suggest a `--skip`, and says on the same line when the flag also takes a live

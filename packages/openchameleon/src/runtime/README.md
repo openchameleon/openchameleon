@@ -139,9 +139,9 @@ link, say) counts as something there only when it is the name of a held document
 documents and an unrelated skipped name is still an empty one, and then only `STORE_EMPTY` is logged.
 
 The guard covers only a listing with no document: a location that holds other `<name>.json` files drops every held
-instance, with `INSTANCE_REMOVED` for each. A store whose last file is deleted therefore keeps serving what servers hold. To retire an
-experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default
-interval), then delete the file.
+instance, with `INSTANCE_REMOVED` for each. When the last file of a store is deleted, the listing has no document, so
+servers keep serving what they hold. To retire an experiment, deactivate it, wait until every server has refreshed
+(about 33 seconds with the default interval), then delete the file.
 
 Two live instances, `alpha` and `beta`. At startup, `beta` is the one at fault:
 

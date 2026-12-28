@@ -427,8 +427,8 @@ export const chameleon = await OpenChameleon.create({
 ```
 
 This sketch sends at most 500 events a second. Above that the queue fills and new events are dropped with no
-line, as are a batch that fails and whatever is queued at shutdown; use your analytics client's own queue if
-it has one.
+line, as is whatever is queued at shutdown; a batch that fails is dropped with one warning. Use your analytics
+client's own queue if it has one.
 
 The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
 `revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
@@ -1307,7 +1307,7 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                                                                                    |
 | `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                                                                                   |
-| `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon) under new names, so that their exposure keys are new |
+| `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again under new names, so that their exposure keys are new (or import them again if they came from aws-chameleon) |
 | `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                                                                            |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
