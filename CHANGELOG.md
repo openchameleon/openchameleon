@@ -33,7 +33,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
   - `startup: 'fail-fast'`: leave it out. `await OpenChameleon.create(options)` rejects as before.
   - `startup: 'serve-defaults'`: `OpenChameleon.createInBackground(options)`, followed by `await chameleon.waitUntilReady({ timeoutMs: 5000 })` in a `try` if your own startup should wait a while. It serves what loaded: a refused or unread document does not reject, its instance serves its default and records no exposure, and `ready` stays false until everything has loaded.
   - `onStart`: `chameleon.on('ready', listener)`. `onRefresh`: `chameleon.on('refresh', listener)`. `onError`: `chameleon.on('error', listener)`.
-- `create()` rejects with `INVALID_DOCUMENT` when a link or a folder has the name of an instance's document. It used to start, and that instance served its default.
+- **Breaking: `create()` rejects when a link or a folder has the name of an instance's document**, with `INVALID_DOCUMENT`. It used to start, and that instance served its default. Put the file itself there: a Kubernetes ConfigMap or Secret mount is made of links.
 - `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are measured from the start of the last refresh that fully succeeded.
 - `CONFIG_STALE` names the instances that are refused or unread when only some are, also in a new `instances` field.
 - `explain` shows the experiment's unit, also in `--json`. `list` and `explain` print a share as `50%`, as `show` does.
