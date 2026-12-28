@@ -118,10 +118,10 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
 
 6. **Rehearse** steps 2 and 3 with a throwaway prefix, such as `rehearsal-2026-01-08/`, and its own map name,
    `--map rehearsal`: the map file never overwrites, and the release must not ship the rehearsal's (for step 3 of the rehearsal,
-   point the mapping module at `rehearsal.json`). Fix what it reports.
-   **Change the names your code asks for now:** an instance whose old name is not a valid key arrives under a new
-   one, and the old name would serve only the default. The `SUMMARY` lists those that had a live experiment under
-   `renamed instances with a live experiment`; `migration.json` has every one.
+   point the mapping module at `rehearsal.json` and your code at the rehearsal prefix). Fix what it reports.
+   **Change the names your code asks for after the rehearsal's import, before its step 3:** an instance whose old
+   name is not a valid key arrives under a new one, and the old name would serve only the default. The `SUMMARY`
+   lists those that had a live experiment under `renamed instances with a live experiment`; the map file has every one.
 
 ### The day
 
