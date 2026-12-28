@@ -18,14 +18,15 @@ another way. How to use it (options, timeouts, permissions, compatible stores) i
 ```text
 Figure — the four files (measured from the import statements)
 
- index.ts ──► s3-adapter.ts   s3(): read, write, list; checkOptions, newClient, readBounded
-    │              │    ▲
-    │              ▼    │ checkOptions, newClient, readBounded
-    │         failure.ts ◄── s3-reader.ts ◄── index.ts    s3Reader(): list, read
-    │
-    └──► s3() and s3Reader() are all the package exports
+ index.ts ──┬──► s3-adapter.ts ─────────────────────────┐
+            │         ▲  s3(): read, write, list        │
+            │         │ checkOptions, newClient,        ▼
+            │         │ readBounded                 failure.ts
+            └──► s3-reader.ts ──────────────────────────┘
+                    s3Reader(): list, read
 
- s3-adapter.ts, s3-reader.ts ──► @aws-sdk/client-s3        all three of the others ──► openchameleon/adapter-kit
+ index.ts exports s3() and s3Reader() and nothing else runs from it
+ s3-adapter.ts, s3-reader.ts ──► @aws-sdk/client-s3        all but index.ts ──► openchameleon/adapter-kit
 ```
 
 | File            | What it does                                                                                                   |
@@ -59,7 +60,8 @@ document nor the probe file, or a read with a `maxBytes` that is not a positive 
 
 **Thrown.** Only when `s3()` or `s3Reader()` is called with options that cannot work, a `TypeError`: an empty or missing
 `bucket`; an empty `region`, `endpoint` or `expectedBucketOwner`; `client` together with `region` or `endpoint`. The
-program fails where it builds the adapter. No method throws for a string key; a key that is not a string, from plain JavaScript, rejects with a `TypeError`.
+program fails where it builds the adapter. No method throws for a string key; a key that is not a string, from plain
+JavaScript, makes the adapter's `read` and `write` reject with a `TypeError`.
 
 **Returned.** Every method answers `{ ok: false, kind }`. `failureKindOf`, in the order it tests:
 
