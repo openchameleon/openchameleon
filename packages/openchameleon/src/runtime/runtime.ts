@@ -1,5 +1,6 @@
 import { StartupError, ValidationError } from '../core/errors.js'
-import { checkedMaxDocumentBytes } from '../core/document.js'
+import { checkedLimits } from '../core/document.js'
+import type { DocumentLimits } from '../core/document.js'
 import type { StartupErrorCode } from '../core/errors.js'
 import { freezeJson } from '../core/json.js'
 import type { JsonValue } from '../core/json.js'
@@ -303,7 +304,7 @@ export class Runtime implements Chameleon {
   readonly #reporter: Reporter
   readonly #options: CreateOptions
   readonly #intervalMs: number
-  readonly #maxDocumentBytes: number
+  readonly #limits: DocumentLimits
   readonly #instances = new Map<string, RuntimeInstance<unknown>>()
   readonly #staleness: Staleness
   readonly #exposure: Expose | undefined
@@ -328,7 +329,7 @@ export class Runtime implements Chameleon {
     this.#clock = deps.clock ?? systemClock
     this.#random = deps.random ?? Math.random
     this.#intervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS
-    this.#maxDocumentBytes = checkedMaxDocumentBytes(options.maxDocumentBytes)
+    this.#limits = checkedLimits(options)
     this.#reporter = new Reporter({
       logger: options.logger ?? consoleLogger,
       hooks: options,
@@ -360,7 +361,7 @@ export class Runtime implements Chameleon {
         `refreshIntervalMs must be at most ${MAX_REFRESH_INTERVAL_MS} ms (about 8 days): the pass deadline is three intervals and a timer holds at most 2^31 - 1 ms`,
       )
     }
-    checkedMaxDocumentBytes(options.maxDocumentBytes)
+    checkedLimits(options)
     const { startup } = options
     if (startup !== undefined && startup !== 'fail-fast' && startup !== 'serve-defaults') {
       throw new RangeError("startup must be 'fail-fast' or 'serve-defaults'")
@@ -443,7 +444,7 @@ export class Runtime implements Chameleon {
     const current = this.#snapshot.entries
     let listed
     try {
-      listed = await this.#adapter.list('', { maxBytes: this.#maxDocumentBytes })
+      listed = await this.#adapter.list('', { maxBytes: this.#limits.maxDocumentBytes })
     } catch (cause) {
       return { ok: false, failure: 'failed', cause }
     }
@@ -479,7 +480,7 @@ export class Runtime implements Chameleon {
       READ_CONCURRENCY,
       async (name) => {
         const known = current.get(name)?.version
-        results.set(name, await loadDocument(this.#adapter, name, known, this.#maxDocumentBytes))
+        results.set(name, await loadDocument(this.#adapter, name, known, this.#limits))
       },
       () => progress.aborted,
     )
@@ -691,7 +692,7 @@ export class Runtime implements Chameleon {
           check: loaded.problem.rule,
           ...(loaded.problem.rule === 'size'
             ? {
-                maxDocumentBytes: this.#maxDocumentBytes,
+                maxDocumentBytes: this.#limits.maxDocumentBytes,
                 ...(loaded.sizeBytes === undefined ? {} : { sizeBytes: loaded.sizeBytes }),
               }
             : {}),
@@ -818,7 +819,7 @@ export class Runtime implements Chameleon {
     return {
       name,
       adapter: this.#adapter,
-      maxDocumentBytes: this.#maxDocumentBytes,
+      limits: this.#limits,
       clock: this.#clock,
       ...(check === undefined ? {} : { check }),
       readOrder: () => ++this.#readOrder,

@@ -103,11 +103,20 @@ proportion and delays a change by as much.
 | Limit                                         | Value                       | When it is passed                                                       |
 | --------------------------------------------- | --------------------------- | ----------------------------------------------------------------------- |
 | one document                                  | 1,048,576 bytes (an option) | the document is refused                                                 |
-| payload values across the locales of one file | 500,000                     | the document is refused; archived experiments do not count              |
+| payload values across the locales of one file | 500,000 (an option)         | the document is refused; archived experiments do not count              |
 | an id                                         | 256 UTF-8 bytes             | the default is served and `INVALID_ID` is logged                        |
 | a locale string                               | 35 characters               | requested: the arm's base payload is served; stored or written: refused |
 | live experiments                              | one per instance            | activating another is refused                                           |
 | document reads at once, per server            | 8                           | the rest wait                                                           |
+
+The two options are `maxDocumentBytes` and `maxLocaleValues`. A payload value is an object member or an
+array element of an arm's payload, at any depth; each counts once for every locale overlay of that arm
+that has keys. Give every server and tool on one store the same values. The `openchameleon` command uses
+the defaults. So once an application raises `maxLocaleValues` and a document grows past 500,000, the
+command can no longer read that instance, and a change such as `deactivate` has to be made from code.
+
+Measured on an Apple M3 Pro: one file with 5 arms, 60 languages and 1,600 values per arm, 480,000 in all,
+loads in about 80 ms and keeps about 22 MB per server.
 
 A refused document leaves a server that holds an earlier copy serving that copy. The
 [runtime README](../packages/openchameleon/src/runtime/README.md) says what each case logs.

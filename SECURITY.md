@@ -49,10 +49,11 @@ These are the guarantees the code makes, each of which a report can show to be f
 code; the tests named there hold them):
 
 - **Stored bytes are untrusted.** A document read from storage is parsed safely: it is capped in size
-  (`maxDocumentBytes`, 1 MiB by default), must be UTF-8 JSON, and must satisfy every rule of the document format before any of
-  it is used. The names `__proto__`, `constructor` and `prototype` are refused at any depth, so a stored document cannot
-  pollute a prototype. A document that breaks a rule is refused and never served. A way for stored bytes to crash the
-  process, exhaust memory beyond the cap, run code or change what other documents serve is a vulnerability.
+  (`maxDocumentBytes`, 1 MiB by default) and in payload values across its locales (`maxLocaleValues`, 500,000 by
+  default), must be UTF-8 JSON, and must satisfy every rule of the document format before any of it is used. The names
+  `__proto__`, `constructor` and `prototype` are refused at any depth, so a stored document cannot pollute a
+  prototype. A document that breaks a rule is refused and never served. A way for stored bytes to crash the process,
+  exhaust memory beyond the cap, run code or change what other documents serve is a vulnerability.
 - **Ids and payloads are never logged.** Log lines, `onError` payloads and alert events carry names, codes and counts, not
   the id of a user, not a payload and not a locale. The one event that carries an id is the exposure event, by design: it
   goes to your `onExposure` function and nowhere else, and it never carries a payload or a locale. A path that writes an id

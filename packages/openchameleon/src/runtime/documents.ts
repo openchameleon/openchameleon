@@ -1,5 +1,5 @@
 import { parseDocument } from '../core/document.js'
-import type { DocumentProblem, StoredDocument } from '../core/document.js'
+import type { DocumentLimits, DocumentProblem, StoredDocument } from '../core/document.js'
 import { viewOf } from '../core/lifecycle.js'
 import { configVersion } from '../storage/config-version.js'
 import { instanceKey } from '../storage/instance-keys.js'
@@ -68,20 +68,20 @@ export async function readDocument(
   adapter: IStorageAdapter,
   name: string,
   known: string | undefined,
-  maxDocumentBytes: number,
+  limits: DocumentLimits,
 ): Promise<Fetched> {
   const key = instanceKey(name) as string
   let result
   try {
     result = await adapter.read(key, {
-      maxBytes: maxDocumentBytes,
+      maxBytes: limits.maxDocumentBytes,
       ...(known === undefined ? {} : { ifNoneMatch: known }),
     })
   } catch (cause) {
     return { kind: 'failed', failure: 'failed', cause }
   }
   try {
-    return interpret(result, maxDocumentBytes)
+    return interpret(result, limits)
   } catch (cause) {
     return { kind: 'failed', failure: 'failed', cause }
   }
@@ -95,9 +95,9 @@ export async function loadDocument(
   adapter: IStorageAdapter,
   name: string,
   known: string | undefined,
-  maxDocumentBytes: number,
+  limits: DocumentLimits,
 ): Promise<Loaded> {
-  const fetched = await readDocument(adapter, name, known, maxDocumentBytes)
+  const fetched = await readDocument(adapter, name, known, limits)
   if (fetched.kind !== 'found') return fetched
   try {
     return { kind: 'ok', entry: entryOf(name, fetched.document, fetched.version, fetched.bytes) }
@@ -107,7 +107,7 @@ export async function loadDocument(
 }
 
 /** Turn an answered read into a `Fetched`; throws when the answer is not a `ReadResult`. */
-function interpret(result: ReadResult, maxDocumentBytes: number): Fetched {
+function interpret(result: ReadResult, limits: DocumentLimits): Fetched {
   if (!result.ok) {
     switch (result.kind) {
       case 'notFound':
@@ -118,7 +118,7 @@ function interpret(result: ReadResult, maxDocumentBytes: number): Fetched {
           problem: {
             rule: 'size',
             path: '',
-            message: `the document is over the limit of ${maxDocumentBytes} bytes`,
+            message: `the document is over the limit of ${limits.maxDocumentBytes} bytes`,
           },
         }
       default:
@@ -126,7 +126,7 @@ function interpret(result: ReadResult, maxDocumentBytes: number): Fetched {
     }
   }
   if (result.status === 'unchanged') return { kind: 'unchanged' }
-  const parsed = parseDocument(result.bytes, { maxDocumentBytes })
+  const parsed = parseDocument(result.bytes, limits)
   if (!parsed.ok) {
     return {
       kind: 'refused',

@@ -1,6 +1,11 @@
 import { randomInt } from 'node:crypto'
-import type { StoredArm, StoredDocument, StoredExperiment } from '../core/document.js'
-import { serializeDocument, checkedMaxDocumentBytes } from '../core/document.js'
+import type {
+  DocumentLimits,
+  StoredArm,
+  StoredDocument,
+  StoredExperiment,
+} from '../core/document.js'
+import { serializeDocument, checkedLimits } from '../core/document.js'
 import { ConflictError, StartupError, StorageError, ValidationError } from '../core/errors.js'
 import type { StartupErrorCode } from '../core/errors.js'
 import type { JsonValue } from '../core/json.js'
@@ -51,7 +56,7 @@ export interface StoredCopy {
 export interface ManagementContext {
   readonly name: string
   readonly adapter: IStorageAdapter
-  readonly maxDocumentBytes: number
+  readonly limits: DocumentLimits
   /** The time of a change; only `now` is used, so no timer is ever started. */
   readonly clock?: Pick<Clock, 'now'>
   /** Draws an experiment's seed: a whole number from 0 to 4,294,967,295. */
@@ -140,6 +145,7 @@ export class Management<T> implements ManagementHandle<T> {
           splits,
         },
         meta,
+        this.#context.limits,
       )
       this.#checkPayloads(find(made, name), [control, ...variations])
       return made
@@ -166,6 +172,7 @@ export class Management<T> implements ManagementHandle<T> {
           ...(changes.splits === undefined ? {} : { splits: changes.splits }),
         },
         meta,
+        this.#context.limits,
       )
       const written = [
         ...(changes.control === undefined ? [] : [changes.control]),
@@ -192,7 +199,7 @@ export class Management<T> implements ManagementHandle<T> {
   ): Promise<Swapped<T>> {
     const names = { from: nameOf(from), to: nameOf(to) }
     const changed = await this.#change(options, (document, meta) =>
-      swapExperiment(document, names.from, names.to, meta),
+      swapExperiment(document, names.from, names.to, meta, this.#context.limits),
     )
     return { from: this.#resultOf(changed, names.from), to: this.#resultOf(changed, names.to) }
   }
@@ -209,7 +216,7 @@ export class Management<T> implements ManagementHandle<T> {
     const name = nameOf(ref)
     let removed: Experiment<T> | undefined
     await this.#change(options, (document) => {
-      const made = deleteExperiment(document, name)
+      const made = deleteExperiment(document, name, this.#context.limits)
       removed = this.#resultOf(document, name)
       return made
     })
@@ -246,10 +253,17 @@ export class Management<T> implements ManagementHandle<T> {
   async #simple(
     ref: ExperimentRef,
     options: WriteOptions | undefined,
-    change: (document: StoredDocument, name: string, meta: ChangeMeta) => StoredDocument,
+    change: (
+      document: StoredDocument,
+      name: string,
+      meta: ChangeMeta,
+      limits: DocumentLimits,
+    ) => StoredDocument,
   ): Promise<Experiment<T>> {
     const name = nameOf(ref)
-    const changed = await this.#change(options, (document, meta) => change(document, name, meta))
+    const changed = await this.#change(options, (document, meta) =>
+      change(document, name, meta, this.#context.limits),
+    )
     return this.#resultOf(changed, name)
   }
 
@@ -283,8 +297,8 @@ export class Management<T> implements ManagementHandle<T> {
     readonly version?: string
     readonly order: number
   }> {
-    const { adapter, maxDocumentBytes, observed, readOrder } = this.#context
-    const read = await readDocument(adapter, this.name, undefined, maxDocumentBytes)
+    const { adapter, limits, observed, readOrder } = this.#context
+    const read = await readDocument(adapter, this.name, undefined, limits)
     const order = readOrder()
     switch (read.kind) {
       case 'found':
@@ -297,7 +311,12 @@ export class Management<T> implements ManagementHandle<T> {
           // Every call reads first, so deleting cannot help: only a higher limit lets calls through.
           throw new ValidationError(
             'DOCUMENT_TOO_LARGE',
-            `the stored document is already over the limit of ${maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes in code (the openchameleon command is capped at 1 MiB)`,
+            `the stored document is already over the limit of ${limits.maxDocumentBytes} bytes, so no call can read it: raise maxDocumentBytes in code (the openchameleon command is capped at 1 MiB)`,
+          )
+        }
+        if (read.problem.rule === 'mergedSize') {
+          throw storageFailed(
+            `the stored document is already over the limit, so no call can read it: ${read.problem.message}`,
           )
         }
         throw storageFailed(
@@ -322,7 +341,7 @@ export class Management<T> implements ManagementHandle<T> {
     options: WriteOptions | undefined,
     apply: (document: StoredDocument, meta: ChangeMeta) => StoredDocument,
   ): Promise<StoredDocument> {
-    const { adapter, maxDocumentBytes, observed, clock = systemClock } = this.#context
+    const { adapter, limits, observed, clock = systemClock } = this.#context
     if (!adapter.capabilities.conditionalWrites) {
       throw new StorageError(
         'CONDITIONAL_WRITES_UNSUPPORTED',
@@ -349,7 +368,7 @@ export class Management<T> implements ManagementHandle<T> {
     }
     let bytes
     try {
-      bytes = serializeDocument(next, { maxDocumentBytes })
+      bytes = serializeDocument(next, limits)
     } catch (cause) {
       throw stale ? staleVersion() : cause
     }
@@ -372,7 +391,7 @@ export class Management<T> implements ManagementHandle<T> {
         case 'tooLarge':
           throw new ValidationError(
             'DOCUMENT_TOO_LARGE',
-            `the store refused the document as too large, though it is within maxDocumentBytes (${maxDocumentBytes} bytes): the store's own limit is lower (or that of a proxy in front of it). Delete archived experiments to make it smaller, or raise the store's limit and keep maxDocumentBytes no higher than it`,
+            `the store refused the document as too large, though it is within maxDocumentBytes (${limits.maxDocumentBytes} bytes): the store's own limit is lower (or that of a proxy in front of it). Delete archived experiments to make it smaller, or raise the store's limit and keep maxDocumentBytes no higher than it`,
           )
         default:
           throw storageFailed(`the store could not be written (${result.kind})`)
@@ -402,9 +421,9 @@ export async function openManagement(
     throw new TypeError('manage needs a storage adapter')
   }
   assertValidName(name, 'instance')
-  const maxDocumentBytes = checkedMaxDocumentBytes(options.maxDocumentBytes)
+  const limits = checkedLimits(options)
   const adapter = options.storage
-  const first = await readDocument(adapter, name, undefined, maxDocumentBytes)
+  const first = await readDocument(adapter, name, undefined, limits)
   let held: readonly HeldExperiment[] = []
   let readOrder = 0
   let wroteOrder = 0
@@ -438,7 +457,7 @@ export async function openManagement(
   return new Management<JsonValue>({
     name,
     adapter,
-    maxDocumentBytes,
+    limits,
     ...(deps.clock === undefined ? {} : { clock: deps.clock }),
     ...(deps.seed === undefined ? {} : { seed: deps.seed }),
     held: () => held,

@@ -5,7 +5,14 @@ import type { ErrorCode, ChameleonError } from '@/core/errors.js'
 import { openManagement } from '@/runtime/management.js'
 import type { ManagementHandle } from '@/runtime/types.js'
 import { storageFailure } from '@/storage/adapter-kit.js'
-import { arm, bytesOf, doc, startHarness, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
+import {
+  arm,
+  bytesOf,
+  doc,
+  startHarness,
+  translatedBytes,
+  OLD_FORMAT_ADVICE,
+} from '../helpers/runtime-kit.js'
 import type { Harness } from '../helpers/runtime-kit.js'
 import { control, DEFAULT, slideshow, storedText } from '../helpers/management-kit.js'
 
@@ -658,5 +665,63 @@ describe('a name given on its own where { name } is expected', () => {
       )
     }
     expect(h.adapter.calls.reads).toEqual([])
+  })
+})
+
+describe('maxLocaleValues holds for every management write', () => {
+  const ref = { name: 'paywall-2026' }
+
+  it('a raised limit lets every call change a document over 500,000 values', async () => {
+    const h = await startHarness(async (a) => a.put('paywall', translatedBytes(1000, 251)), {
+      maxLocaleValues: 502_000,
+    })
+    const second = { name: 'second' }
+    const calls = admin(h)
+    await calls.createExperiment(second, control, [slideshow], [50, 50])
+    await calls.updateExperiment(ref, { label: 'translated' })
+    await calls.activateExperiment(second)
+    await calls.swapExperiment(second, ref)
+    await calls.deactivateExperiment(ref)
+    await calls.archiveExperiment(second)
+    await calls.unarchiveExperiment(second)
+    await calls.archiveExperiment(second)
+    await calls.deleteExperiment(second)
+    await expect(calls.readExperiments()).resolves.toMatchObject({
+      experiments: [{ name: 'paywall-2026', label: 'translated' }],
+    })
+  })
+
+  it('refuses a write over the set limit before anything is written', async () => {
+    const h = await startHarness(undefined, { maxLocaleValues: 1 })
+    const locales = { es: { layout: 'clásico' } }
+    const error = await refused(
+      h,
+      () =>
+        admin(h).createExperiment(
+          ref,
+          { ...control, locales },
+          [{ ...slideshow, locales }],
+          [50, 50],
+        ),
+      'DOCUMENT_TOO_LARGE',
+      ValidationError,
+    )
+    expect(error.message).toContain('over the limit of 1:')
+    expect(error.message).toContain('archive old experiments, or raise maxLocaleValues')
+  })
+
+  it('a stored document already over the limit refuses every call, and the message offers only a higher limit', async () => {
+    const h = await startHarness(undefined, { maxLocaleValues: 59 })
+    await h.adapter.put('paywall', translatedBytes(10, 3))
+    for (const call of [
+      () => admin(h).archiveExperiment(ref),
+      () => admin(h).updateExperiment(ref, { label: 'x' }),
+      () => admin(h).readExperiments(),
+    ]) {
+      const error = await refused(h, call, 'STORAGE_FAILED', StorageError)
+      expect(error.message).toContain('already over the limit, so no call can read it')
+      expect(error.message).toContain('raise maxLocaleValues in code on every server and tool')
+      expect(error.message).not.toMatch(/archive|fewer locales/)
+    }
   })
 })

@@ -12,6 +12,7 @@ import {
   doc,
   FakeClock,
   startHarness,
+  translatedBytes,
 } from '../helpers/runtime-kit.js'
 import type { ControlledAdapter, Fault, Harness } from '../helpers/runtime-kit.js'
 
@@ -473,5 +474,18 @@ describe('a store that fails and recovers, in any order', () => {
       }),
       { seed: 20261201, numRuns: 300 },
     )
+  })
+})
+
+describe('serve-defaults with a document over maxLocaleValues', () => {
+  it('resolves and serves the default, as for any refused document', async () => {
+    const h = await startHarness(async (a) => a.put('paywall', translatedBytes(10, 3, 'live')), {
+      ...SERVE_DEFAULTS,
+      maxLocaleValues: 59,
+    })
+    expect(h.chameleon.getAllInstances()).toEqual([])
+    const paywall = h.chameleon.getInstance('paywall', { default: DEFAULT })
+    expect(paywall.getVariation('u1').variation).toBeNull()
+    expect(h.lines('DOCUMENT_REFUSED').map((line) => line.fields.check)).toEqual(['mergedSize'])
   })
 })

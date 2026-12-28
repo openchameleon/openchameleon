@@ -70,17 +70,18 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 `OpenChameleon.create(options)` takes a `CreateOptions`. A missing `storage` is a `TypeError`, and an out-of-range number or
 `startup` value is a `RangeError`; `create` is asynchronous, so both arrive as a rejection.
 
-| Option              | Type                                | Default           | What it does                                                                                                                                       |
-| ------------------- | ----------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`           | `IStorageAdapter`                   | required          | where the documents live: `file({ dir })`, `s3(...)` or your own adapter                                                                           |
-| `onExposure`        | `(event: ExposureEvent) => unknown` | none              | called when a user is put in a variation and shown it; without it a `EXPOSURES_NOT_RECORDED` warning is logged at startup                          |
-| `logger`            | `Logger`                            | the console       | an object with `info`, `warn` and `error` methods, each called with a message and one fields object                                                |
-| `refreshIntervalMs` | `number`                            | `30000`           | how often the store is re-read, in milliseconds; a positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError` |
-| `maxDocumentBytes`  | `number`                            | `1048576` (1 MiB) | the largest document read or written, in bytes; a positive integer, or `create` rejects with a `RangeError`                                        |
-| `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store or a document cannot be read at startup: reject, or resolve and serve what it could read                         |
-| `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once, at the first listing that answers                                                                                               |
-| `onRefresh`         | `(info: RefreshInfo) => unknown`    | none              | hook: called after each later refresh that read what it had to, with what changed or went; not for a failed read or an emptied store               |
-| `onError`           | `(info: ErrorInfo) => unknown`      | none              | hook: called for a `warn` or `error` line the library logs, except as [Log codes](#log-codes) says                                                 |
+| Option              | Type                                | Default           | What it does                                                                                                                                                                  |
+| ------------------- | ----------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`           | `IStorageAdapter`                   | required          | where the documents live: `file({ dir })`, `s3(...)` or your own adapter                                                                                                      |
+| `onExposure`        | `(event: ExposureEvent) => unknown` | none              | called when a user is put in a variation and shown it; without it a `EXPOSURES_NOT_RECORDED` warning is logged at startup                                                     |
+| `logger`            | `Logger`                            | the console       | an object with `info`, `warn` and `error` methods, each called with a message and one fields object                                                                           |
+| `refreshIntervalMs` | `number`                            | `30000`           | how often the store is re-read, in milliseconds; a positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`                            |
+| `maxDocumentBytes`  | `number`                            | `1048576` (1 MiB) | the largest document read or written, in bytes; a positive integer, or `create` rejects with a `RangeError`                                                                   |
+| `maxLocaleValues`   | `number`                            | `500000`          | the most payload values one document may hold across its locales; a positive integer, or `create` rejects with a `RangeError`; the same on every server and tool of one store |
+| `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store or a document cannot be read at startup: reject, or resolve and serve what it could read                                                    |
+| `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once, at the first listing that answers                                                                                                                          |
+| `onRefresh`         | `(info: RefreshInfo) => unknown`    | none              | hook: called after each later refresh that read what it had to, with what changed or went; not for a failed read or an emptied store                                          |
+| `onError`           | `(info: ErrorInfo) => unknown`      | none              | hook: called for a `warn` or `error` line the library logs, except as [Log codes](#log-codes) says                                                                            |
 
 Detail: [Start the library](../packages/openchameleon/README.md#start-the-library-openchameleoncreate) and
 [Start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down).
@@ -89,10 +90,11 @@ Detail: [Start the library](../packages/openchameleon/README.md#start-the-librar
 
 `OpenChameleon.manage(name, options)` takes a `ManageOptions`.
 
-| Option             | Type              | Default           | What it does                                   |
-| ------------------ | ----------------- | ----------------- | ---------------------------------------------- |
-| `storage`          | `IStorageAdapter` | required          | where the documents live                       |
-| `maxDocumentBytes` | `number`          | `1048576` (1 MiB) | the largest document read or written, in bytes |
+| Option             | Type              | Default           | What it does                                                     |
+| ------------------ | ----------------- | ----------------- | ---------------------------------------------------------------- |
+| `storage`          | `IStorageAdapter` | required          | where the documents live                                         |
+| `maxDocumentBytes` | `number`          | `1048576` (1 MiB) | the largest document read or written, in bytes                   |
+| `maxLocaleValues`  | `number`          | `500000`          | the most payload values one document may hold across its locales |
 
 ### The `Chameleon` calls
 
@@ -478,32 +480,32 @@ The `check` field of `DOCUMENT_REFUSED` is the rule the document broke: `size`, 
 Every error the library raises is a `ChameleonError` with one of these stable codes. Detail:
 [Errors](../packages/openchameleon/README.md#errors).
 
-| Code                             | Class             | Raised when                                                                                                                              |
-| -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                                    |
-| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                                    |
-| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                  |
-| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                                     |
-| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                                  |
-| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                              |
-| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass 500,000 payload values across locales, or the store refuses it |
-| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                             |
-| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                 |
-| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                             |
-| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                           |
-| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                           |
-| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                       |
-| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                                |
-| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                        |
-| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                           |
-| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                                 |
-| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                                  |
-| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named         |
-| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                               |
-| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                               |
-| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                              |
+| Code                             | Class             | Raised when                                                                                                                                        |
+| -------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                                              |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                                              |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                            |
+| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                                               |
+| `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                                            |
+| `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                                        |
+| `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass `maxLocaleValues` payload values across locales, or the store refuses it |
+| `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                                       |
+| `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                           |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                                       |
+| `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                                     |
+| `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                                     |
+| `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                                 |
+| `LIVE_CHANGE_REFUSED`            | `ValidationError` | a change to the splits or arm names of an experiment that is or was live, or was made with `continueFrom`                                          |
+| `EXPERIMENT_IS_LIVE`             | `ValidationError` | an archive of the live experiment                                                                                                                  |
+| `NOT_ARCHIVED`                   | `ValidationError` | a delete of an experiment that is not archived                                                                                                     |
+| `CONTINUE_FROM_MISMATCH`         | `ValidationError` | `continueFrom` with another unit, arm names or order than the earlier experiment, or with `splits` given                                           |
+| `LOCALES_INCOMPLETE`             | `ValidationError` | the arms of an experiment do not cover the same locales                                                                                            |
+| `CONFLICT`                       | `ConflictError`   | another write landed since this call read the document, or the stored document is no longer the `expectedVersion` the call named                   |
+| `NOT_FOUND`                      | `NotFoundError`   | there is no experiment with that name, or no `continueFrom` or swap target                                                                         |
+| `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                                         |
+| `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                                        |
 
-Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes` or `startup` out of range is a
+Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes`, `maxLocaleValues` or `startup` out of range is a
 `RangeError`, a management call given a name on its own where `{ name }` is expected is a `TypeError`, and `s3()` and `s3Reader()` throw a `TypeError` for options that cannot work.
 
 ## Environment variables
