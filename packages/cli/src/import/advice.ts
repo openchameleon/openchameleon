@@ -21,14 +21,24 @@ const REMEDIES: Readonly<Record<string, string>> = {
   ARCHIVE_UNREADABLE: `repair archive.json ${COPY}, or remove it from the copy to go on without its archived experiments`,
   EXPERIMENT_UNREADABLE: `repair the record ${COPY}`,
   DUPLICATE_RECORD: `keep the record you want ${COPY} (if you take out the archived copy, drop any skip flag you gave for this pair: the same flag then means the live record)`,
-  DOCUMENT_TOO_LARGE: `make room ${COPY}: take out experiments nobody is in, or use fewer locales or smaller payloads`,
+  DOCUMENT_TOO_LARGE: `make room ${COPY} (take out experiments nobody is in, or use fewer locales or smaller payloads), and if --apply already wrote this instance, use a new empty prefix`,
   SEED_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   SPLITS_NOT_CARRIED: 'stop the experiment in the old library and start a new one',
   NO_DEFAULT: 'add the instance to the --defaults file',
-  EXPERIMENT_EXISTS:
-    'import into a new empty prefix, or replace that experiment in the new store as its reason says, and run again',
+  NAME_SHARED: 'import into a new empty prefix',
+  NO_ROOM:
+    'import into a new empty prefix: what the new store holds stays there, so taking experiments out of the copy makes no room',
+  EXPERIMENT_EXISTS: 'import into a new empty prefix, or do what its reason says, and run again',
   PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}`,
   LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}`,
+}
+
+/**
+ * The remedies that differ for a live experiment. It is counted before any other, so taking others
+ * out cannot make room for it.
+ */
+const LIVE_REMEDIES: Readonly<Record<string, string>> = {
+  DOCUMENT_TOO_LARGE: `use fewer locales or smaller payloads in that experiment, ${COPY}`,
 }
 
 /** The remedies that differ for an experiment that is not live. */
@@ -45,15 +55,23 @@ const remedyOf = (code: string, instance: string): string =>
 /** What to do about a live experiment that cannot be carried. */
 export function actionOf(code: string, instance: string, facts: OfferFacts): string {
   const offer = skipOffer(facts, instance)
-  if (code === 'ASSIGNMENT_DIFFERS' || code === 'LIVE_NOT_PROVEN') return BUG(offer)
+  if (code === 'ASSIGNMENT_DIFFERS') return BUG(offer)
+  if (code === 'LIVE_NOT_PROVEN') {
+    return `if the old store was edited during this run, freeze edits and run again; otherwise ${BUG(offer)}`
+  }
   if (code === 'INSTANCE_MISSING') {
     return `if the application no longer uses this instance, or it is not one at all, leave it out with ${offer}; if it does, the copy is incomplete: copy the whole old bucket again, onto a disk that keeps upper and lower case`
   }
   const theirs = facts.theirs.get(instance)
+  if (code === 'ANOTHER_EXPERIMENT_LIVE' && theirs?.shared === true) {
+    return `'${theirs.experiment}' in '${theirs.instance}' is under a name more than one old name can take, so it may be another one's, and correct: leave it as it is and import into a new empty prefix, or leave the instance as the new store has it with ${offer}`
+  }
+  if (code === 'OLD_STORE_CHANGED') return 'freeze edits in the old store and run the import again'
   if (code === 'ANOTHER_EXPERIMENT_LIVE' && theirs !== undefined) {
     return `deactivate it in the new store (openchameleon deactivate ${theirs.instance} ${theirs.experiment}) if the old store is right, or import into a new empty prefix, or leave the instance as the new store has it with ${offer}`
   }
-  return `${remedyOf(code, instance)}, or leave the instance out on purpose with ${offer}`
+  const remedy = LIVE_REMEDIES[code] ?? remedyOf(code, instance)
+  return `${remedy}, or leave the instance out on purpose with ${offer}`
 }
 
 /** What to do about something left out that nothing serves: an instance, or one record of it. */

@@ -17,7 +17,7 @@ import { sourceOfBucket } from '../import/s3-source.js'
 import { servedLeft, skipsOf } from '../import/skips.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
 import { checkIds, type Check } from '../import/verify.js'
-import { checkWritten, writeAll } from '../import/write.js'
+import { checkWritten, failureOfError, writeAll, type WriteFailure } from '../import/write.js'
 import { safe } from '../text.js'
 import type { Command, Context, Result } from './command.js'
 
@@ -115,7 +115,7 @@ async function doImport(
 
   const { source, described } = openSource(context)
   const old = await readOldStore(source)
-  const expected = await readOldLive(source)
+  const { expected, idle } = await readOldLive(source)
   const ownValidate = new Set(flags.customValidate ?? [])
   const folders = new Set([
     ...old.instances.map((entry) => entry.old.folder),
@@ -168,8 +168,15 @@ async function doImport(
     blocked: run.blockers.length > 0 || check?.differs === true,
     failure: run.failure,
   })
+  let checkFailed: WriteFailure | undefined
   if (wrote && failure === undefined && idsFile !== undefined) {
-    check = await checkWritten(planning.target, live, idsFile)
+    try {
+      check = await checkWritten(planning.target, live, idsFile)
+    } catch (error) {
+      // What was written is written: the report and the map must still reach the operator.
+      check = undefined
+      checkFailed = failureOfError(error)
+    }
   }
 
   // A blocked experiment is not compared: what it would differ by is not known to be what runs.
@@ -201,11 +208,13 @@ async function doImport(
         : [],
     ),
     ...(check === undefined ? {} : { check: { ...check, notCompared } }),
+    ...(checkFailed === undefined ? {} : { checkFailed: checkFailed.reason }),
     notes,
     totals: totalsOf(instances),
   } as const
   const judged = exitCodeOf(facts, failure, unread.length)
-  const exitCode = mapFailed && judged === EXIT.ok ? EXIT.refused : judged
+  const late = checkFailed?.exitCode ?? (mapFailed ? EXIT.refused : EXIT.ok)
+  const exitCode = judged === EXIT.ok ? late : judged
   const report: Report = {
     ...facts,
     summary: summaryOf(facts, {
@@ -228,6 +237,7 @@ async function doImport(
       ),
       unread: unread.map(({ path, kind }) => ({ path, kind, do: unreadAction(path, names) })),
       mapFailed,
+      idle: idle.filter((folder) => !skip.has(folder)),
       doFor: (code, instance, one) =>
         leftOutAction(
           code,
