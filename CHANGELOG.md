@@ -64,6 +64,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
 - `CONFIG_STALE` no longer promises a last good copy to a server that has none, and `ready` no longer turns true because this process wrote a document while the first listing was read.
 - `update` with a file that only reorders object keys changes nothing. A refused `OPENCHAMELEON_OPERATOR` is named in the error, and `validate` explains an empty `variations` under `continueFrom` (`CONTINUE_FROM_MISMATCH`).
+- The file adapter no longer fails a read, or skips a document for one refresh, when several processes replace that document a few times in a row: it now tries 51 times, not 6.
 - The file and S3 adapters answer `failed` for a key that is not a string, and on Windows the file adapter answers `conflict` when it cannot move a stale lock.
 
 ### Security

@@ -452,7 +452,7 @@ Listings ignore it, and the next write to the same key removes it once it is old
   bounds its read the same way. On every platform the opened file's inode is compared with a fresh
   `lstat` of the path, and its device too except on Windows, where some Node versions report a wrong
   one for a path, so a file swapped for a link or a folder after the first `lstat` is never read. A
-  file replaced by a write in between (the adapter writes by rename) is opened again up to 5 times;
+  file replaced by a write in between (the adapter writes by rename) is opened again up to 50 times;
   after that it is refused like a non-regular file (`read` answers `failed`, `list` puts the name in
   `skipped`). The runtime treats a skipped name as absent, so that instance's served copy is dropped
   for one refresh interval and comes back at the next; a `read` that answers `failed` keeps the last
@@ -487,7 +487,7 @@ and a half for a write.
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
   to replace, piece by piece and only if it is a regular file. A management write to a name held by
   a huge stray file therefore reads all of it. `maxBytes` bounds `read` and `list`, not `write`.
-- **A file replaced six times in a row during one read** is refused (see above).
+- **A file replaced 51 times in a row during one read** is refused (see above).
 
 ### What a caller sees
 
