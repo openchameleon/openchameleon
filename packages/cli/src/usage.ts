@@ -25,6 +25,8 @@ export function usageText(commands: readonly Command[]): string {
     '  --operator <name>      the name recorded in the history by commands that change experiments',
     '                         (without it, OPENCHAMELEON_OPERATOR)',
     '  --label <text>         the new label, for update with no file',
+    '  --default <file.json>  validate, create, update, explain: the value your code passes as default,',
+    '                         to check payloads as a server does',
     '  --state <state>        show: only experiments that are live, draft, stopped or archived',
     '  --search <text>        show: only experiments whose name or label contains the text (any case)',
     '  --yes                  skip the confirmation of a change that affects a live experiment or deletes',

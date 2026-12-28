@@ -24,6 +24,26 @@ const IMPORT_ONLY = [
   ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]
 
+/** The commands that check payloads against `--default`. */
+const CHECKS_DEFAULT: ReadonlySet<string> = new Set(['validate', 'create', 'update', 'explain'])
+
+/** `--default` (one instance) and `import`'s `--defaults` (all of them) are named for each other. */
+function checkDefaultFlags(command: string, flags: Flags): void {
+  const checks = CHECKS_DEFAULT.has(command)
+  if (flags.defaults !== undefined && checks) {
+    throw new UsageError(
+      `--defaults is only for import: ${command} takes --default <file.json>, the default of one instance`,
+    )
+  }
+  if (flags.default !== undefined && !checks) {
+    throw new UsageError(
+      command === 'import'
+        ? 'import takes --defaults <file>, one file for every instance, not --default'
+        : '--default is only for validate, create, update and explain',
+    )
+  }
+}
+
 /** The operator the environment names; an empty or blank value counts as not set. */
 function operatorOf(env: Io['env']): string | undefined {
   const named = env?.OPENCHAMELEON_OPERATOR
@@ -75,6 +95,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         throw new UsageError(`--${option} is only for show`)
       }
     }
+    checkDefaultFlags(command.name, flags)
     if (command.name !== 'import') {
       const only = IMPORT_ONLY.find(([flag]) => flags[flag] !== undefined && flags[flag] !== false)
       if (only !== undefined) throw new UsageError(`--${only[1]} is only for import`)

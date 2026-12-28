@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { FAKE_BUCKET, experimentFile, harness, type Harness } from '../helpers/harness.js'
+import {
+  FAKE_BUCKET,
+  experimentFile,
+  harness,
+  type Harness,
+  UNCHECKED,
+} from '../helpers/harness.js'
 import { seedPaywall, stored } from '../helpers/seed.js'
 
 let h: Harness
@@ -13,7 +19,7 @@ afterEach(() => h.cleanup())
 describe('create', () => {
   it('writes a draft from the file, for a person', async () => {
     const out = await h.run('create', 'paywall', 'e.json', '--operator', 'alice')
-    expect(out).toMatchObject({ code: 0, stderr: '' })
+    expect(out).toMatchObject({ code: 0, stderr: UNCHECKED })
     expect(out.stdout).toBe(
       [
         "create 'paywall-2026' in 'paywall': done",

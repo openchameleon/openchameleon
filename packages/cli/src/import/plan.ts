@@ -13,10 +13,9 @@ import { isSuffixedKey, sharedKeys, toKey, type MadeKey } from './keys.js'
 import type { OldLive } from './old-live.js'
 import type { ReadInstance } from './read-old.js'
 import { type Reason, type ReportExperiment, type ReportInstance, type Status } from './report.js'
-import { firstMismatch } from './shape-mismatch.js'
+import { shapeMessage } from '../shape-mismatch.js'
 import { isLeft, servedLeft, type Theirs } from './skips.js'
 import { readExisting } from './target.js'
-import { mergedOver } from './translations.js'
 import { prove, type Checkable } from './verify.js'
 
 /** The library's message names an option the import does not have, for a document over its limit. */
@@ -59,23 +58,14 @@ function experimentOf(
   }
 }
 
-/** The first place a payload, or an overlay merged over it, leaves the default's shape. */
-function shapeMessage(converted: ConvertedExperiment, defaultValue: JsonValue): string | undefined {
-  const arms = [converted.control, ...converted.variations]
-  for (const arm of arms) {
-    const payloads: [string, unknown][] = [['', arm.data]]
-    for (const [tag, overlay] of Object.entries(arm.locales ?? {})) {
-      payloads.push([` locale ${tag}`, mergedOver(arm.data, overlay as JsonValue)])
-    }
-    for (const [locale, payload] of payloads) {
-      // An overlay that changes nothing serves the base, which is looked at once.
-      if (locale !== '' && payload === arm.data) continue
-      const found = firstMismatch(defaultValue, payload)
-      if (found === undefined) continue
-      return `arm '${arm.name}'${locale} does not match the shape of the default: at '${found.path}' the default has ${found.expected} and the payload has ${found.found}. A changed default is also what users see whenever no experiment is live`
-    }
-  }
-  return undefined
+function importMessage(
+  converted: ConvertedExperiment,
+  defaultValue: JsonValue,
+): string | undefined {
+  const message = shapeMessage([converted.control, ...converted.variations], defaultValue)
+  return message === undefined
+    ? undefined
+    : `${message}. A changed default is also what users see whenever no experiment is live`
 }
 
 function applyOutcome(
@@ -113,7 +103,7 @@ function applyOutcome(
     sayable(
       outcome.code,
       outcome.code === 'INVALID_PAYLOAD'
-        ? (shapeMessage(converted, defaultValue) ?? outcome.message)
+        ? (importMessage(converted, defaultValue) ?? outcome.message)
         : outcome.message,
     ),
   )
@@ -420,7 +410,7 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
   )
   const needsValidate =
     !planning.ownValidate.has(folder) &&
-    wanted.some((experiment) => shapeMessage(experiment, defaultValue) !== undefined)
+    wanted.some((experiment) => importMessage(experiment, defaultValue) !== undefined)
   let built
   try {
     built = await buildDocument({

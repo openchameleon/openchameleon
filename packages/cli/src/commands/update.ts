@@ -1,8 +1,9 @@
 import type { ArmInput, Experiment, JsonValue } from 'openchameleon'
+import { readDefault } from '../default-check.js'
 import { UsageError } from '../errors.js'
 import { readUpdateFile, type UpdateFile } from '../experiment-file.js'
 import type { Command } from './command.js'
-import { applyChange, locate, writeResult, type Difference } from './change.js'
+import { applyChange, locate, noteUnchecked, writeResult, type Difference } from './change.js'
 
 type Listed = Experiment<JsonValue>
 
@@ -74,6 +75,14 @@ export const update: Command = {
       )
     }
     const file = path === undefined ? undefined : await readUpdateFile(context.io.cwd, path)
+    const arms = [
+      ...(file?.control === undefined ? [] : [file.control]),
+      ...(file?.variations ?? []),
+    ]
+    if (arms.length === 0 && context.flags.default !== undefined) {
+      throw new UsageError('--default checks payloads, and this change has none')
+    }
+    const defaultValue = await readDefault(context.io.cwd, context.flags.default)
     const { plan, result: experiment } = await applyChange(context, instance, {
       plan: (experiments) => {
         const before = locate(experiments, instance, name)
@@ -99,7 +108,11 @@ export const update: Command = {
           file === undefined ? { label: label as string } : file,
           options,
         ),
+      ...(defaultValue === undefined ? {} : { check: { defaultValue, arms } }),
     })
+    if (defaultValue === undefined && arms.length > 0 && plan.differences.length > 0) {
+      noteUnchecked(context)
+    }
     const written = writeResult('update', instance, plan, { experiment })
     return plan.differences.length === 0
       ? { json: written.json, text: `update '${name}' in '${instance}': nothing to change` }

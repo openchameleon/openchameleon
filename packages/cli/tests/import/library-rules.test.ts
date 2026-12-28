@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { OpenChameleon, type JsonValue, type Logger } from 'openchameleon'
 import { localeOf } from '@/import/locale-tag.js'
-import { firstMismatch } from '@/import/shape-mismatch.js'
+import { firstMismatch } from '@/shape-mismatch.js'
 import { scratchStore } from '@/scratch-store.js'
 
 const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
