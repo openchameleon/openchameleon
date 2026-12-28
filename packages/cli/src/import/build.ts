@@ -187,7 +187,13 @@ async function createAlone(
 ): Promise<Uint8Array> {
   const key = instanceKey(input.instance) as string
   const store = scratchStore()
-  const chameleon = await OpenChameleon.create({ storage: store, logger: SILENT })
+  // Its random seed and first history can be longer than what replaces them, so the size is held to
+  // the limit afterwards, on the experiment as it will be written.
+  const chameleon = await OpenChameleon.create({
+    storage: store,
+    logger: SILENT,
+    maxDocumentBytes: READ_LIMIT,
+  })
   try {
     const instance = chameleon.getInstance<JsonValue>(input.instance, {
       default: input.defaultValue,

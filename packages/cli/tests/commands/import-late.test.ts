@@ -1,4 +1,4 @@
-/** Rare states that once gave a wrong message, a lost report or advice that lost an experiment. */
+/** Rare states: a target near its limits, names that move between runs, an old store edited mid-run. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDocument } from '@/import/build.js'
 import { convertInstance, MOST_DOCUMENT_BYTES } from '@/import/convert.js'
@@ -171,25 +171,43 @@ describe('import: room beside what the target holds', () => {
     expect(again.blockers[0]?.action).toContain('new empty prefix')
   })
 
+  const buildOf = (...experiments: OldExperimentSpec[]) => {
+    const files = oldFiles('p', { hashSeed: 0, experiments })
+    const read = readOldInstance('p', JSON.parse(files['p/index.json'] as string), undefined)
+    return buildDocument({
+      instance: 'p',
+      defaultValue: { title: '' },
+      ownValidate: false,
+      experiments: convertInstance(read, new Date(T.archived).toISOString()).experiments,
+      existing: undefined,
+    })
+  }
+  const sized = (first: number, second: number): OldExperimentSpec =>
+    experiment('B', {
+      control: { name: 'Control', id: 1, data: { title: 'x'.repeat(first) } },
+      variations: [{ name: 'B', id: 2, data: { title: 'y'.repeat(second) } }],
+    })
+
+  it.each([
+    ['exactly the limit', 0, 'ready'],
+    ['one byte over it', 1, 'DOCUMENT_TOO_LARGE'],
+  ])('measures one experiment alone by its old seed: %s', async (_, over, expected) => {
+    const small = (await buildOf(sized(1, 1))).bytes as Uint8Array
+    const { outcomes, bytes } = await buildOf(
+      sized(500_000, MOST_DOCUMENT_BYTES - small.length - 499_998 + over),
+    )
+    expect([...outcomes.values()].map((o) => (o.status === 'skipped' ? o.code : o.status))).toEqual(
+      [expected],
+    )
+    if (over === 0) expect(bytes).toHaveLength(MOST_DOCUMENT_BYTES)
+  })
+
   it.each([
     ['exactly the limit', 0, ['ready', 'ready']],
     ['one byte over it', 1, ['ready', 'DOCUMENT_TOO_LARGE']],
   ])('measures what will be written: %s', async (_, over, expected) => {
-    const build = (first: number, second: number) => {
-      const two = experiment('B', {
-        control: { name: 'Control', id: 1, data: { title: 'x'.repeat(first) } },
-        variations: [{ name: 'B', id: 2, data: { title: 'y'.repeat(second) } }],
-      })
-      const files = oldFiles('p', { hashSeed: 0, experiments: [big('A', 200_000), two] })
-      const read = readOldInstance('p', JSON.parse(files['p/index.json'] as string), undefined)
-      return buildDocument({
-        instance: 'p',
-        defaultValue: { title: '' },
-        ownValidate: false,
-        experiments: convertInstance(read, new Date(T.archived).toISOString()).experiments,
-        existing: undefined,
-      })
-    }
+    const build = (first: number, second: number) =>
+      buildOf(big('A', 200_000), sized(first, second))
     const small = (await build(1, 1)).bytes as Uint8Array
     const { outcomes, bytes } = await build(
       200_000,
@@ -321,6 +339,52 @@ describe('import: a name more than one old name can take', () => {
     const read = await json()
     expect(JSON.stringify(read)).toContain('NAME_SHARED')
     expect(JSON.stringify(read)).not.toContain('delete')
+  })
+})
+
+describe('import: a new name equal to one the import made with a suffix', () => {
+  const live = (name: string): OldInstanceSpec => ({
+    active: `${name}-1`,
+    experiments: [experiment(name, running)],
+  })
+
+  it('an instance: never says to deactivate what is there', async () => {
+    await old({ Shop: live('Test'), 'shop!': live('Other') })
+    expect((await json('--apply')).code).toBe(0)
+    await old({ Shop: live('Test'), 'shop!': live('Other'), 'shop-2': live('Next') })
+    const { blockers } = await json()
+    expect(blockers.map((one) => one.instance)).toContain('shop-2')
+    for (const one of blockers) expect(one.action).not.toContain('deactivate')
+  })
+
+  it('an experiment: never says to delete what is there', async () => {
+    await old({ p: { experiments: [experiment('Test'), experiment('test!')] } })
+    expect((await json('--apply')).code).toBe(0)
+    const added = experiment('test-2', { splits: [1, 99] })
+    await old({ p: { experiments: [experiment('Test'), experiment('test!'), added] } })
+    const read = await json()
+    expect(statuses(read)).toContainEqual(['test-2-1', 'NAME_SHARED'])
+    expect(JSON.stringify(read)).not.toContain('delete')
+  })
+
+  it('a live experiment whose name was cut for the suffix: never says to deactivate', async () => {
+    const long = 'x'.repeat(64)
+    const upper = experiment(long.toUpperCase(), running)
+    await old({ p: { active: `${upper.name}-1`, experiments: [upper, experiment(long)] } })
+    expect((await json('--apply')).code).toBe(0)
+    await old({ p: { active: `${upper.name}-1`, experiments: [upper] } })
+    const { blockers } = await json()
+    expect(blockers.map((one) => one.code)).toContain('ANOTHER_EXPERIMENT_LIVE')
+    for (const one of blockers) expect(one.action).not.toContain('deactivate')
+  })
+
+  it('two ordinary names, one ending in a number: still says to deactivate', async () => {
+    await old({ shop: live('test'), 'shop-2': live('test') })
+    expect((await json('--apply')).code).toBe(0)
+    await old({ shop: live('test'), 'shop-2': live('next') })
+    const { blockers } = await json()
+    expect(blockers.map((one) => one.instance)).toEqual(['shop-2'])
+    expect(blockers[0]?.action).toContain('openchameleon deactivate shop-2 test')
   })
 })
 

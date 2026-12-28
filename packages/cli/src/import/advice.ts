@@ -9,6 +9,7 @@ import {
 } from './skips.js'
 
 const COPY = 'in a copy of the old bucket imported with --from-dir'
+const EDITED = 'if the old store was edited during this run, freeze edits and run again; otherwise'
 const BUG = (offer: string): string =>
   `nothing was written. This is a bug in the import: please report it. ${offer} imports the rest; keep that instance on the old library`
 
@@ -27,9 +28,9 @@ const REMEDIES: Readonly<Record<string, string>> = {
   NO_DEFAULT: 'add the instance to the --defaults file',
   NAME_SHARED: 'import into a new empty prefix',
   NO_ROOM:
-    'import into a new empty prefix: what the new store holds stays there, so taking experiments out of the copy makes no room',
+    'import into a new empty prefix: what the new store holds stays there, so taking experiments out of the copy may not make room',
   EXPERIMENT_EXISTS: 'import into a new empty prefix, or do what its reason says, and run again',
-  PAYLOAD_DIFFERS: `change the payload or translation named ${COPY}`,
+  PAYLOAD_DIFFERS: `${EDITED} change the payload or translation named ${COPY}`,
   LOCALES_COLLIDE: `keep one of the two tags, or make their translations the same, ${COPY}`,
 }
 
@@ -55,16 +56,13 @@ const remedyOf = (code: string, instance: string): string =>
 /** What to do about a live experiment that cannot be carried. */
 export function actionOf(code: string, instance: string, facts: OfferFacts): string {
   const offer = skipOffer(facts, instance)
-  if (code === 'ASSIGNMENT_DIFFERS') return BUG(offer)
-  if (code === 'LIVE_NOT_PROVEN') {
-    return `if the old store was edited during this run, freeze edits and run again; otherwise ${BUG(offer)}`
-  }
+  if (code === 'ASSIGNMENT_DIFFERS' || code === 'LIVE_NOT_PROVEN') return `${EDITED} ${BUG(offer)}`
   if (code === 'INSTANCE_MISSING') {
     return `if the application no longer uses this instance, or it is not one at all, leave it out with ${offer}; if it does, the copy is incomplete: copy the whole old bucket again, onto a disk that keeps upper and lower case`
   }
   const theirs = facts.theirs.get(instance)
   if (code === 'ANOTHER_EXPERIMENT_LIVE' && theirs?.shared === true) {
-    return `'${theirs.experiment}' in '${theirs.instance}' is under a name more than one old name can take, so it may be another one's, and correct: leave it as it is and import into a new empty prefix, or leave the instance as the new store has it with ${offer}`
+    return `'${theirs.experiment}' in '${theirs.instance}' may be another old one's, and correct, because a name changed by the import can pass from one old name to another: leave it as it is and import into a new empty prefix, or leave the instance as the new store has it with ${offer}`
   }
   if (code === 'OLD_STORE_CHANGED') return 'freeze edits in the old store and run the import again'
   if (code === 'ANOTHER_EXPERIMENT_LIVE' && theirs !== undefined) {
