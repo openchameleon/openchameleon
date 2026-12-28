@@ -18,7 +18,9 @@ checks (`tarballs.mjs`, `examples.mjs`) read the built packages, as `smoke.mjs` 
 ## smoke.mjs
 
 The package smoke test. After `pnpm build`, it loads every built package by name, the way a consumer
-would, under both `import` and `require`, and calls a few exported functions in each module system.
+would, under both `import` and `require`, and calls a few exported functions in each module system. Then it runs the first
+example of the [package README](../packages/openchameleon/README.md), as written there, and compares what it prints with
+the output shown under it.
 
 ```text
 Figure — what smoke.mjs touches
@@ -32,7 +34,7 @@ Figure — what smoke.mjs touches
                                        └─ calls resolveVariation(), instanceKey(), conformanceChecks() …
 ```
 
-It stores nothing and reads only the built output.
+It reads the built output and that README. The example writes to a new temporary folder and removes it.
 
 Run it:
 
@@ -50,6 +52,8 @@ pnpm smoke        # node scripts/smoke.mjs
 | `import('<name>') failed` / `require('<name>') failed` | the package does not load under that module system    | check its `exports` map and that `pnpm build` ran           |
 | `… should give a module`                               | the entry loaded but is not an object                 | check the entry file's exports                              |
 | `… should expose <function>`                           | a documented export is missing from one module system | fix the export, or the CJS/ESM interop in the package build |
+| `the first example … prints something else`            | the README's example or the library changed           | run the example, then fix the code or the shown output      |
+| `… needs its output after it`                          | the fence after the first `ts` block is not `text`    | put the output block back under the example                 |
 | `Cannot find package`                                  | the package was not built or linked                   | run `pnpm install` and `pnpm build` first                   |
 
 Any of these is an assertion failure with a non-zero exit, so the commit hook, `pnpm check` and CI stop.

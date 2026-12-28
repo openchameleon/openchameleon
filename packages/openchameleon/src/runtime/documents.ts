@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
 import { DEFAULT_MAX_DOCUMENT_BYTES, parseDocument } from '../core/document.js'
 import type { DocumentProblem, StoredDocument } from '../core/document.js'
 import { viewOf } from '../core/lifecycle.js'
+import { configVersion } from '../storage/config-version.js'
 import { instanceKey } from '../storage/instance-keys.js'
 import type { IStorageAdapter, ReadResult } from '../storage/adapter.js'
 import type { HeldExperiment, SnapshotEntry } from './snapshot.js'
@@ -62,7 +62,7 @@ export function entryOf(
   return {
     name,
     version,
-    configVersion: createHash('sha256').update(bytes).digest('hex'),
+    configVersion: configVersion(bytes),
     experiments: heldExperiments(document),
   }
 }

@@ -3,9 +3,10 @@
 // under BOTH `import` and `require`, so a broken exports map, a missing build or a CJS-interop bug
 // fails CI instead of shipping. Run after `pnpm build`.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { URL } from 'node:url'
+import { fileURLToPath, URL } from 'node:url'
 
 const require = createRequire(import.meta.url)
 
@@ -108,4 +109,24 @@ assert.equal(esm.resolveVariation(table, 0), 'control')
 assert.equal(esm.resolveVariation(table, 4999), 'control')
 assert.equal(esm.resolveVariation(table, 5000), 'treatment')
 
-console.log(`smoke: ESM + CJS resolution OK for ${names.join(', ')}`)
+// The package README's first example runs as a reader would paste it, and prints what the README shows: the
+// first `ts` block, and the `text` block that is the next fence after it.
+const readme = readFileSync(
+  new URL('../packages/openchameleon/README.md', import.meta.url),
+  'utf8',
+).replaceAll('\r\n', '\n')
+const example = /^```ts\n([\s\S]*?)^```\n[\s\S]*?^```(\w*)\n([\s\S]*?)^```$/m.exec(readme)
+assert.equal(
+  example?.[2],
+  'text',
+  'the first ts block of the package README needs its output after it',
+)
+const printed = execFileSync(process.execPath, ['--input-type=module'], {
+  input: example[1],
+  cwd: fileURLToPath(new URL('..', import.meta.url)), // the package is resolved from here, by name
+  encoding: 'utf8',
+  timeout: 60_000,
+})
+assert.equal(printed, example[3], 'the first example of the package README prints something else')
+
+console.log(`smoke: ESM + CJS resolution OK for ${names.join(', ')}; the README example runs`)
