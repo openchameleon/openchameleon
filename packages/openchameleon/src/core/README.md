@@ -47,12 +47,6 @@ src/core/
 └── errors.ts   ChameleonError, its subclasses and the table of stable codes
 ```
 
-- **types.ts**: the vocabulary the other files share. A split table is a list of half-open ranges
-  over the buckets `[0, N_BUCKETS)`.
-- **splits.ts**: split tables (below): whole percentages to bucket counts, the check on stored counts,
-  and counts to ranges.
-- **errors.ts**: every error the library raises, and the one table of codes.
-
 ## Conformance vectors
 
 `tests/conformance/` holds the published expected assignments (`assignment-vectors.json`), the
@@ -223,9 +217,10 @@ a frozen document or a problem out, and the other way round. Reading and writing
  1. length > maxDocumentBytes ───────────────────► { ok: false, problem: size }   nothing decoded
  2. UTF-8 decode, fatal on a bad byte ───────────► problem: encoding
  3. JSON.parse ──────────────────────────────────► problem: json
- 4. freezeJson: explicit-stack copy into frozen, prototype-less objects
+ 4. another formatVersion ───────────────────────► problem: formatVersion
+ 5. freezeJson: explicit-stack copy into frozen, prototype-less objects
       forbidden key (__proto__, constructor, prototype) at any depth ─► problem: forbiddenKey
- 5. validate every field of format 2, then replay the histories (below) ──► problem: <the rule>, path
+ 6. validate every field of format 2, then replay the histories (below) ──► problem: <the rule>, path
    ▼
  { ok: true, document }   deep-frozen; unknown fields dropped
 
@@ -243,7 +238,7 @@ Reading never throws for bad bytes: it returns `{ ok: false, problem }`. A `prob
 (`experiments[2].splits`) and neither it nor `message` ever holds text from the document, so a
 problem can be logged without leaking a payload, a name or a key. The runtime maps a problem to
 `StartupError('INVALID_DOCUMENT')` at startup (or `UNKNOWN_FORMAT_VERSION` for rule `formatVersion`)
-and to the refresh log line later; those are later items.
+and to a refresh log line after that.
 
 ### The rules this layer checks, and what the caller sees
 
@@ -265,9 +260,9 @@ and to the refresh log line later; those are later items.
 | `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
 | `mergedSize`          | more than 500,000 payload values across the locales (below)                                                                                                                                                                                                                                                             | `DOCUMENT_TOO_LARGE`      |
 | `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                   | `INVALID_SPLIT_TABLE`     |
-| `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) |
+| `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) | `RangeError`              |
 | `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                          | `ANOTHER_EXPERIMENT_LIVE` |
-| `liveLocales`         | an experiment that is live has arms that do not cover the same locales (compared by canonical tag)                                                                                                                                                                                                                      | `LOCALES_INCOMPLETE`      | `RangeError` |
+| `liveLocales`         | an experiment that is live has arms that do not cover the same locales (compared by canonical tag)                                                                                                                                                                                                                      | `LOCALES_INCOMPLETE`      |
 
 A caller's mistake on write throws a `ValidationError` with the code above, and the message names the
 rule, never the value. The rules shown as `RangeError` can only be broken by a defect in the
@@ -512,12 +507,9 @@ Error
 Each class's constructor accepts only its own codes, checked by the compiler (`InvalidSplitTableError` takes no code: it is always `INVALID_SPLIT_TABLE`). The second argument
 takes an optional `cause`, kept on the error as `error.cause`.
 
-Raised today: `INVALID_SPLIT_TABLE` (the split functions and the document writer), `INVALID_NAME`
-(the document writer and the name helpers), `INVALID_PAYLOAD`, `EXPERIMENT_EXISTS` and
-`DOCUMENT_TOO_LARGE` (the document writer), and from the lifecycle changes `INVALID_STATE`,
-`LIVE_CHANGE_REFUSED`, `EXPERIMENT_IS_LIVE`, `NOT_ARCHIVED`, `ANOTHER_EXPERIMENT_LIVE`,
-`CONTINUE_FROM_MISMATCH`, `LOCALES_INCOMPLETE` and `NOT_FOUND`. The other codes exist so callers can write handlers now, and each is wired in
-with the behaviour that raises it.
+The table lists every code. The core raises the validation and lookup codes; the others (the startup codes, `CONFLICT`,
+`STORAGE_FAILED`, `CONDITIONAL_WRITES_UNSUPPORTED`, `DEFAULT_MISMATCH` and `FORCE_UNRESOLVED`) are raised by the
+[runtime](../runtime/README.md) and the storage adapters.
 
 ### Catching an error
 

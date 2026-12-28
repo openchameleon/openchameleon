@@ -13,7 +13,7 @@ src/storage/
 ├── adapter.ts          IStorageAdapter, its result types and the six failure kinds
 ├── instance-keys.ts    instance name <-> key (relative to the adapter's root), and the prefix rule
 ├── file-adapter.ts     file({ dir }): the adapter over a folder of files
-└── adapter-kit.ts      the entry: re-exports the two files above plus the core's name check
+└── adapter-kit.ts      the entry: re-exports adapter.ts, instance-keys.ts and the core's name check
 ```
 
 ## Table of contents
@@ -108,8 +108,8 @@ What a management call makes of each kind (the runtime README has the full flow)
 `notFound` is an instance with no document yet, `tooLarge` is `DOCUMENT_TOO_LARGE`, and every other
 kind, or a throw, is `STORAGE_FAILED`; on a write, `conflict` is `CONFLICT`, `tooLarge` is
 `DOCUMENT_TOO_LARGE`, and every other kind, or a throw, is `STORAGE_FAILED`. At startup (`create`, and
-the static `manage` as it opens) `accessDenied` is `STORE_ACCESS_DENIED` and the rest are
-`STORE_UNREACHABLE`.
+the static `manage` as it opens) `accessDenied` is `STORE_ACCESS_DENIED`, `tooLarge` is
+`INVALID_DOCUMENT` and `unreachable` or `failed` is `STORE_UNREACHABLE`.
 
 ### Versions
 
@@ -332,8 +332,9 @@ a method. A body the store refuses for its size is `tooLarge`, as the rule for `
 
 ### What lives elsewhere
 
-- **Compare-and-set** (read, change, write with the version, retry on `conflict`) lives in the core,
-  built later. An adapter only makes the conditional calls.
+- **Compare-and-set** (read, change, write with the version) lives in the
+  [runtime](../runtime/README.md), which answers a lost race with `CONFLICT` and leaves the retry to the caller.
+  An adapter only makes the conditional calls.
 - **The conformance suite**, which every adapter must pass including a stale-version write that must
   fail, is exported from `openchameleon/testing`; see `src/testing/README.md`.
 - **Errors a user sees** (`STORE_ACCESS_DENIED`, `CONFLICT`, ...) come from the runtime mapping the
@@ -433,29 +434,30 @@ Listings ignore it, and the next write to the same key removes it once it is old
   `ifNoneMatch` answers `unchanged` with no bytes.
 - **`list('', { maxBytes })`**: one `readdir` of `dir`, not recursive. It `lstat`s each file and reads
   and hashes it only when it is no larger than `maxBytes` (the runtime passes `maxDocumentBytes`, so
-  the cap has one source). The read opens the file without following links and takes at most
-  `maxBytes + 1` bytes, so a file that grows after the `lstat` is not read in full; `read` bounds
-  its read the same way. The open does not follow links where the platform has `O_NOFOLLOW`. On every
-  platform the opened file's inode is compared with a fresh `lstat` of the path, and its device too except on
-  Windows, where some Node versions report a wrong one for a path. So a
-  file swapped for a link or a folder after the first `lstat` is never read. A file replaced by a
-  write in between (the adapter writes by rename) is opened again up to 5 times; after that it is
-  refused like a non-regular file, reported as `not-a-regular-file` (`read` answers `failed`, `list`
-  puts the name in `skipped`). The runtime treats a name that `list` reports as skipped as absent, so that
-  instance's served copy is dropped for one refresh interval and comes back at the next refresh; a
-  `read` that answers `failed` keeps the last good copy. A larger file is never read: its version is `oversize:<bytes>`, which no
-  SHA-256 can equal, so the runtime's follow-up `read`, which passes the version it holds (a
-  SHA-256 or none), answers `tooLarge`: at a refresh only that
-  instance is refused (`DOCUMENT_REFUSED`) while every other instance keeps serving, and at startup
-  `create()` rejects with `INVALID_DOCUMENT` naming it (`serve-defaults` resolves instead), instead of `STORE_UNREACHABLE`; a file over 2 GiB
-  no longer fails the listing. With no `maxBytes`, every file is
-  hashed in full. It keeps regular files whose name is a valid
-  instance name plus `.json`; anything with such a name that is not a regular file (a link, a folder, a
-  device) is never followed and is returned in `skipped` (the runtime logs `DOCUMENT_REFUSED` with the check `not-a-regular-file`, so
-  a Kubernetes ConfigMap or Secret mount, which is made of links, is reported instead of read as an
-  empty folder). It drops the probe file, `.lock` files, temporary files, files not
-  ending in `.json`, uppercase names, nested folders and anything in them. Any other prefix answers
-  `failed`.
+  the cap has one source). With no `maxBytes`, every file is hashed in full.
+  - **Kept:** regular files whose name is a valid instance name plus `.json`. A larger one is never
+    read: its version is `oversize:<bytes>`, which no SHA-256 can equal, so the runtime's follow-up
+    `read` answers `tooLarge`. At a refresh only that instance is refused (`DOCUMENT_REFUSED`) while
+    every other one keeps serving; at startup `create()` rejects with `INVALID_DOCUMENT` naming it
+    (`serve-defaults` resolves instead).
+  - **Skipped:** anything with such a name that is not a regular file (a link, a folder, a device) is
+    never followed and is returned in `skipped`; the runtime logs `DOCUMENT_REFUSED` with the check
+    `not-a-regular-file`, so a Kubernetes ConfigMap or Secret mount, which is made of links, is
+    reported instead of read as an empty folder.
+  - **Dropped:** the probe file, `.lock` files, temporary files, files not ending in `.json`,
+    uppercase names, nested folders and anything in them. Any other prefix answers `failed`.
+
+  The file is opened without following links (where the platform has `O_NOFOLLOW`) and at most
+  `maxBytes + 1` bytes are taken, so a file that grows after the `lstat` is not read in full; `read`
+  bounds its read the same way. On every platform the opened file's inode is compared with a fresh
+  `lstat` of the path, and its device too except on Windows, where some Node versions report a wrong
+  one for a path, so a file swapped for a link or a folder after the first `lstat` is never read. A
+  file replaced by a write in between (the adapter writes by rename) is opened again up to 5 times;
+  after that it is refused like a non-regular file (`read` answers `failed`, `list` puts the name in
+  `skipped`). The runtime treats a skipped name as absent, so that instance's served copy is dropped
+  for one refresh interval and comes back at the next; a `read` that answers `failed` keeps the last
+  good copy.
+
 - **Keys**: only `<name>.json` and the probe key are accepted. Any other key (nested, `..`, a lock
   file, uppercase) answers `failed` without touching the folder, so a path never leaves `dir`.
 
@@ -465,7 +467,7 @@ Windows refuses two things that other systems allow: replacing a file while anot
 opening a name whose file is still being deleted. Both last for a moment, and both look like a missing permission
 (`EPERM`, `EACCES` or `EBUSY`). So on Windows these calls, when refused, are made again up to 50 times, 10 ms apart
 (about half a second; longer where timers are coarse), and only then does the refusal stand: `stat`, `lstat`, `open`
-(including the create of a lock or a temporary file), `readFile`, the delete of a lock or a temporary file, and the rename of
+(including the create of a lock or a temporary file), the delete of a lock or a temporary file, and the rename of
 the temporary file over the document. A write keeps its lock while it waits, so another writer gets `conflict`, as always.
 
 These are asked once: the move of a stale lock (by the time it was asked again, the path could hold another writer's fresh
@@ -483,9 +485,7 @@ and a half for a write.
 - **A write reads the whole current file.** To compare versions, `write` hashes the file it is about
   to replace, piece by piece and only if it is a regular file. A management write to a name held by
   a huge stray file therefore reads all of it. `maxBytes` bounds `read` and `list`, not `write`.
-- **A file replaced six times in a row during one read** is refused (see above). When `list` is the
-  one that meets it, the name is skipped and the runtime drops that instance's served copy for one
-  refresh interval; when `read` meets it, `read` answers `failed` and the last good copy is kept.
+- **A file replaced six times in a row during one read** is refused (see above).
 
 ### What a caller sees
 

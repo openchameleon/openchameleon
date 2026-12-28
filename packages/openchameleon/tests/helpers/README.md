@@ -6,10 +6,21 @@ Status: living; describes the helpers as they are.
 
 ## Table of contents
 
+- [What else is here](#what-else-is-here)
 - [Reference assignment](#reference-assignment)
 - [Tests that run documented code](#tests-that-run-documented-code)
 - [Tests that make a symbolic link](#tests-that-make-a-symbolic-link)
 - [Two-writer child and its failure record](#two-writer-child-and-its-failure-record)
+
+## What else is here
+
+| File                                      | What it gives a test                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------- |
+| `memory-adapter.ts`                       | the reference adapter, with switches that break it on purpose             |
+| `runtime-kit.ts`                          | a runtime over a controlled clock and adapter                             |
+| `management-kit.ts`                       | the three kinds of management handle, set up alike                        |
+| `chi-square.ts`                           | the uniformity and independence statistics                                |
+| `ts-register.mjs`, `ts-resolve-hooks.mjs` | let a child process run the TypeScript source, whose imports end in `.js` |
 
 ## Reference assignment
 
