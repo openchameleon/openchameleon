@@ -324,6 +324,8 @@ describe('serve-defaults serves what it can', () => {
     const { h } = await start(async (a) => a.put('alpha', BROKEN), 'serve-defaults')
     for (let pass = 1; pass < STALE_AFTER_REFRESHES; pass++) await h.clock.advance(INTERVAL)
     expect(h.lines('CONFIG_STALE')[0]?.fields.instances).toBeUndefined()
+    // This server holds no copy of anything, so the line must not promise one.
+    expect(h.lines('CONFIG_STALE')[0]?.message).toMatch(/, or the default where there is none$/)
     await h.chameleon.close()
   })
 })

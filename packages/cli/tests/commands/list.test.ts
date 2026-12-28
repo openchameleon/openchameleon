@@ -42,10 +42,10 @@ describe('list, for a person', () => {
     expect(out).toMatchObject({ code: 0, stderr: '' })
     expect(out.stdout.replace(MINUTE, 'YYYY-MM-DD HH:MM UTC')).toBe(
       [
-        'instance    live experiment  split                 live since            by  label',
+        'instance    live experiment  split               live since            by  label',
         'checkout    -',
-        'onboarding  steps            control 50 %, b 50 %  YYYY-MM-DD HH:MM UTC  -',
-        'paywall     paywall-2026     control 50 %, b 50 %  YYYY-MM-DD HH:MM UTC  -   Paywall test, 2026',
+        'onboarding  steps            control 50%, b 50%  YYYY-MM-DD HH:MM UTC  -',
+        'paywall     paywall-2026     control 50%, b 50%  YYYY-MM-DD HH:MM UTC  -   Paywall test, 2026',
       ].join('\n') + '\n',
     )
   })
@@ -123,7 +123,7 @@ describe('list says since when a live experiment is live, and who made it so', (
       activatedAt: labelled.activatedAt,
       activatedBy: 'alice',
     })
-    expect((await h.run('list')).stdout).toContain('control 90 %, b 10 %')
+    expect((await h.run('list')).stdout).toContain('control 90%, b 10%')
   })
 
   it('counts a swap that made it live as its activation', async () => {
@@ -230,7 +230,7 @@ describe('list prints a stored label and a failing row without raw controls', ()
     expect(cellsOf({ name: 'a\u202eb', live })).toEqual([
       'a?b',
       'c?d',
-      'g?h 50.01 %, i 49.99 %',
+      'g?h 50.01%, i 49.99%',
       '2026-12-20 14:03 UTC',
       'j?k',
       'e?f',
@@ -259,10 +259,12 @@ describe('list prints a stored label and a failing row without raw controls', ()
   })
 
   it('the advice for a document of an earlier release is printed whole', async () => {
-    h.fake.seed('old.json', new TextEncoder().encode('{"formatVersion":1,"experiments":[]}'))
+    // The longest instance name there is leaves the least room.
+    const name = 'o'.repeat(64)
+    h.fake.seed(`${name}.json`, new TextEncoder().encode('{"formatVersion":1,"experiments":[]}'))
     const out = await h.run('list')
     expect(out.code).toBe(4)
-    expect(out.stdout).toMatch(/keep it, and create its experiments again .*aws-chameleon\)\n/)
+    expect(out.stdout).toMatch(/create its experiments again under new names .*aws-chameleon\)\n/)
   })
 })
 
@@ -276,6 +278,10 @@ describe('list keeps its table to its columns when a row fails', () => {
     const [header, ...rows] = out.stdout.split('\n')
     const messageAt = rows.indexOf('could not be read:')
     expect(messageAt).toBeGreaterThan(0)
+    // A failing row ends with its code.
+    for (const name of ['bad', 'worse']) {
+      expect(rows.find((line) => line.startsWith(`${name} `))).toMatch(/ ! [A-Z_]+$/)
+    }
     // Every table line is as wide as the header's columns plus one code, not a message.
     for (const line of [header, ...rows.slice(0, messageAt - 1)]) {
       expect((line ?? '').length).toBeLessThan(120)

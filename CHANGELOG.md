@@ -31,6 +31,8 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - `updateExperiment` accepts a result's `splits` handed back exactly, as unchanged.
 - **`startup: 'serve-defaults'` serves what it can.** A refused or unread document no longer rejects `create()` or keeps every instance on its default: what loaded is served, and the rest serve their defaults and record no exposure. `onStart` is called at the first listing of the store that answers. The default, `'fail-fast'`, still rejects.
 - `CONFIG_STALE` names the instances that are refused or unread when only some are, also in a new `instances` field.
+- `explain` shows the experiment's unit, also in `--json`. `list` and `explain` print a share as `50%`, as `show` does.
+- The advice for a document of an earlier release says to create its experiments again under new names, and the message for too many payload values says that archiving old experiments frees room.
 
 ### Added
 
@@ -59,6 +61,9 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
+- `CONFIG_STALE` no longer promises a last good copy to a server that has none, and `ready` no longer turns true because this process wrote a document while the first listing was read.
+- `update` with a file that only reorders object keys changes nothing. A refused `OPENCHAMELEON_OPERATOR` is named in the error, and `validate` explains an empty `variations` under `continueFrom` (`CONTINUE_FROM_MISMATCH`).
+- The file and S3 adapters answer `failed` for a key that is not a string, and on Windows the file adapter answers `conflict` when it cannot move a stale lock.
 
 ### Security
 

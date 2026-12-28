@@ -274,7 +274,11 @@ describe('release workflow — ORDER IS LOAD-BEARING', () => {
       ['verify', 'Record the tarball checksums'],
       ['publish', 'Check the tarball checksums'],
     ]) {
-      assert.equal(job(name).steps[at(name, step)].if, undefined, step)
+      const found = job(name).steps[at(name, step)]
+      assert.equal(found.if, undefined, step)
+      // Nor may its failure be ignored.
+      assert.equal(found['continue-on-error'], undefined, step)
+      assert.doesNotMatch(found.run, /\|\|\s*true\b/, step)
     }
     const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
     const gates = scripts.check.split(' && ')

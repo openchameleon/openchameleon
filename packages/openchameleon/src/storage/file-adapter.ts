@@ -27,6 +27,9 @@ export interface FileAdapterOptions {
 /** A lock younger than this belongs to a live writer; an older one is left over from a crash. */
 const STALE_LOCK_MS = 10_000
 
+/** A lock this old that Windows still refuses to move is not in use: the permission is missing. */
+const STUCK_LOCK_MS = 60_000
+
 /** A temporary file older than this was left by a writer that died mid-write. */
 const STALE_TEMP_MS = 10_000
 
@@ -96,7 +99,7 @@ function isValidLimit(value: unknown): value is number {
 
 /** The only keys the adapter touches: an instance document, or the probe file. */
 function isAcceptedKey(key: string): boolean {
-  return key === probeKey() || instanceNameFromKey(key) !== null
+  return typeof key === 'string' && (key === probeKey() || instanceNameFromKey(key) !== null)
 }
 
 /** The root folder is reachable, or the failure to answer with. */
@@ -267,6 +270,9 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
     // Asked once: after a pause, the path could hold another writer's fresh lock.
     await fs.rename(lockPath, stalePath)
   } catch (error) {
+    // Windows refuses to move a file that another process has open: somebody is at the lock.
+    const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
+    if (refused && Date.now() - judged.mtimeMs < STUCK_LOCK_MS) return false
     // Another writer broke it first: the path is free or holds its fresh lock; create decides.
     if (errorCode(error) !== 'ENOENT') throw error
     return createLock(lockPath)

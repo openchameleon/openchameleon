@@ -109,7 +109,8 @@ export interface CreateOptions extends Hooks {
   readonly maxDocumentBytes?: number
   /**
    * What `create` does when the store or a document cannot be read at startup. `'fail-fast'` (the
-   * default) rejects. `'serve-defaults'` resolves anyway and serves what it could read: an instance
+   * default) rejects, also for a document that is invalid or of a newer or an earlier release.
+   * `'serve-defaults'` resolves anyway and serves what it could read: an instance
    * whose document was refused or not read serves its default and records no exposure, and unread
    * documents are tried again at each refresh. `onStart` is called at the first listing of the
    * store that answers. Invalid options still reject; any other value is a `RangeError`.
@@ -146,7 +147,10 @@ export interface GetVariationOptions {
   readonly force?: { readonly experiment: string; readonly variation: string }
 }
 
-/** What `getVariation` returns. It is never `null`. */
+/**
+ * What `getVariation` returns. It is never `null`. One object is shared by everybody in that arm and
+ * language, so keep nothing about a user on it.
+ */
 export interface Variation<T> {
   /** The variation's payload, or the default; deep-frozen. */
   readonly data: DeepReadonly<T>

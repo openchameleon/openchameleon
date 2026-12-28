@@ -19,7 +19,12 @@ const names = [
 ]
 
 for (const name of names) {
-  const esm = await import(name).catch((error) => assert.fail(`import('${name}') failed: ${error}`))
+  let esm
+  try {
+    esm = await import(name)
+  } catch (error) {
+    assert.fail(`import('${name}') failed: ${error}`)
+  }
   assert.equal(typeof esm, 'object', `import('${name}') should give a module`)
   let cjs
   try {

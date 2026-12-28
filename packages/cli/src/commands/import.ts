@@ -87,16 +87,21 @@ export const importCommand: Command = {
     const { flags, io } = context
     checkFlags(flags)
     const idsFile = flags.checkIds === undefined ? undefined : resolve(io.cwd, flags.checkIds)
-    if (idsFile !== undefined) {
-      const readable = await stat(idsFile).then(
-        (info) => info.isFile(),
-        () => false,
-      )
-      if (!readable) throw new UsageError(`cannot read the file '${flags.checkIds}'`)
+    if (idsFile !== undefined && !(await isFile(idsFile))) {
+      throw new UsageError(`cannot read the file '${flags.checkIds}'`)
     }
     const reserved = flags.map === undefined ? undefined : await reserveMap(io.cwd, flags.map)
     return await doImport(context, idsFile, reserved)
   },
+}
+
+/** Whether `path` is a file that can be looked at: any failure says no. */
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile()
+  } catch {
+    return false
+  }
 }
 
 async function doImport(

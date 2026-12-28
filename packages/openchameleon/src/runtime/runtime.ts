@@ -56,8 +56,8 @@ export const MAX_REFRESH_INTERVAL_MS = Math.floor((2 ** 31 - 1) / 3)
 export const JITTER_FRACTION = 0.1
 
 /**
- * Under `startup: 'serve-defaults'` the first pass is bounded at this long, or at the pass deadline
- * when that is shorter, so a hung store cannot hold `create()` past a typical readiness probe.
+ * Under `startup: 'serve-defaults'` the first pass is bounded at this long, so a hung store cannot
+ * hold `create()` past a typical readiness probe.
  */
 export const SERVE_DEFAULTS_FIRST_PASS_MS = 5_000
 
@@ -617,7 +617,8 @@ export class Runtime implements Chameleon {
     if (changed.length > 0 || removed.length > 0) {
       this.#swap(entries, [...changed, ...removed])
     }
-    this.#ready ||= pass.listed.size === 0 || this.#snapshot.entries.size > 0
+    // By what the pass itself holds: a document this process wrote meanwhile was not loaded by it.
+    this.#ready ||= pass.listed.size === 0 || [...pass.listed].some((n) => pass.entries.has(n))
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
@@ -759,7 +760,7 @@ export class Runtime implements Chameleon {
       code: 'CONFIG_STALE',
       message:
         affected.length === 0
-          ? 'the configuration has not been refreshed for a long time: the last good copy keeps serving'
+          ? 'the configuration has not been refreshed for a long time: the last good copy keeps serving, or the default where there is none'
           : `some instances have not been refreshed for a long time, their documents refused or unread: ${names}. The other instances are current`,
       fields: { ageMs, ...(affected.length === 0 ? {} : { instances: affected }) },
     })

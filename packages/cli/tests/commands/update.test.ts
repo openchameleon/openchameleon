@@ -86,6 +86,24 @@ describe('update with a file', () => {
     expect((await stored(h, 'paywall', 'live-one'))?.revision).toBe(2)
   })
 
+  it('a file that only reorders object keys is no change, with no note about one', async () => {
+    const data = { layout: 'a', trial: { days: 7, price: 1 } }
+    const reordered = { trial: { price: 1, days: 7 }, layout: 'a' }
+    const file = (value: object) => JSON.stringify({ control: { name: 'control', data: value } })
+    await h.write('one.json', file(data))
+    await h.write('two.json', file(reordered))
+    expect((await h.run('update', 'paywall', 'draft-one', 'one.json')).code).toBe(0)
+    const puts = (): number => h.fake.calls.filter((call) => call.command === 'PutObject').length
+    const before = puts()
+    const out = await h.run('update', 'paywall', 'draft-one', 'two.json')
+    expect(out).toMatchObject({
+      code: 0,
+      stdout: "update 'draft-one' in 'paywall': nothing to change\n",
+      stderr: '',
+    })
+    expect(puts()).toBe(before)
+  })
+
   it('a file that changes nothing says so and writes nothing', async () => {
     await h.write(
       'same.json',

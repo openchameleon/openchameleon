@@ -71,6 +71,7 @@ function checkArguments(command: Command, args: readonly string[]): void {
  */
 export async function run(argv: readonly string[], io: Io): Promise<number> {
   let json = argv.includes('--json')
+  let operatorFromEnv = false
   try {
     const { command: word, positionals, flags } = parseArguments(argv)
     json = flags.json
@@ -100,6 +101,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
       const only = IMPORT_ONLY.find(([flag]) => flags[flag] !== undefined && flags[flag] !== false)
       if (only !== undefined) throw new UsageError(`--${only[1]} is only for import`)
     }
+    operatorFromEnv = flags.operator === undefined && operatorOf(io.env) !== undefined
     let opened: ReturnType<Context['storage']> | undefined
     const context: Context = {
       args: positionals,
@@ -122,7 +124,12 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     io.stdout.write(`${json ? jsonText(result.json) : result.text}\n`)
     return result.exitCode ?? EXIT.ok
   } catch (error) {
-    const failure = failureOf(error)
+    const found = failureOf(error)
+    // The library names the field it refused; only here is it known where the value came from.
+    const failure =
+      operatorFromEnv && found.code === 'INVALID_NAME' && found.message.endsWith('.operator')
+        ? { ...found, message: `${found.message}: it came from OPENCHAMELEON_OPERATOR` }
+        : found
     if (json) {
       const body = {
         error: {

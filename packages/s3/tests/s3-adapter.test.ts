@@ -113,6 +113,15 @@ describe('keys outside the adapter', () => {
     expect(fake.calls).toEqual([])
   })
 
+  it('a key that is not a string answers failed without a call, and never throws', async () => {
+    const { fake, adapter } = setup()
+    for (const key of [undefined, null, 7, {}] as unknown as string[]) {
+      expect(await adapter.read(key, { maxBytes: MAX })).toEqual({ ok: false, kind: 'failed' })
+      expect(await adapter.write(key, bytes('x'))).toEqual({ ok: false, kind: 'failed' })
+    }
+    expect(fake.calls).toEqual([])
+  })
+
   it('a listing under a relative prefix asks the store for the adapter prefix plus it', async () => {
     const { fake, adapter } = setup()
     fake.seed('docs/alpha.json', bytes('1'))

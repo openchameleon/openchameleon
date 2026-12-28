@@ -990,6 +990,8 @@ describe('mergedSize: the payload values across locales, summed over every arm a
       path: '',
       message: expect.stringContaining('502000 payload values, over the limit of 500000'),
     })
+    // Archived experiments are not counted, so that frees room too.
+    expect(problemOf(sized(1000, 251)).message).toMatch(/or archive old experiments$/)
   })
 
   it('counts array elements, on read and on write', () => {

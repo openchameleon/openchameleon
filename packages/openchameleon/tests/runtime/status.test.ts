@@ -191,6 +191,35 @@ describe('ready says that the server has been of use', () => {
   })
 })
 
+describe('ready and a write made while the first listing is read', () => {
+  it('stays false when no listed document could be loaded', async () => {
+    const h = await startHarness(async (a) => {
+      await a.put('paywall', bytesOf('nonsense'))
+      a.listFault = 'unreachable'
+    }, SERVE_DEFAULTS)
+    h.adapter.listFault = undefined
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const read = h.adapter.read.bind(h.adapter)
+    let held = false
+    h.adapter.read = async (key, options) => {
+      if (key === 'paywall.json' && !held) {
+        held = true
+        await gate
+      }
+      return read(key, options)
+    }
+    await h.clock.advance(INTERVAL)
+    await h.chameleon
+      .manage('checkout')
+      .createExperiment({ name: 'c' }, control, [slideshow], [50, 50])
+    release()
+    await h.clock.advance(0)
+    expect(h.chameleon.status()).toMatchObject({ ready: false })
+    expect(h.chameleon.status().instances.map((i) => i.name)).toEqual(['checkout'])
+  })
+})
+
 describe('status never makes the data look fresher than it is', () => {
   it('a start that could not read a document is ready, has no refresh time and leaves it out', async () => {
     const h = await startHarness(async (a) => {

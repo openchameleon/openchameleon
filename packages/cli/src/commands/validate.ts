@@ -43,6 +43,14 @@ async function createOn(
         "'continueFrom' must name an experiment: 1 to 64 characters, lowercase letters, digits, '_' and '-'",
       )
     }
+    // An earlier experiment has at least two arms, so no variations cannot match it. Said here,
+    // because the stand-in below would be refused for its split table.
+    if (file.variations.length === 0) {
+      throw new ValidationError(
+        'CONTINUE_FROM_MISMATCH',
+        "the arm names must match the earlier experiment exactly, or users would move: 'variations' is empty",
+      )
+    }
     await handle.createExperiment(
       { name: continueFrom, ...(file.unit === undefined ? {} : { unit: file.unit }) },
       { name: file.control.name, data: standInData },
