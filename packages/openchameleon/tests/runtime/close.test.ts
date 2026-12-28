@@ -20,7 +20,7 @@ describe('close stops the refresh loop and leaves no timer', () => {
     expect(h.adapter.calls.list).toBe(listed)
   })
 
-  it('discards a refresh that finishes after close: no new timer, no snapshot change, no hook', async () => {
+  it('discards a refresh that finishes after close: no new timer, no snapshot change, no event', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc()))
     const instance = h.runtime.getInstance('paywall', {
       default: { layout: 'classic', trialDays: 7 },

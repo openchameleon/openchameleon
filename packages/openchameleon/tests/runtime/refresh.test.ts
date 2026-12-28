@@ -130,7 +130,7 @@ describe('refresh is one listing per interval, with jitter', () => {
     expect(instance.view().experiments).toEqual([])
     expect(h.chameleon.getAllInstances()).toEqual(['paywall'])
     expect(h.chameleon.getActiveInstances()).toEqual([])
-    expect(h.starts[0]?.instances).toHaveLength(1)
+    expect(h.ready[0]?.instances).toHaveLength(1)
   })
 
   it('never lets two refreshes overlap: the next timer starts after the last one ends', async () => {

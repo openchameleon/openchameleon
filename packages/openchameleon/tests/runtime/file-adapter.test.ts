@@ -103,13 +103,12 @@ describe('end to end on the file adapter', { timeout: 30_000 }, () => {
   })
 
   itWithLinks(
-    'logs a symbolic link in the folder once a minute, serves the rest and still reports each refresh',
+    'a symbolic link that appears in the folder is logged once a minute; the rest is served and each refresh reported',
     async () => {
       const dir = await mkdtemp(join(tmpdir(), 'openchameleon-runtime-'))
       const outside = await mkdtemp(join(tmpdir(), 'openchameleon-runtime-outside-'))
       folders.push(dir, outside)
       await writeFile(join(outside, 'real.json'), serializeDocument(doc({ name: 'linked' })))
-      await symlink(join(outside, 'real.json'), join(dir, 'paywall.json'))
       await writeFile(join(dir, 'onboarding.json'), serializeDocument(doc({ name: 'welcome' })))
       const clock = new FakeClock()
       const refused: { instance?: string; check?: unknown }[] = []
@@ -126,29 +125,44 @@ describe('end to end on the file adapter', { timeout: 30_000 }, () => {
         {
           storage: file({ dir }),
           onExposure: () => undefined,
-          onRefresh,
           logger: { info: record, warn: record, error: record },
         },
         { clock, random: () => 0.5 },
       )
+      runtime.on('refresh', onRefresh)
+      await symlink(join(outside, 'real.json'), join(dir, 'paywall.json'))
+      await clock.advance(30_000)
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), WAIT)
       expect(runtime.getAllInstances()).toEqual(['onboarding'])
       expect(refused).toHaveLength(1)
       expect(refused[0]).toMatchObject({ instance: 'paywall', check: 'not-a-regular-file' })
 
       // The next refresh is inside the rate limit's minute: it reports, and logs nothing more.
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1), WAIT)
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2), WAIT)
       expect(refused).toHaveLength(1)
       expect(runtime.getAllInstances()).toEqual(['onboarding'])
 
       // A minute after the first line, the next refresh logs it again.
       await clock.advance(30_000)
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2), WAIT)
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(3), WAIT)
       expect(refused).toHaveLength(2)
       expect(others).toEqual([])
       await runtime.close()
     },
   )
+
+  itWithLinks('create rejects for a link it would never read, and names the instance', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'openchameleon-runtime-'))
+    folders.push(dir)
+    await writeFile(join(dir, 'onboarding.json'), serializeDocument(doc({ name: 'welcome' })))
+    await symlink(join(dir, 'onboarding.json'), join(dir, 'paywall.json'))
+    const quiet = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    await expect(Runtime.start({ storage: file({ dir }), logger: quiet })).rejects.toMatchObject({
+      code: 'INVALID_DOCUMENT',
+      message: expect.stringContaining("instance 'paywall' is not a regular file") as unknown,
+    })
+  })
 
   itWithLinks(
     'treats a name that becomes a link as absent, then serves it again once a regular file is back',
@@ -165,11 +179,11 @@ describe('end to end on the file adapter', { timeout: 30_000 }, () => {
         {
           storage: file({ dir }),
           onExposure: () => undefined,
-          onRefresh,
           logger: { info: noop, warn: noop, error: noop },
         },
         { clock, random: () => 0.5 },
       )
+      runtime.on('refresh', onRefresh)
       expect(runtime.getAllInstances()).toEqual(['paywall'])
 
       await unlink(join(dir, 'paywall.json'))

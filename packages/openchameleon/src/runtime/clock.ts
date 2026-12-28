@@ -5,8 +5,15 @@ export type TimerHandle = unknown
 export interface Clock {
   /** Milliseconds since the epoch. */
   now(): number
-  /** Run `callback` once after `delayMs`. */
-  setTimeout(callback: () => void, delayMs: number): TimerHandle
+  /**
+   * Run `callback` once after `delayMs`. With `hold`, the pending timer keeps the process running;
+   * without it, it never does.
+   */
+  setTimeout(
+    callback: () => void,
+    delayMs: number,
+    options?: { readonly hold?: boolean },
+  ): TimerHandle
   clearTimeout(handle: TimerHandle): void
 }
 
@@ -14,14 +21,14 @@ export interface Clock {
 export type Random = () => number
 
 /**
- * The real clock. Its timers never hold the process open: a program with nothing else to do exits
- * even while a refresh is pending.
+ * The real clock. A timer holds the process open only when asked to: a program with nothing else to
+ * do exits even while a refresh is pending.
  */
 export const systemClock: Clock = {
   now: () => Date.now(),
-  setTimeout(callback, delayMs) {
+  setTimeout(callback, delayMs, options) {
     const timer = setTimeout(callback, delayMs)
-    timer.unref()
+    if (options?.hold !== true) timer.unref()
     return timer
   },
   clearTimeout(handle) {

@@ -8,6 +8,7 @@ export const ERROR_CODES = {
     'STORE_ACCESS_DENIED',
     'UNKNOWN_FORMAT_VERSION',
     'INVALID_DOCUMENT',
+    'NOT_READY',
   ],
   ValidationError: [
     'INVALID_NAME',

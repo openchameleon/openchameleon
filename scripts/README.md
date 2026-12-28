@@ -83,7 +83,7 @@ writes only those three files and a temporary folder that it removes.
 
 Each case is the best of five rounds of 300,000 calls after a warm-up, on one instance and in turn
 over 250. The ids are made before timing. Start is the median of five `create()` calls, a refresh the
-median time from the listing to `onRefresh`, and heap per instance what the runtime holds after one
+median time from the listing to the `refresh` event, and heap per instance what the runtime holds after one
 call to each instance, its frozen copies of the defaults included.
 
 | Message                                             | Meaning                                | What to do                       |

@@ -30,6 +30,7 @@ const classes: Record<keyof typeof ERROR_CODES, ErrorClass> = {
 const specClassOf: Record<keyof typeof ERROR_CODES, readonly string[]> = {
   StartupError: [
     'INVALID_DOCUMENT',
+    'NOT_READY',
     'STORE_ACCESS_DENIED',
     'STORE_UNREACHABLE',
     'UNKNOWN_FORMAT_VERSION',
@@ -87,6 +88,7 @@ const specCodes = [
   'LOCALES_INCOMPLETE',
   'NOT_ARCHIVED',
   'NOT_FOUND',
+  'NOT_READY',
   'STORAGE_FAILED',
   'STORE_ACCESS_DENIED',
   'STORE_UNREACHABLE',

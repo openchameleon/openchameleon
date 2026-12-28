@@ -24,6 +24,8 @@ packages on npm. Their public surfaces may still change in a minor release befor
   under test, send exposures to your analytics, create and activate an experiment, and read the result. It ends with a recipe
   book for the things the library leaves to your own code (dropping repeated exposures, leaving out staff and test accounts,
   building the default per request, undoing a change, starting and stopping at a set time).
+- [**Start and deploy**](start-and-deploy.md): how to start a server so that nobody gets the default by mistake (Express,
+  health checks, releases, restarts), and what happens when the store is down.
 - [**Results you can trust**](trustworthy-results.md): what to check before you believe a result (the split check, ramping up,
   repeats, several experiments, who is counted, the minutes around a change and when to stop).
 

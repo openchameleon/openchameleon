@@ -458,19 +458,21 @@ store enforces the condition every write carries.
 **The configuration moves from the environment to `create()`.** Importing the package no longer reads
 `CHAMELEON_S3_BUCKET_NAME` or `CHAMELEON_REFRESH_RATE`; they do nothing.
 
-| aws-chameleon                                       | OpenChameleon                                                                                                                                                                    |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CHAMELEON_S3_BUCKET_NAME`                          | `s3({ bucket })`; add `prefix` to share a bucket, `region`, `expectedBucketOwner`, or your own `client`                                                                          |
-| `CHAMELEON_REFRESH_RATE` (whole minutes, default 5) | `refreshIntervalMs` (milliseconds, default 30,000; see [section 13](#13-operations))                                                                                             |
-| credentials and region from the SDK default chain   | the same chain in SDK v3, or `region`, `endpoint` or a ready `client` passed in                                                                                                  |
-| a log line on init and on every refresh             | nothing unless something needs attention; warnings and errors go to `logger` (the console by default) with a stable `code`; the `onStart`, `onRefresh` and `onError` hooks exist |
-| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; there is no instance seed: each experiment has its own, and the import copies the old one into what it moves                                   |
-| `{ skip_template_validation: true }`                | `getInstance(name, { default, validate })`: your own check replaces the shape check; there is no switch that turns checking off                                                  |
+| aws-chameleon                                       | OpenChameleon                                                                                                                                                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CHAMELEON_S3_BUCKET_NAME`                          | `s3({ bucket })`; add `prefix` to share a bucket, `region`, `expectedBucketOwner`, or your own `client`                                                                                                      |
+| `CHAMELEON_REFRESH_RATE` (whole minutes, default 5) | `refreshIntervalMs` (milliseconds, default 30,000; see [section 13](#13-operations))                                                                                                                         |
+| credentials and region from the SDK default chain   | the same chain in SDK v3, or `region`, `endpoint` or a ready `client` passed in                                                                                                                              |
+| a log line on init and on every refresh             | nothing unless something needs attention; warnings and errors go to `logger` (the console by default) with a stable `code`; `chameleon.on('ready' \| 'change' \| 'refresh' \| 'error', ...)` tells your code |
+| `getInstance(name, template, { hash_seed })`        | `getInstance(name, { default })`; there is no instance seed: each experiment has its own, and the import copies the old one into what it moves                                                               |
+| `{ skip_template_validation: true }`                | `getInstance(name, { default, validate })`: your own check replaces the shape check; there is no switch that turns checking off                                                                              |
 
 `create()` is asynchronous: it lists the store, reads every instance's document and resolves only when the
 configuration is in memory, so there is no window in which `getVariation` returns nothing useful. If the
-store cannot be reached or a document is refused (invalid, or another format version) it rejects with a `StartupError`; the opt-in `startup: 'serve-defaults'`
-boots anyway and serves what it can read ([section 2](#2-handles-created-at-module-load-in-commonjs)).
+store cannot be reached or a document is refused (invalid, or another format version) it rejects with a `StartupError`.
+**Open your port after it** and the old library's gap is gone: a new container no longer serves the default while it loads. The playbook is
+[start and deploy](start-and-deploy.md); an application that cannot wait uses `createInBackground()`
+([section 2](#2-handles-created-at-module-load-in-commonjs)).
 
 ```ts
 import { OpenChameleon } from 'openchameleon'
@@ -538,9 +540,41 @@ shows how they become keys.
 ## 2. Handles created at module load in CommonJS
 
 Many applications wrote `const paywall = chameleon.getInstance('paywall', template)` at the top of a
-module, so the handle existed the moment the module was `require`d. That is no longer possible: an
-instance comes from a `Chameleon` that `create()` returns, and `create()` is asynchronous. A CommonJS file
-has no top-level `await`. There are two patterns that are correct; pick one per application.
+module, so the handle existed the moment the module was `require`d. `create()` is asynchronous, and a CommonJS file has no
+top-level `await`, so use `createInBackground()`: it returns at once, and the handles keep their place. There are two patterns; pick
+one per application.
+
+**Keep the handles where they are, and wait before you listen.** The shortest move:
+
+```js
+// chameleon.js
+const { OpenChameleon } = require('openchameleon')
+const { s3 } = require('@openchameleon/s3')
+const { sendExposure } = require('./analytics') // yours: section 11
+module.exports = OpenChameleon.createInBackground({
+  storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
+  onExposure: sendExposure,
+})
+
+// paywall.js: at the top of the file, as before
+const chameleon = require('./chameleon')
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
+
+// server.js: the only place that waits
+const chameleon = require('./chameleon')
+const server = require('./app') // yours
+
+async function main() {
+  await chameleon.waitUntilReady({ timeoutMs: 60_000 })
+  server.listen(3000)
+}
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})
+```
+
+Do not leave the wait out: a request that comes earlier gets the default, as with the old library, and the log says `NOT_READY`.
 
 **Bootstrap: create once at startup, hand out the instance.** Start the library in your entry point, before the
 server listens, and let the rest of the code ask for the instance:
@@ -599,84 +633,49 @@ main().catch((error: unknown) => {
 Modules that used to build their handle on `require` now call `paywallInstance()` where the result is used (not
 at module load). `getVariation` stays synchronous, so a request handler needs no `await` for it.
 
-**Lazy: create on first use.** When there is no single entry point to put startup in (a library, a worker, a
-test), memoise the promise, and reset it when `create()` fails so the next call tries again:
-
-```ts
-import { OpenChameleon, type Chameleon } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
-
-const DEFAULT = { layout: 'classic', trialDays: 7 }
-
-let started: Promise<Chameleon> | undefined
-
-export function chameleon(): Promise<Chameleon> {
-  started ??= OpenChameleon.create({
-    storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-    onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
-  }).catch((error: unknown) => {
-    started = undefined // a failed start is not remembered
-    throw error
-  })
-  return started
-}
-
-export async function paywallPage(userId: string) {
-  const paywall = (await chameleon()).getInstance('paywall', { default: DEFAULT })
-  return paywall.getVariation(userId).data
-}
-```
-
-Only the first call waits; every later call resolves from the same promise, and `getInstance` and
-`getVariation` are synchronous after it.
-
 **A polled "is it initialised" flag.** The old instance had an `isInitialized` property, and applications
-polled it (or called `reinitializeMainIndex()` to force a reload). Neither exists. Readiness is the
-resolution of `create()`: delete the polling loop and `await` the promise. A health endpoint that wants
-more than "started" asks `status()`, which answers from memory. Its `ready` is true once a listing of the
-store has answered and at least one of the documents it showed was loaded, or it showed none, and stays true from
-then on; it says nothing about one particular instance, which you look for in `status().instances`. The example
+polled it (or called `reinitializeMainIndex()` to force a reload). Neither exists. Delete the polling
+loop and `await` the promise of `create()`, or `waitUntilReady()`. A health endpoint that wants
+more than "started" asks `status()`, which answers from memory. Its `ready` is true once everything the
+store lists has been loaded, and stays true from then on; it says nothing about one particular instance, which you look
+for in `status().instances`. The example
 below shows it.
 
 **Booting while the store is down.** The old library never failed to start: with the bucket unreachable it
 served `null` until a refresh succeeded, and your code used its own fallback. By default `create()` rejects instead, and the
-application chooses what to do: stop (the usual choice for a misconfigured bucket, because the failure is loud)
-or start anyway. To start anyway, pass `startup: 'serve-defaults'`:
+application stops: the usual choice, because the failure is loud and a release then keeps its old servers. To start anyway, use
+`createInBackground()` and do not wait:
 
 ```ts
-import { OpenChameleon, type Chameleon } from 'openchameleon'
+import { OpenChameleon } from 'openchameleon'
 import { s3 } from '@openchameleon/s3'
 
 declare const log: { warn(message: string, fields: object): void }
 
-let chameleon: Chameleon | undefined
+export const chameleon = OpenChameleon.createInBackground({
+  storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
+  onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
+})
 
-export async function connect(): Promise<void> {
-  chameleon = await OpenChameleon.create({
-    storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
-    onExposure: () => {}, // placeholder; it also silences EXPOSURES_NOT_RECORDED. Send exposures to your analytics (section 11)
-    startup: 'serve-defaults',
-    onError: ({ code }) => {
-      if (code === 'REFRESH_FAILED') log.warn('experiments are on defaults or stale', { code })
-    },
-  })
-}
+chameleon.on('error', ({ code }) => {
+  if (code === 'REFRESH_FAILED') log.warn('experiments are on defaults or stale', { code })
+})
 
-/** For a health check. False until something is loaded, or there is nothing to load. */
-export const ready = (): boolean => chameleon?.status().ready === true
+/** For a health check. False until everything the store lists is loaded. */
+export const ready = (): boolean => chameleon.status().ready
 ```
 
-While the store has not been read, every `getVariation` answers your default and **no exposure is recorded**; the refresh keeps trying by itself
-([start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down)). `ready` stays false
-until then, so do not gate traffic on it if serving defaults is acceptable: new servers would be held back for as long
-as the outage lasts.
+While the store has not been read, every `getVariation` answers your default and **no exposure is recorded**; the refresh keeps
+trying by itself ([when the store is down](start-and-deploy.md#when-the-store-is-down)). `ready` stays false until everything is
+loaded, so do not gate traffic on it if serving defaults is acceptable: new servers would be held back for as long as the outage
+lasts.
 
-A new or wrong bucket or prefix is not a failure of the store: `create()` resolves, warns `STORE_EMPTY` and every
-instance serves its default, so alert on that code.
+A bucket or folder that does not exist is a failure of the store. A wrong prefix, or a bucket with no experiments in it, is not:
+the library starts, warns `STORE_EMPTY` and every instance serves its default, so alert on that code.
 
 After startup nothing is thrown for a store failure: the library keeps serving the last good copy and writes
 `REFRESH_FAILED` and, after ten refreshes in a row that did not fully succeed, `CONFIG_STALE`
-([log lines](../packages/openchameleon/README.md#log-lines-and-hooks)).
+([log lines](../packages/openchameleon/README.md#log-lines-and-events)).
 
 ## 3. Management code that called the instance getter without a template
 
@@ -1122,7 +1121,7 @@ After the unfreeze, remove `s3:CreateBucket` and the write permission from the r
 is the point of the move. The S3 adapter's [permissions](../packages/s3/README.md#permissions) and `expectedBucketOwner`
 option are the reference.
 
-**Watching it.** Pass a `logger` and the three hooks, and alert on `STORE_EMPTY`, `DOCUMENT_REFUSED` and `CONFIG_STALE` at least
+**Watching it.** Pass a `logger`, listen to the `error` event, and alert on `STORE_EMPTY`, `DOCUMENT_REFUSED` and `CONFIG_STALE` at least
 ([the usage guide](usage.md#9-watch-it-run)). The old library wrote to the console only, and its failures were
 silent.
 

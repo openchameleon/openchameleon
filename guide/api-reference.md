@@ -22,7 +22,7 @@
   - [Options of `getInstance` and `getVariation`](#options-of-getinstance-and-getvariation)
   - [Management calls](#management-calls)
   - [Options of the management calls](#options-of-the-management-calls)
-  - [Hooks and their arguments](#hooks-and-their-arguments)
+  - [Events](#events)
   - [The file adapter](#the-file-adapter)
   - [Errors](#errors)
   - [Types](#types)
@@ -59,16 +59,17 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 
 ### Runtime
 
-| Export                                | Kind     | What it is                                                                                                                                                                   | Detail                                                                              |
-| ------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `OpenChameleon`                       | constant | an object with two functions, `create` and `manage`; importing the package does nothing until one is called                                                                  | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate) |
-| `OpenChameleon.create(options)`       | function | loads every instance's document, starts the refresh timer and resolves to a `Chameleon`; rejects with a `StartupError` when the store cannot be read                         | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate) |
-| `OpenChameleon.manage(name, options)` | function | resolves to a `ManagementHandle` for one instance, for code with no default to give (the command line, scripts, CI); reads only that instance, starts no timer, logs nothing | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)        |
+| Export                                      | Kind     | What it is                                                                                                                                                                   | Detail                                                                                           |
+| ------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `OpenChameleon`                             | constant | an object with three functions, `create`, `createInBackground` and `manage`; importing the package does nothing until one is called                                          | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
+| `OpenChameleon.create(options)`             | function | loads every instance's document, starts the refresh timer and resolves to a `Chameleon`; rejects with a `StartupError` when the store cannot be read                         | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
+| `OpenChameleon.createInBackground(options)` | function | returns a `Chameleon` at once and loads in the background; throws only for invalid options                                                                                   | [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) |
+| `OpenChameleon.manage(name, options)`       | function | resolves to a `ManagementHandle` for one instance, for code with no default to give (the command line, scripts, CI); reads only that instance, starts no timer, logs nothing | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
 
 ### Options of `create`
 
-`OpenChameleon.create(options)` takes a `CreateOptions`. A missing `storage` is a `TypeError`, and an out-of-range number or
-`startup` value is a `RangeError`; `create` is asynchronous, so both arrive as a rejection.
+Both take a `CreateOptions`. A missing `storage` is a `TypeError`, and an out-of-range number is a `RangeError`: `create`
+rejects with them, and `createInBackground` throws them.
 
 | Option              | Type                                | Default           | What it does                                                                                                                                                                  |
 | ------------------- | ----------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,10 +79,6 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 | `refreshIntervalMs` | `number`                            | `30000`           | how often the store is re-read, in milliseconds; a positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`                            |
 | `maxDocumentBytes`  | `number`                            | `1048576` (1 MiB) | the largest document read or written, in bytes; a positive integer, or `create` rejects with a `RangeError`                                                                   |
 | `maxLocaleValues`   | `number`                            | `500000`          | the most payload values one document may hold across its locales; a positive integer, or `create` rejects with a `RangeError`; the same on every server and tool of one store |
-| `startup`           | `'fail-fast'` or `'serve-defaults'` | `'fail-fast'`     | what `create` does when the store or a document cannot be read at startup: reject, or resolve and serve what it could read                                                    |
-| `onStart`           | `(info: StartInfo) => unknown`      | none              | hook: called once, at the first listing that answers                                                                                                                          |
-| `onRefresh`         | `(info: RefreshInfo) => unknown`    | none              | hook: called after each later refresh that read what it had to, with what changed or went; not for a failed read or an emptied store                                          |
-| `onError`           | `(info: ErrorInfo) => unknown`      | none              | hook: called for a `warn` or `error` line the library logs, except as [Log codes](#log-codes) says                                                                            |
 
 Detail: [Start the library](../packages/openchameleon/README.md#start-the-library-openchameleoncreate) and
 [Start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down).
@@ -98,16 +95,19 @@ Detail: [Start the library](../packages/openchameleon/README.md#start-the-librar
 
 ### The `Chameleon` calls
 
-What `create` resolves to.
+What `create` resolves to and `createInBackground` returns.
 
-| Call                         | Kind   | What it does                                                                                                                                                                                                                         | Detail                                                                                     |
-| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `getInstance(name, options)` | method | the instance called `name`, with the default you give; the same instance every time for the same default                                                                                                                             | [getInstance](../packages/openchameleon/README.md#name-the-part-under-test-getinstance)    |
-| `manage(name)`               | method | the management calls for an instance with no default and no `getVariation`; payloads written through it are not shape-checked                                                                                                        | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)               |
-| `getAllInstances()`          | method | the name of every instance that has a document, in alphabetical order                                                                                                                                                                | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close) |
-| `getActiveInstances()`       | method | the name of every instance whose document has a live experiment, in alphabetical order                                                                                                                                               | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close) |
-| `status()`                   | method | `ready` (true, and then for good, once a listing has answered and a document it showed was loaded, or it showed none), `lastGoodRefreshAt` and each held instance's `configVersion`, from memory; never throws, also after `close()` | [status](../packages/openchameleon/README.md#what-this-server-holds-status)                |
-| `close()`                    | method | stops the refresh loop; safe to call twice; returns a promise                                                                                                                                                                        | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close) |
+| Call                         | Kind   | What it does                                                                                                                                                                                                             | Detail                                                                                           |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `getInstance(name, options)` | method | the instance called `name`, with the default you give; the same instance every time for the same default                                                                                                                 | [getInstance](../packages/openchameleon/README.md#name-the-part-under-test-getinstance)          |
+| `manage(name)`               | method | the management calls for an instance with no default and no `getVariation`; payloads written through it are not shape-checked                                                                                            | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
+| `getAllInstances()`          | method | the name of every instance that has a document, in alphabetical order                                                                                                                                                    | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close)       |
+| `getActiveInstances()`       | method | the name of every instance whose document has a live experiment, in alphabetical order                                                                                                                                   | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close)       |
+| `status()`                   | method | `ready` (true, and then for good, once everything the store lists has been loaded; an empty store counts), `lastGoodRefreshAt` and each held instance's `configVersion`, from memory; never throws, also after `close()` | [status](../packages/openchameleon/README.md#what-this-server-holds-status)                      |
+| `waitUntilReady(options?)`   | method | resolves when `status().ready` is true; with `{ timeoutMs }` rejects with `StartupError` `NOT_READY` after that long, and loading goes on; `close()` rejects it too; the message says what is missing                    | [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) |
+| `on(event, listener)`        | method | adds a listener for an event; returns the object                                                                                                                                                                         | [Events](#events)                                                                                |
+| `off(event, listener)`       | method | removes it; returns the object                                                                                                                                                                                           | [Events](#events)                                                                                |
+| `close()`                    | method | stops the refresh loop and every event; safe to call twice; returns a promise                                                                                                                                            | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close)       |
 
 An `Instance` (from `getInstance`) has everything in [Management calls](#management-calls) and these:
 
@@ -169,19 +169,23 @@ rejects with a typed error. Detail: [Manage experiments](../packages/openchamele
 | `options.expectedVersion` | every write               | `string` or `null`                   | none                            | the `version` that `readExperiments()` returned: the write is refused as `CONFLICT`, writing nothing, if the stored document is no longer that version (`null`: the instance had no document); absent, the call applies to whatever the store holds when it reads |
 | `options.continueFrom`    | `createExperiment`        | `string`                             | none                            | the name of an earlier experiment on the instance whose seed and split this one takes, so every user keeps their arm                                                                                                                                              |
 
-### Hooks and their arguments
+### Events
 
-| Hook or argument                          | Shape                                                                                                                                                                                        |
+| Event or function                         | When, and its argument                                                                                                                                                                       |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onStart(info)`                           | `StartInfo`: `{ instances: { name, configVersion }[] }`, the hash of each document's bytes                                                                                                   |
-| `onRefresh(info)`                         | `RefreshInfo`: `{ changed: string[], removed: string[] }`, the instances whose document changed or appeared, and those that went                                                             |
-| `onError(info)`                           | `ErrorInfo`: `{ code: LogCode, level: 'warn' or 'error', instance?: string, message: string }`; never an id or a payload                                                                     |
+| `ready`                                   | once, when `status().ready` turns true (a later listener is still told): `ReadyInfo`, `{ instances: { name, configVersion }[] }`, the hash of each document's bytes                          |
+| `change`                                  | once ready, after a refresh that changed what is served, before `refresh`; not for this process's own writes: `RefreshInfo`, `{ changed: string[], removed: string[] }`                      |
+| `refresh`                                 | after each later refresh that read what it had to: `RefreshInfo`; not for a failed read or an emptied store                                                                                  |
+| `error`                                   | with each `warn` or `error` line, except `LISTENER_FAILED`: `ErrorInfo`, `{ code: LogCode, level: 'warn' or 'error', instance?: string, message: string }`; never an id or a payload         |
 | `onExposure(event)`                       | `ExposureEvent`: `schemaVersion` (1), `instance`, `experiment`, `variation`, `unit`, `unitId`, `revision`, `configVersion`, `algorithmVersion`, `timestamp` (ISO 8601 UTC) and `exposureKey` |
 | `logger.info/warn/error(message, fields)` | `Logger` methods; `fields` is `LogFields`: `{ code: LogCode, ...more }`                                                                                                                      |
 
-A hook is never awaited; one that throws or rejects is caught and logged as `HOOK_FAILED`. Detail:
+Several listeners may be added to one event; they are called in the order added, and the same function twice is called once.
+A listener is never awaited; one that throws or rejects is caught and logged as `LISTENER_FAILED`. An `error` event nobody
+listens to does nothing. An unknown event or a listener that is not a function is a `TypeError`. Detail:
+[Start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down),
 [Exposure](../packages/openchameleon/README.md#exposure-onexposure) and
-[Log lines and hooks](../packages/openchameleon/README.md#log-lines-and-hooks).
+[Log lines and events](../packages/openchameleon/README.md#log-lines-and-events).
 
 ### The file adapter
 
@@ -230,7 +234,8 @@ Every item here is exported as a type from `openchameleon`. Detail: [Exported ty
 | `ExperimentState`                                                                                                    | `'draft'`, `'live'`, `'stopped'` or `'archived'`                                                                  |
 | `HistoryEntry`                                                                                                       | one recorded change: `change`, `at`, `revision`, and when given `with` (a swap's other experiment) and `operator` |
 | `ExposureEvent`                                                                                                      | what `onExposure` receives                                                                                        |
-| `Hooks`, `StartInfo`, `RefreshInfo`, `ErrorInfo`                                                                     | the three optional hooks and their arguments                                                                      |
+| `ChameleonEvents`, `ChameleonEvent`, `ChameleonListener<E>`                                                          | each event's argument, the event names, and the listener of one event                                             |
+| `ReadyInfo`, `RefreshInfo`, `ErrorInfo`                                                                              | what the events hand their listeners                                                                              |
 | `Logger`, `LogFields`, `LogLevel`, `LogCode`                                                                         | the logger interface, its fields object, `'info'`, `'warn'` or `'error'`, and the [log codes](#log-codes)         |
 | `ErrorCode`, `StartupErrorCode`, `ValidationErrorCode`, `ConflictErrorCode`, `NotFoundErrorCode`, `StorageErrorCode` | the unions of the [error codes](#error-codes)                                                                     |
 | `ChameleonErrorOptions`                                                                                              | the optional second argument of every error: `{ cause? }`                                                         |
@@ -451,25 +456,26 @@ already in the target that is invalid, and `INVALID_SPLIT_TABLE`).
 
 ## Log codes
 
-Every line is `logger.<level>(message, { code, ...fields })`. A `warn` or `error` line also calls `onError` with the same
-code and message, except `HOOK_FAILED`, which never calls it. A line is limited to one per code and instance per 60 seconds.
+Every line is `logger.<level>(message, { code, ...fields })`. A `warn` or `error` line also raises the `error` event with the same
+code and message, except `LISTENER_FAILED`, which never does. A line is limited to one per code and instance per 60 seconds.
 No line carries a payload, a user's id, a stored key or document text. Detail:
-[Log lines and hooks](../packages/openchameleon/README.md#log-lines-and-hooks).
+[Log lines and events](../packages/openchameleon/README.md#log-lines-and-events).
 
-| Code                     | Level   | Written when                                                                                                                        | Fields beside `code`                                                                                                                                   |
-| ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `EXPOSURES_NOT_RECORDED` | `warn`  | at startup, when there is no `onExposure`                                                                                           | none                                                                                                                                                   |
-| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak of refreshes; the last good copy keeps serving, or the default where there is none              | `error`                                                                                                                                                |
-| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then every hour while the streak lasts                                       | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has); `instances` when only some are refused or unread |
-| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                       |
-| `DOCUMENT_REFUSED`       | `error` | a refresh, or a startup with `serve-defaults`, refused a stored document, or the listing skipped a name that is not a regular file  | `instance`, `check`, and for `size` also `maxDocumentBytes` and, when read, `sizeBytes`                                                                |
-| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held (the last copies keep serving); `warn` at a startup that finds none                | none                                                                                                                                                   |
-| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain                                                                                           | `instance`                                                                                                                                             |
-| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                          | `instance`                                                                                                                                             |
-| `INVALID_PAYLOAD`        | `error` | a stored payload fails the instance's check (its experiment is not served), or a stored locale overlay does (the locale is ignored) | `instance`, `experiment`, `variation`                                                                                                                  |
-| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket; the default was served                                                                   | `instance`, `idType`: the id's type name, never its value                                                                                              |
-| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                      | `instance`, `errorName`, and `errorCode` when the error has one                                                                                        |
-| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                               | `hook`, `errorName`, and for `onError` also `forCode`                                                                                                  |
+| Code                     | Level   | Written when                                                                                                                              | Fields beside `code`                                                                                                                                   |
+| ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EXPOSURES_NOT_RECORDED` | `warn`  | on the first load, when there is no `onExposure`                                                                                          | none                                                                                                                                                   |
+| `REFRESH_FAILED`         | `warn`  | the first store failure of a streak of refreshes; the last good copy keeps serving, or the default where there is none                    | `error`                                                                                                                                                |
+| `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then every hour while the streak lasts                                             | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has); `instances` when only some are refused or unread |
+| `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                      | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                       |
+| `DOCUMENT_REFUSED`       | `error` | a refresh, or the first load of `createInBackground`, refused a stored document, or the listing skipped a name that is not a regular file | `instance`, `check`, and for `size` also `maxDocumentBytes` and, when read, `sizeBytes`                                                                |
+| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held (the last copies keep serving); `warn` at a first load that finds none                   | none                                                                                                                                                   |
+| `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain                                                                                                 | `instance`                                                                                                                                             |
+| `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                | `instance`                                                                                                                                             |
+| `INVALID_PAYLOAD`        | `error` | a stored payload fails the instance's check (its experiment is not served), or a stored locale overlay does (the locale is ignored)       | `instance`, `experiment`, `variation`                                                                                                                  |
+| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket; the default was served                                                                         | `instance`, `idType`: the id's type name, never its value                                                                                              |
+| `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                            | `instance`, `errorName`, and `errorCode` when the error has one                                                                                        |
+| `LISTENER_FAILED`        | `error` | a listener of an event threw or rejected                                                                                                  | `event`, `errorName`, and for `error` also `forCode`                                                                                                   |
+| `NOT_READY`              | `warn`  | `getVariation` served a default before everything the store lists was loaded (`createInBackground`); once per object                      | none                                                                                                                                                   |
 
 The `check` field of `DOCUMENT_REFUSED` is the rule the document broke: `size`, `encoding`, `json`, `forbiddenKey`,
 `formatVersion`, `structure`, `name`, `label`, `unit`, `operator`, `locale`, `duplicateExperiment`, `duplicateArm`, `seed`,
@@ -485,7 +491,8 @@ Every error the library raises is a `ChameleonError` with one of these stable co
 | `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw                                                              |
 | `STORE_ACCESS_DENIED`            | `StartupError`    | the store refuses the read at startup                                                                                                              |
 | `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one                                                            |
-| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule                                                                               |
+| `INVALID_DOCUMENT`               | `StartupError`    | a stored document is too large, not UTF-8, not JSON or breaks a rule, or a link or a folder has its name                                           |
+| `NOT_READY`                      | `StartupError`    | `waitUntilReady` passed its `timeoutMs`, or `close()` was called before the experiments were loaded                                                |
 | `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule                                                                                            |
 | `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                                        |
 | `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass `maxLocaleValues` payload values across locales, or the store refuses it |
@@ -505,7 +512,7 @@ Every error the library raises is a `ChameleonError` with one of these stable co
 | `STORAGE_FAILED`                 | `StorageError`    | a read or write failed after startup, or the adapter threw                                                                                         |
 | `CONDITIONAL_WRITES_UNSUPPORTED` | `StorageError`    | a management write through an adapter that does not declare compare-and-set                                                                        |
 
-Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes`, `maxLocaleValues` or `startup` out of range is a
+Beside these, a missing `storage` is a `TypeError`, a `refreshIntervalMs`, `maxDocumentBytes`, `maxLocaleValues` or `timeoutMs` out of range is a
 `RangeError`, a management call given a name on its own where `{ name }` is expected is a `TypeError`, and `s3()` and `s3Reader()` throw a `TypeError` for options that cannot work.
 
 ## Environment variables

@@ -176,7 +176,7 @@ describe('two writes to one instance whose results arrive out of order', () => {
   })
 })
 
-describe('onRefresh does not report an instance this process wrote while the pass held its reading', () => {
+describe('the refresh event does not report an instance this process wrote while the pass held its reading', () => {
   it('changed leaves out an instance another process changed and this process then wrote', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc({ state: 'live' })))
     const paywall = h.runtime.getInstance('paywall', { default: DEFAULT })

@@ -90,7 +90,7 @@ a bucket in memory, and then:
   event nowhere else (`packages/openchameleon/src/runtime/exposure.ts`, `types.ts`);
 - `openchameleon import --check-ids <file>` reads ids from your file to compare arms; it keeps and prints none of them
   (`packages/cli/src/import/verify.ts`, `checkIds`);
-- it is **not** in any log line or `onError` payload: the line for an id the library cannot bucket carries only the id's type
+- it is **not** in any log line or `error` event: the line for an id the library cannot bucket carries only the id's type
   (`idType`, in `packages/openchameleon/src/runtime/serve.ts`), and a failure of `onExposure` carries only the error's name and
   code, never its message (`exposure.ts`, `failureFields`).
 
@@ -101,7 +101,7 @@ the experiment key, the variation, the revision, a document hash and a timestamp
 ## What is logged
 
 The library writes lines to the logger you pass, or to the console when you pass none (`console.info`, `console.warn` and
-`console.error` in `packages/openchameleon/src/runtime/runtime.ts`), and calls `onError` for warnings and errors. A line carries
+`console.error` in `packages/openchameleon/src/runtime/runtime.ts`), and raises the `error` event for warnings and errors. A line carries
 a code, an instance name and counts or names, never an id, a payload or a locale; the codes and their fields are tabulated in
 [`packages/openchameleon/src/runtime/README.md`](packages/openchameleon/src/runtime/README.md). The command line writes its
 results and questions to standard output and standard error.

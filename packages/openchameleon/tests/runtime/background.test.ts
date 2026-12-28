@@ -1,12 +1,14 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
+import { OpenChameleon } from '@/api/open-chameleon.js'
 import { StartupError, ValidationError } from '@/core/errors.js'
-import { Runtime } from '@/runtime/runtime.js'
+import { MAX_REFRESH_INTERVAL_MS, Runtime } from '@/runtime/runtime.js'
 import { STALE_AFTER_REFRESHES } from '@/runtime/staleness.js'
-import type { ExposureEvent } from '@/runtime/types.js'
+import type { ExposureEvent, LogFields } from '@/runtime/types.js'
 import { control, slideshow } from '../helpers/management-kit.js'
 import {
   arm,
+  backgroundHarness,
   bytesOf,
   controlledAdapter,
   doc,
@@ -18,7 +20,6 @@ import type { ControlledAdapter, Fault, Harness } from '../helpers/runtime-kit.j
 
 const INTERVAL = 30_000
 const DEFAULT = { layout: 'classic', trialDays: 7 }
-const SERVE_DEFAULTS = { startup: 'serve-defaults' } as const
 
 /** A harness whose store is down at startup, with one live document stored, and every exposure recorded. */
 async function degraded(
@@ -26,65 +27,71 @@ async function degraded(
   extra: Parameters<typeof startHarness>[1] = {},
 ): Promise<Harness & { readonly exposures: ExposureEvent[] }> {
   const exposures: ExposureEvent[] = []
-  const h = await startHarness(
+  const h = await backgroundHarness(
     async (a) => {
       await a.put('paywall', doc({ state: 'live' }))
       a.listFault = fault
     },
-    { ...SERVE_DEFAULTS, onExposure: (event) => void exposures.push(event), ...extra },
+    { onExposure: (event) => void exposures.push(event), ...extra },
   )
   return Object.assign(h, { exposures })
 }
 
 const IDS = Array.from({ length: 40 }, (_, i) => `user-${i}`)
 
-describe('startup: serve-defaults resolves where fail-fast rejects', () => {
-  it('rejects by default and with startup: fail-fast, whatever the store failure (unchanged behaviour)', async () => {
-    for (const startup of [undefined, 'fail-fast'] as const) {
-      for (const fault of ['unreachable', 'failed', 'throw', 'accessDenied'] as const) {
-        const error = await startHarness(async (a) => void (a.listFault = fault), {
-          startup,
-        }).then(
-          () => undefined,
-          (e: unknown) => e,
-        )
-        expect(error, `${String(startup)} ${fault}`).toBeInstanceOf(StartupError)
-      }
+describe('createInBackground rejects nothing that create rejects', () => {
+  it('create still rejects for every store failure', async () => {
+    for (const fault of ['unreachable', 'failed', 'throw', 'accessDenied'] as const) {
+      const starting = startHarness(async (a) => void (a.listFault = fault))
+      await expect(starting, fault).rejects.toThrow(StartupError)
     }
   })
 
-  it('resolves for every store failure at startup: unreachable, failed, a throw, a refused listing or read, a timeout', async () => {
+  it('gives an object for every store failure: unreachable, failed, a throw, a refused listing or read', async () => {
     for (const fault of ['unreachable', 'failed', 'throw', 'accessDenied'] as const) {
       const h = await degraded(fault)
       expect(h.chameleon.getAllInstances(), fault).toEqual([])
+      expect(h.chameleon.status().ready, fault).toBe(false)
       await h.chameleon.close()
     }
     for (const fault of ['unreachable', 'failed', 'throw', 'accessDenied'] as const) {
-      const h = await startHarness(async (a) => {
+      const h = await backgroundHarness(async (a) => {
         await a.put('paywall', doc({ state: 'live' }))
         a.readFault = fault
-      }, SERVE_DEFAULTS)
+      })
       expect(h.chameleon.getAllInstances(), `read ${fault}`).toEqual([])
+      expect(h.chameleon.status().ready, `read ${fault}`).toBe(false)
       await h.chameleon.close()
     }
   })
 })
 
-describe('the first pass under serve-defaults is bounded at 5 seconds', () => {
+describe('create with a hung store', () => {
+  it('rejects at the full pass deadline, no earlier', async () => {
+    const storage = controlledAdapter()
+    storage.list = () => new Promise(() => undefined)
+    const clock = new FakeClock()
+    let outcome: unknown = 'pending'
+    Runtime.start({ storage }, { clock }).catch((error: unknown) => (outcome = error))
+    await clock.advance(3 * INTERVAL - 1)
+    expect(outcome).toBe('pending')
+    await clock.advance(1)
+    expect(outcome).toMatchObject({ code: 'STORE_UNREACHABLE' })
+  })
+})
+
+describe('the first pass of createInBackground', () => {
   /**
    * A runtime whose listings follow `plan` in order, each answering after that many ms of fake time
    * or never, and prompt after the plan is spent. The random source is fixed, so every refresh waits
    * exactly one interval.
    */
-  async function slowFirstList(
-    plan: number | 'never' | readonly (number | 'never')[],
-    options: { startup?: 'serve-defaults' } = SERVE_DEFAULTS,
-  ) {
+  async function slowFirstList(plan: 'never' | readonly (number | 'never')[]) {
     const adapter = controlledAdapter()
     await adapter.put('paywall', doc({ state: 'live' }))
     const clock = new FakeClock()
     const realList = adapter.list.bind(adapter)
-    const steps = [...(Array.isArray(plan) ? plan : [plan])]
+    const steps = plan === 'never' ? [plan] : [...plan]
     const listCalls = { count: 0 }
     adapter.list = (prefix) => {
       listCalls.count += 1
@@ -97,109 +104,82 @@ describe('the first pass under serve-defaults is bounded at 5 seconds', () => {
     }
     const exposures: ExposureEvent[] = []
     const codes: { code: unknown; error: unknown }[] = []
-    const starts: unknown[] = []
-    const started = Runtime.start(
+    const ready: unknown[] = []
+    const record = (_m: string, f: LogFields): void => {
+      codes.push({ code: f.code, error: f.error })
+    }
+    const runtime = Runtime.startInBackground(
       {
         storage: adapter,
-        ...options,
         onExposure: (e) => void exposures.push(e),
-        onStart: (i) => starts.push(i),
-        logger: {
-          info: (_m, f) => codes.push({ code: f.code, error: f.error }),
-          warn: (_m, f) => codes.push({ code: f.code, error: f.error }),
-          error: (_m, f) => codes.push({ code: f.code, error: f.error }),
-        },
+        logger: { info: record, warn: record, error: record },
       },
       { clock, random: () => 0.5 },
-    )
-    const state = {
-      settled: 'pending' as 'pending' | 'resolved' | 'rejected',
-      error: undefined as unknown,
-    }
-    started.then(
-      () => void (state.settled = 'resolved'),
-      (e: unknown) => void ((state.settled = 'rejected'), (state.error = e)),
-    )
-    return { listCalls, adapter, clock, started, state, exposures, codes, starts }
+    ).on('ready', (info) => ready.push(info))
+    await clock.advance(0)
+    return { listCalls, adapter, clock, runtime, exposures, codes, ready }
   }
 
-  it('a hung store resolves at 5 s, no earlier, serving defaults with REFRESH_FAILED unreachable', async () => {
+  it('is given up at the pass deadline, no earlier, serving defaults with REFRESH_FAILED unreachable', async () => {
     const t = await slowFirstList('never')
-    await t.clock.advance(4_999)
-    expect(t.state.settled).toBe('pending')
+    await t.clock.advance(3 * INTERVAL - 1)
+    expect(t.codes).toEqual([])
     await t.clock.advance(1)
-    expect(t.state.settled).toBe('resolved')
-    const runtime = await t.started
-    const paywall = runtime.getInstance('paywall', { default: DEFAULT })
+    const paywall = t.runtime.getInstance('paywall', { default: DEFAULT })
     expect(paywall.getVariation('u1').variation).toBeNull()
     expect(t.codes).toContainEqual({ code: 'REFRESH_FAILED', error: 'unreachable' })
     expect(t.exposures).toEqual([])
-    await runtime.close()
+    await t.runtime.close()
   })
 
-  it('a store that answers in 4.9 s boots live, with no alert', async () => {
-    const t = await slowFirstList(4_900)
-    await t.clock.advance(4_900)
-    expect(t.state.settled).toBe('resolved')
-    const runtime = await t.started
-    const paywall = runtime.getInstance('paywall', { default: DEFAULT })
+  it('goes live with no alert when the store answers just before the deadline', async () => {
+    const t = await slowFirstList([3 * INTERVAL - 100])
+    await t.clock.advance(3 * INTERVAL - 100)
+    const paywall = t.runtime.getInstance('paywall', { default: DEFAULT })
     expect(paywall.getVariation('u1').experiment).toBe('paywall-2026')
-    expect(t.codes.map((c) => c.code)).toEqual([])
-    expect(t.starts).toHaveLength(1)
-    await runtime.close()
+    expect(t.codes).toEqual([])
+    expect(t.ready).toHaveLength(1)
+    await t.runtime.close()
   })
 
-  it('the abandoned first pass, answering late, installs nothing and records nothing; the next refresh goes live', async () => {
-    const t = await slowFirstList(6_000)
-    await t.clock.advance(5_000)
-    const runtime = await t.started
-    const paywall = runtime.getInstance('paywall', { default: DEFAULT })
-    await t.clock.advance(1_500) // the late answer arrives at 6 s
+  it('once given up, answering late, installs nothing and records nothing; the next refresh goes live', async () => {
+    const t = await slowFirstList([3 * INTERVAL + 1000])
+    await t.clock.advance(3 * INTERVAL)
+    const paywall = t.runtime.getInstance('paywall', { default: DEFAULT })
+    await t.clock.advance(1500) // the late answer arrives
     expect(t.adapter.calls.reads).toEqual([]) // the abandoned pass starts no reads
     for (const id of IDS) expect(paywall.getVariation(id).variation).toBeNull()
     expect(t.exposures).toEqual([])
-    expect(t.starts).toEqual([])
+    expect(t.ready).toEqual([])
     await t.clock.advance(INTERVAL)
     expect(paywall.getVariation('u1').experiment).toBe('paywall-2026')
     expect(t.exposures).toHaveLength(1)
-    expect(t.starts).toHaveLength(1)
-    await runtime.close()
+    expect(t.ready).toHaveLength(1)
+    await t.runtime.close()
   })
 
-  it('a late answer from the abandoned first pass does not disarm the deadline of a later refresh', async () => {
-    // First listing answers at 40 s; the refresh that starts at 35 s hangs on its own listing.
-    const t = await slowFirstList([40_000, 'never'])
-    await t.clock.advance(5_000)
-    const runtime = await t.started
-    await t.clock.advance(30_000)
+  it('answering late does not disarm the deadline of a later refresh', async () => {
+    // The first listing answers at 125 s; the refresh that starts at 120 s hangs on its own listing.
+    const t = await slowFirstList([4 * INTERVAL + 5000, 'never'])
+    await t.clock.advance(4 * INTERVAL)
     expect(t.listCalls.count).toBe(2)
-    await t.clock.advance(6_000) // the abandoned pass answers at 40 s, mid-refresh
+    await t.clock.advance(6000) // the abandoned pass answers, mid-refresh
     expect(t.listCalls.count).toBe(2)
-    // The refresh began at 35 s, so its deadline is 125 s; it fails, and the next one starts at 155 s.
-    await t.clock.advance(90_000 + INTERVAL)
+    // The refresh began at 120 s, so its deadline is 210 s; it fails, and the next starts at 240 s.
+    await t.clock.advance(3 * INTERVAL + INTERVAL)
     expect(t.listCalls.count).toBe(3)
-    expect(runtime.getInstance('paywall', { default: DEFAULT }).getVariation('u1').experiment).toBe(
-      'paywall-2026',
-    )
-    await runtime.close()
+    const paywall = t.runtime.getInstance('paywall', { default: DEFAULT })
+    expect(paywall.getVariation('u1').experiment).toBe('paywall-2026')
+    await t.runtime.close()
     expect(t.clock.pending).toBe(0)
-  })
-
-  it('without the option a hung store still rejects, at the full pass deadline', async () => {
-    const t = await slowFirstList('never', {} as never)
-    await t.clock.advance(3 * INTERVAL - 1)
-    expect(t.state.settled).toBe('pending')
-    await t.clock.advance(1)
-    expect(t.state.settled).toBe('rejected')
-    expect((t.state.error as StartupError).code).toBe('STORE_UNREACHABLE')
   })
 })
 
-describe('startup: serve-defaults, invalid documents and options', () => {
-  it('resolves for a document that is invalid or newer: its instance serves its default', async () => {
+describe('createInBackground, invalid documents and options', () => {
+  it('serves the default for a document that is invalid or newer', async () => {
     const newer = bytesOf('{"formatVersion":3,"experiments":[]}')
     for (const bytes of [newer, bytesOf('{not json')]) {
-      const h = await startHarness(async (a) => a.put('paywall', bytes), SERVE_DEFAULTS)
+      const h = await backgroundHarness(async (a) => a.put('paywall', bytes))
       expect(h.lines('DOCUMENT_REFUSED').map((l) => l.fields.instance)).toEqual(['paywall'])
       const paywall = h.chameleon.getInstance('paywall', { default: DEFAULT })
       expect(paywall.getVariation('u').variation).toBeNull()
@@ -207,19 +187,35 @@ describe('startup: serve-defaults, invalid documents and options', () => {
     }
   })
 
-  it('still throws for invalid options, and for a startup value it does not know', async () => {
+  it('throws at once for invalid options, with the errors create rejects with, and calls no store', async () => {
     const storage = controlledAdapter()
-    storage.listFault = 'unreachable'
-    await expect(Runtime.start({ ...SERVE_DEFAULTS, storage: undefined as never })).rejects.toThrow(
-      TypeError,
-    )
-    await expect(
-      Runtime.start({ ...SERVE_DEFAULTS, storage, refreshIntervalMs: 0 }),
-    ).rejects.toThrow(RangeError)
-    await expect(Runtime.start({ storage, startup: 'serve-default' as never })).rejects.toThrow(
-      RangeError,
-    )
-    await expect(Runtime.start({ storage, startup: true as never })).rejects.toThrow(RangeError)
+    const bad = [
+      undefined,
+      {},
+      { storage, refreshIntervalMs: 0 },
+      { storage, refreshIntervalMs: MAX_REFRESH_INTERVAL_MS + 1 },
+      { storage, maxDocumentBytes: 0 },
+      { storage, maxLocaleValues: -1 },
+    ]
+    for (const options of bad) {
+      const rejected = await Runtime.start(options as never).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      )
+      expect(rejected).toBeInstanceOf(Error)
+      let thrown: unknown
+      try {
+        OpenChameleon.createInBackground(options as never)
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toMatchObject({
+        name: (rejected as Error).name,
+        message: (rejected as Error).message,
+      })
+    }
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(storage.calls.list).toBe(0)
   })
 })
 
@@ -272,16 +268,18 @@ describe('while the store has not been read: every instance serves its default a
     expect(paywall.getVariation('user-1').experiment).toBe('paywall-2026')
     for (const id of IDS) expect(onboarding.getVariation(id).variation).toBeNull()
     expect(h.exposures.map((e) => e.instance)).toEqual(['paywall'])
-    expect(h.starts.map((s) => s.instances.map((i) => i.name))).toEqual([['paywall']])
+    expect(h.ready).toEqual([])
     h.adapter.readFaultFor = undefined
     await h.clock.advance(INTERVAL + 1000)
     expect(IDS.some((id) => onboarding.getVariation(id).variation !== null)).toBe(true)
-    expect(h.starts).toHaveLength(1)
+    expect(h.ready.map((s) => s.instances.map((i) => i.name))).toEqual([['onboarding', 'paywall']])
   })
 
   it('keeps the refresh loop running on its normal schedule, and close stops it', async () => {
     const h = await degraded()
-    expect(h.clock.pending).toBe(1)
+    // The refresh timer, and the one that holds the process for the listener that waits for `ready`.
+    expect(h.clock.pending).toBe(2)
+    expect(h.clock.held).toBe(1)
     expect(h.clock.nextDelay).toBe(INTERVAL)
     await h.clock.advance(INTERVAL)
     expect(h.adapter.calls.list).toBe(2)
@@ -308,26 +306,26 @@ describe('the first good read switches to the stored documents', () => {
     expect(instance.getVariation('user-1').experiment).toBe('paywall-2026')
   })
 
-  it('reports the switch with onStart once, and onRefresh only for refreshes after it', async () => {
+  it('reports the switch with ready once, and refresh only for refreshes after it', async () => {
     const h = await degraded()
-    expect(h.starts).toEqual([])
+    expect(h.ready).toEqual([])
     h.adapter.listFault = undefined
     await h.clock.advance(INTERVAL + 1000)
-    expect(h.starts).toHaveLength(1)
-    expect(h.starts[0]?.instances.map((i) => i.name)).toEqual(['paywall'])
-    expect(h.starts[0]?.instances[0]?.configVersion).toMatch(/^[0-9a-f]{64}$/)
+    expect(h.ready).toHaveLength(1)
+    expect(h.ready[0]?.instances.map((i) => i.name)).toEqual(['paywall'])
+    expect(h.ready[0]?.instances[0]?.configVersion).toMatch(/^[0-9a-f]{64}$/)
     expect(h.refreshes).toEqual([])
     await h.adapter.put('paywall', doc({ state: 'live', name: 'second' }))
     await h.clock.advance(INTERVAL + 1000)
-    expect(h.starts).toHaveLength(1)
+    expect(h.ready).toHaveLength(1)
     expect(h.refreshes).toEqual([{ changed: ['paywall'], removed: [] }])
   })
 
   it('a store with no documents still switches: the instances then serve their defaults as any empty store does', async () => {
-    const h = await startHarness(async (a) => void (a.listFault = 'unreachable'), SERVE_DEFAULTS)
+    const h = await backgroundHarness(async (a) => void (a.listFault = 'unreachable'))
     h.adapter.listFault = undefined
     await h.clock.advance(INTERVAL + 1000)
-    expect(h.starts).toEqual([{ instances: [] }])
+    expect(h.ready).toEqual([{ instances: [] }])
   })
 
   it('a document refused at the first good read is alerted and its instance keeps the default; the others are served', async () => {
@@ -365,8 +363,7 @@ describe('the alerts for a store that is down from the first moment', () => {
   })
 
   it('warns that no exposure is recorded when onExposure is missing, as a normal startup does', async () => {
-    const h = await startHarness(async (a) => void (a.listFault = 'unreachable'), {
-      ...SERVE_DEFAULTS,
+    const h = await backgroundHarness(async (a) => void (a.listFault = 'unreachable'), {
       onExposure: undefined,
     })
     expect(h.logs.map((l) => l.fields.code)).toEqual(['EXPOSURES_NOT_RECORDED', 'REFRESH_FAILED'])
@@ -415,13 +412,13 @@ describe('a store that fails and recovers, in any order', () => {
       fc.asyncProperty(fc.array(opArb, { maxLength: 40 }), async (ops) => {
         const exposures: ExposureEvent[] = []
         const gens = [1, 1]
-        const h = await startHarness(
+        const h = await backgroundHarness(
           async (a: ControlledAdapter) => {
             for (const [i, name] of NAMES.entries())
               await a.put(name, generation(gens[i] as number))
             a.listFault = 'unreachable'
           },
-          { ...SERVE_DEFAULTS, onExposure: (e) => void exposures.push(e) },
+          { onExposure: (e) => void exposures.push(e) },
         )
         const instances = NAMES.map((name) => h.chameleon.getInstance(name, { default: DEFAULT }))
         let listFault = true
@@ -429,7 +426,7 @@ describe('a store that fails and recovers, in any order', () => {
         let live = false
         const lastRead: (number | undefined)[] = [undefined, undefined]
         let expectedExposures = 0
-        let starts = 0
+        let ready = false
 
         for (const step of ops) {
           if (step.op === 'listFault') {
@@ -449,8 +446,9 @@ describe('a store that fails and recovers, in any order', () => {
           } else if (step.op === 'tick') {
             await h.clock.advance(INTERVAL + 1000)
             if (!listFault) {
-              if (!live) starts += 1
               live = true
+              // Everything the store lists was read in this one pass.
+              ready ||= !readFault[0] && !readFault[1]
               for (const i of [0, 1]) if (!readFault[i]) lastRead[i] = gens[i]
             }
           } else {
@@ -468,7 +466,8 @@ describe('a store that fails and recovers, in any order', () => {
             }
           }
           expect(exposures).toHaveLength(expectedExposures)
-          expect(h.starts).toHaveLength(starts)
+          expect(h.ready).toHaveLength(ready ? 1 : 0)
+          expect(h.chameleon.status().ready).toBe(ready)
         }
         await h.chameleon.close()
       }),
@@ -477,12 +476,14 @@ describe('a store that fails and recovers, in any order', () => {
   })
 })
 
-describe('serve-defaults with a document over maxLocaleValues', () => {
-  it('resolves and serves the default, as for any refused document', async () => {
-    const h = await startHarness(async (a) => a.put('paywall', translatedBytes(10, 3, 'live')), {
-      ...SERVE_DEFAULTS,
-      maxLocaleValues: 59,
-    })
+describe('createInBackground with a document over maxLocaleValues', () => {
+  it('serves the default, as for any refused document', async () => {
+    const h = await backgroundHarness(
+      async (a) => a.put('paywall', translatedBytes(10, 3, 'live')),
+      {
+        maxLocaleValues: 59,
+      },
+    )
     expect(h.chameleon.getAllInstances()).toEqual([])
     const paywall = h.chameleon.getInstance('paywall', { default: DEFAULT })
     expect(paywall.getVariation('u1').variation).toBeNull()

@@ -270,7 +270,7 @@ describe('a clock that steps backwards counts as expired, never as muted', () =>
         warn: (_m, f) => logged.push(f),
         error: (_m, f) => logged.push(f),
       },
-      hooks: {},
+      publish: () => undefined,
       clock,
     })
     expect(r.emit({ code: 'INVALID_ID', message: 'm' })).toBe(true)
@@ -289,26 +289,18 @@ describe('a clock that steps backwards counts as expired, never as muted', () =>
   })
 })
 
-describe('callHook catches any rejecting thenable', () => {
-  it('logs HOOK_FAILED for a thenable that is not a Promise', async () => {
-    const logged: LogFields[] = []
-    const r = new Reporter({
-      logger: {
-        info: (_m, f) => logged.push(f),
-        warn: (_m, f) => logged.push(f),
-        error: (_m, f) => logged.push(f),
-      },
-      hooks: {},
-      clock: new FakeClock(),
-    })
+describe('a listener that rejects', () => {
+  it('logs LISTENER_FAILED for a thenable that is not a Promise', async () => {
+    const h = await startHarness((a) => a.put('paywall', doc()))
     const thenable = {
       then: (_ok: unknown, fail: (e: unknown) => void) => fail(new TypeError('x')),
     }
-    r.callHook('onRefresh', () => thenable)
-    await sleep(0)
-    expect(logged).toEqual([
-      expect.objectContaining({ code: 'HOOK_FAILED', hook: 'onRefresh', errorName: 'TypeError' }),
+    h.chameleon.on('refresh', () => thenable)
+    await h.clock.advance(30_000)
+    expect(h.lines('LISTENER_FAILED').map((l) => l.fields)).toEqual([
+      expect.objectContaining({ event: 'refresh', errorName: 'TypeError' }),
     ])
+    await h.chameleon.close()
   })
 })
 
@@ -373,8 +365,8 @@ describe('INVALID_PAYLOAD says what happens for each case', () => {
   })
 })
 
-describe('onRefresh follows a successful refresh only', () => {
-  it('a refused-only refresh reads the store cleanly and calls onRefresh', async () => {
+describe('refresh follows a successful refresh only', () => {
+  it('a refused-only refresh reads the store cleanly and fires refresh', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc()))
     await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":1}]}'))
     await h.clock.advance(INTERVAL)
@@ -382,7 +374,7 @@ describe('onRefresh follows a successful refresh only', () => {
     expect(h.refreshes).toHaveLength(1)
   })
 
-  it('a refresh with a failed read applies the rest but does not call onRefresh; the next clean one does', async () => {
+  it('a refresh with a failed read applies the rest but does not fire refresh; the next clean one does', async () => {
     const h = await startHarness(async (a) => {
       await a.put('paywall', doc())
       await a.put('search', doc({ name: 'ranking' }))

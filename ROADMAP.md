@@ -57,7 +57,7 @@ The second release, the three packages again at one version, adds:
 The next release, built on `main`, changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
 itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
 experiment's seed and stored split. It is a breaking release: see the changelog. It also makes an emptied store loud,
-lets [`startup: 'serve-defaults'`](packages/openchameleon/README.md#start-when-the-store-is-down) serve what it can read, and refuses a document whose locales would multiply its payload
+lets [`createInBackground`](packages/openchameleon/README.md#start-when-the-store-is-down) serve what it can read, and refuses a document whose locales would multiply its payload
 past a limit. It adds `chameleon.status()`, the `explain` command, more columns in `list` and the `OPENCHAMELEON_OPERATOR`
 variable.
 

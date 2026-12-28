@@ -490,18 +490,18 @@ describe('E4: a failing onExposure never reaches the caller', () => {
     expect(h.lines('ON_EXPOSURE_FAILED')).toHaveLength(2)
   })
 
-  it('survives a logger and an onError that throw as well', async () => {
+  it('survives a logger and an error listener that throw as well', async () => {
     const boom = (): never => {
       throw new Error('SECRET-logger')
     }
-    const { instance } = await run(
+    const { h, instance } = await run(
       {},
       {
         onExposure: () => Promise.reject(secretError()),
         logger: { info: boom, warn: boom, error: boom },
-        onError: boom,
       },
     )
+    h.chameleon.on('error', boom)
     expect(instance.getVariation('user-1').variation).not.toBeNull()
     await settle()
     await settle()
@@ -535,14 +535,12 @@ describe('E5: a missing onExposure', () => {
     vi.restoreAllMocks()
   })
 
-  it('warns once at startup to the console when no logger is given, calls onError, records nothing', async () => {
+  it('warns once at startup to the console when no logger is given, raises the error event, records nothing', async () => {
     const adapter = controlledAdapter()
     await adapter.put('paywall', document())
     const errors: { code: string; level: string }[] = []
-    const runtime = await Runtime.start(
-      { storage: adapter, onError: (info) => errors.push({ code: info.code, level: info.level }) },
-      { clock: new FakeClock() },
-    )
+    const runtime = await Runtime.start({ storage: adapter }, { clock: new FakeClock() })
+    runtime.on('error', (info) => errors.push({ code: info.code, level: info.level }))
     const instance = runtime.getInstance('paywall', { default: defaults })
     for (let i = 0; i < 20; i++) expect(instance.getVariation(`u${i}`).variation).not.toBeNull()
     await settle()

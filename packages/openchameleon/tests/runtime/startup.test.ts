@@ -173,17 +173,17 @@ describe('the longest refresh interval', () => {
 })
 
 describe('create() resolves once the configuration is in memory', () => {
-  it('loads every instance, drops nothing it should keep, and calls onStart once with names and configVersion', async () => {
+  it('loads every instance, drops nothing it should keep, and fires ready once with names and configVersion', async () => {
     const h = await startHarness(async (a) => {
       await a.put('paywall', doc({ state: 'live' }))
       await a.put('onboarding', doc({ name: 'welcome' }))
     })
     expect(h.chameleon.getAllInstances()).toEqual(['onboarding', 'paywall'])
     expect(h.chameleon.getActiveInstances()).toEqual(['paywall'])
-    expect(h.starts).toHaveLength(1)
-    const names = h.starts[0]?.instances.map((i) => i.name)
+    expect(h.ready).toHaveLength(1)
+    const names = h.ready[0]?.instances.map((i) => i.name)
     expect(names).toEqual(['onboarding', 'paywall'])
-    for (const { configVersion } of h.starts[0]?.instances ?? []) {
+    for (const { configVersion } of h.ready[0]?.instances ?? []) {
       expect(configVersion).toMatch(/^[0-9a-f]{64}$/)
     }
     expect(h.clock.pending).toBe(1)
@@ -192,7 +192,7 @@ describe('create() resolves once the configuration is in memory', () => {
   it('starts with no experiments when the store is empty', async () => {
     const h = await startHarness()
     expect(h.chameleon.getAllInstances()).toEqual([])
-    expect(h.starts).toEqual([{ instances: [] }])
+    expect(h.ready).toEqual([{ instances: [] }])
   })
 
   it('ignores listed files that are not instance documents', async () => {
@@ -202,7 +202,7 @@ describe('create() resolves once the configuration is in memory', () => {
     expect(h.adapter.calls.reads).toEqual(['paywall.json'])
   })
 
-  it('logs EXPOSURES_NOT_RECORDED once, and calls onError, when onExposure is missing', async () => {
+  it('logs EXPOSURES_NOT_RECORDED once, and raises the error event, when onExposure is missing', async () => {
     const h = await startHarness(undefined, { onExposure: undefined })
     expect(h.lines('EXPOSURES_NOT_RECORDED')).toHaveLength(1)
     expect(h.logs[0]?.level).toBe('warn')
@@ -211,20 +211,17 @@ describe('create() resolves once the configuration is in memory', () => {
     expect(quiet.logs).toEqual([])
   })
 
-  it('calls onStart after the first load and before create resolves, and survives an onStart that throws', async () => {
-    const order: string[] = []
-    const h = await startHarness(undefined, {
-      onStart: () => {
-        order.push('onStart')
-        throw new Error('boom')
-      },
+  it('is ready when create resolves, and a ready listener that throws is logged', async () => {
+    const h = await startHarness()
+    expect(h.chameleon.status().ready).toBe(true)
+    h.chameleon.on('ready', () => {
+      throw new Error('boom')
     })
-    order.push('resolved')
-    expect(order).toEqual(['onStart', 'resolved'])
-    const failed = h.lines('HOOK_FAILED')
+    await h.clock.advance(0)
+    const failed = h.lines('LISTENER_FAILED')
     expect(failed).toHaveLength(1)
-    expect(failed[0]?.fields).toMatchObject({ hook: 'onStart', errorName: 'Error' })
-    expect(h.errors.map((e) => e.code)).not.toContain('HOOK_FAILED')
+    expect(failed[0]?.fields).toMatchObject({ event: 'ready', errorName: 'Error' })
+    expect(h.errors.map((e) => e.code)).not.toContain('LISTENER_FAILED')
   })
 
   it('writes the first lines to the console when no logger is given', async () => {
