@@ -285,7 +285,7 @@ experiment serves, or delete, without a yes (a new label asks nothing), or let `
 | `swap.ts`      | `swap`: stop one and start another in one write.                                    | `index.ts`                                                     |
 | `list.ts`      | `list`: every instance and its live experiment.                                     | `index.ts`                                                     |
 | `show.ts`      | `show`: an instance's experiments, filtered, or the stored document.                | `index.ts`                                                     |
-| `explain.ts`   | `explain`: which arm an id gets and why.                                            | `index.ts`                                                     |
+| `explain.ts`   | `explain`: which arm an id gets.                                                    | `index.ts`                                                     |
 | `validate.ts`  | `validate`: check a file without a store.                                           | `index.ts`                                                     |
 | `init.ts`      | `init`: run the stale-write probe against the store.                                | `index.ts`                                                     |
 | `import.ts`    | `import`: read an `aws-chameleon` store, convert, build, write and report.          | `index.ts`                                                     |

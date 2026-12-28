@@ -39,7 +39,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 - A [limits and scale](https://github.com/openchameleon/openchameleon/blob/main/guide/limits-and-scale.md) guide.
 - Log codes `STORE_EMPTY`, `INSTANCE_REMOVED` and `INSTANCE_NOT_FOUND`.
 - `chameleon.status()`, from memory: `ready` (true once a listing of the store has answered and at least one of the documents it showed was loaded, or it showed none; it stays true from then on), `lastGoodRefreshAt` (when the last refresh that fully succeeded started) and the `configVersion` of each instance held. `ageMs` of `CONFIG_STALE` and `staleMs` of `CONFIG_RECOVERED` are now measured from the start of that refresh.
-- `openchameleon explain <instance> <id>`: which arm an id gets and why, recording no exposure.
+- `openchameleon explain <instance> <id>`: which arm an id gets, recording no exposure.
 - `openchameleon list` shows each live experiment's split, since when it is live and who made it so (`arms`, `activatedAt` and `activatedBy` with `--json`).
 - `OPENCHAMELEON_OPERATOR` names the operator when `--operator` is not given. For scripts: a write that records a history and names nobody now writes one line on standard error, with the same exit code and output; `import` and `delete` write none.
 
@@ -49,17 +49,21 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Fixed
 
+- `openchameleon validate` no longer counts the payloads of a `continueFrom` file twice against the size limits.
+- `DOCUMENT_TOO_LARGE` says the way out when not even archiving fits and that the CLI is capped at 1 MiB, and the messages for a store, instance or experiment that is not found say what to check.
 - **An emptied or wrong store is no longer silent.** A listing with no document, while the server holds one, keeps the last copy of everything and is logged as `STORE_EMPTY`; a startup that finds none warns with the same code. To retire an experiment, deactivate it, wait until every server has refreshed (about 33 seconds with the default interval), then delete the file.
+- The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for about half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
 - `openchameleon update` no longer writes a change and then ends with an unexpected error, when a long payload loses a key named like a built-in method (`toString`).
 - A refused state change reads "cannot activate an experiment that is live"; it used to say "a activate is not allowed". The error codes are the same.
 - A read that never answers no longer holds back a refresh: at the pass deadline the documents that were read are applied, and the unanswered one keeps its last good copy.
 - With the S3 adapter, a body cut short in transit is a failed read, retried at the next refresh, not a refused document.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
-- The `STORE_UNREACHABLE` message says the bucket or folder may be missing, and that the file adapter never creates its folder.
-- The file adapter works on Windows with several processes on one folder. Windows refuses for a moment to replace a file that is open or to create one that is being deleted; each such call is now made again for about half a second. A write used to fail with `STORAGE_FAILED`, with nothing written.
 
 ### Security
 
+- A locale tag may have at most 35 characters, stored, written or requested.
+- The file adapter's `write` answers `failed` for anything at a document's name that is not a regular file, and opening a file never waits on a FIFO.
+- The CLI does not print back an unknown command, config path or experiment name that holds `=`, `@` or `://`, and `explain` names no instance when it finds none.
 - Stored documents have a tighter limit: at most 500,000 payload values across locales, counting every object member and array element of each variation's payload, at any depth, times that variation's locale overlays that have keys. A document over it is refused.
 
 ### Upgrading from 0.2.0
@@ -68,7 +72,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 2. Save each instance's document with the 0.2.0 CLI (`openchameleon show <instance> --json`, which includes the payloads) or a copy of the file, and keep it.
 3. Move each 0.2.0 document out of the store's folder. Servers still on 0.2.0 then serve their defaults; the new version would not start while one is there.
 4. Upgrade everything that reads or writes the store together: a 0.2.0 reader refuses a new document as newer than it reads.
-5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, so if one ran on 0.2.0, create a new name with `continueFrom` the imported one and activate that. `continueFrom` cannot reach an experiment in a 0.2.0 document.
+5. Create the experiments again under new names: the same instance, experiment, arm and id give the same `exposureKey` as before, so your analytics would drop the new exposures as repeats. `openchameleon import` helps only for experiments that came from `aws-chameleon`; it keeps their names, and a live one arrives live, so if it ran on 0.2.0, create a new name with `continueFrom` the imported one and `openchameleon swap <instance> <imported> <new>`. Do the import, the create and the swap before step 4, with the 0.3.0 command line and into a fresh prefix that only the 0.3.0 servers will read: exposures of the imported name carry the 0.2.0 keys, and your analytics would drop them. `continueFrom` cannot reach an experiment in a 0.2.0 document.
 
 ## [0.2.0] — 2026-12-08
 

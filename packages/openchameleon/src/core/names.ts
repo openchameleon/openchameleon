@@ -40,13 +40,17 @@ export function isNonEmptyText(value: unknown): value is string {
   return isTextWithoutControls(value) && value.length > 0
 }
 
+/** The most characters a locale tag may have, stored or requested: the practical limit of a BCP 47 tag. */
+export const MAX_LOCALE_LENGTH = 35
+
 /**
  * The canonical form of a well-formed locale tag, or `null` when the tag is not well-formed. A tag
- * is well-formed when `Intl.getCanonicalLocales` accepts it and returns exactly one tag. An
+ * is well-formed when it has at most `MAX_LOCALE_LENGTH` characters and
+ * `Intl.getCanonicalLocales` accepts it and returns exactly one tag. An
  * underscore is read as a hyphen first (`en_US` is `en-US`), since many platforms write tags so.
  */
 export function canonicalLocale(tag: unknown): string | null {
-  if (typeof tag !== 'string') return null
+  if (typeof tag !== 'string' || tag.length > MAX_LOCALE_LENGTH) return null
   try {
     // For one string, this gives exactly one tag or throws.
     return Intl.getCanonicalLocales(tag.replaceAll('_', '-'))[0] ?? null

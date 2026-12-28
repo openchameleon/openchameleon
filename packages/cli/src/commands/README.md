@@ -92,7 +92,7 @@ src/
   given as the id; an instance name is. One that starts with `-` and comes without `--` reads as an unknown
   option, so `args.ts` leaves the option's text out of the message for `explain`.
 - **`validate <file>`**: reads and shape-checks the file, then runs `createExperiment` on a handle
-  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arms and unit, and a stand-in split, is
+  over `scratchStore()`. With `continueFrom`, an earlier experiment with the same arm names and unit, no payloads of the file and a stand-in split, is
   created first, so the continuation's own checks run; whether the real earlier experiment matches is
   the one thing it cannot know, and the result says so. No config file, no real store.
 

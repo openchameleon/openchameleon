@@ -232,7 +232,11 @@ function checkArm(raw: JsonValue | undefined, path: string): StoredArm {
     for (const tag of Object.keys(locales)) {
       const canonical = canonicalLocale(tag)
       if (canonical === null) {
-        refuse('locale', `${path}.locales`, 'a locale tag is not well-formed')
+        refuse(
+          'locale',
+          `${path}.locales`,
+          'a locale tag is not well-formed or has more than 35 characters',
+        )
       }
       if (seen.has(canonical)) {
         refuse(
@@ -426,7 +430,8 @@ export function validateDocument(raw: unknown): ParseResult {
   }
 }
 
-function assertLimit(maxDocumentBytes: number | undefined): number {
+/** The `maxDocumentBytes` option, checked: a positive integer, the default when absent. */
+export function checkedMaxDocumentBytes(maxDocumentBytes: number | undefined): number {
   const limit = maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES
   if (!Number.isSafeInteger(limit) || limit < 1) {
     throw new RangeError('maxDocumentBytes must be a positive integer')
@@ -444,7 +449,7 @@ function problem(rule: DocumentRule, message: string): ParseResult {
  * of the history is checked (see the README). Returns a problem and never throws for bad bytes.
  */
 export function parseDocument(bytes: Uint8Array, options: DocumentOptions = {}): ParseResult {
-  const limit = assertLimit(options.maxDocumentBytes)
+  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
   if (bytes.byteLength > limit) {
     return problem('size', `the document is ${bytes.byteLength} bytes, over the limit of ${limit}`)
   }
@@ -510,14 +515,14 @@ export function serializeDocument(
   document: StoredDocument,
   options: DocumentOptions = {},
 ): Uint8Array {
-  const limit = assertLimit(options.maxDocumentBytes)
+  const limit = checkedMaxDocumentBytes(options.maxDocumentBytes)
   const bytes = new TextEncoder().encode(
     stringifyJson(orderedDocument(assertValidDocument(document))),
   )
   if (bytes.byteLength > limit) {
     throw new ValidationError(
       'DOCUMENT_TOO_LARGE',
-      `the document would be ${bytes.byteLength} bytes, over the limit of ${limit}: delete archived experiments to free space, or raise maxDocumentBytes`,
+      `the document would be ${bytes.byteLength} bytes, over the limit of ${limit}: delete archived experiments to free space. Where not even archiving one fits, archive and delete it with a management handle in code with a larger maxDocumentBytes (the openchameleon command is capped at 1 MiB)`,
     )
   }
   return bytes

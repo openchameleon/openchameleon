@@ -192,10 +192,12 @@ describe('explain says which arm an id gets', () => {
     )
   })
 
-  it('exits 3 for an instance with no document, as show does', async () => {
+  it('exits 3 for an instance with no document, naming none', async () => {
     const out = await h.run('explain', 'nothing', 'user-1')
     expect(out.code).toBe(3)
-    expect(out.stderr).toBe((await h.run('show', 'nothing')).stderr)
+    expect(out.stderr).toBe(
+      'error: the instance has no document in this store: run openchameleon list (NOT_FOUND)\n',
+    )
   })
 
   it('refuses a bad instance name and a document it cannot read, as show does', async () => {

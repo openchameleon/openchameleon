@@ -182,3 +182,44 @@ describe('--yes', () => {
     expect((await h.run('--help')).stdout).toContain('--yes')
   })
 })
+
+describe('a word that may hold a credential is not printed back', () => {
+  const words = ['token=hunter2', 'me@host', 'https://host/path']
+
+  it.each(words)('as a command: %s', async (word) => {
+    const out = await h.run(word)
+    expect(out.code).toBe(64)
+    expect(out.stderr).toContain('unknown command (not shown)')
+    expect(out.stderr).not.toContain(word)
+  })
+
+  it.each(words)('as a config path: %s', async (word) => {
+    const out = await h.run('list', '--config', word)
+    expect(out.code).toBe(64)
+    expect(out.stderr).toContain('cannot read the config file (not shown)')
+    expect(out.stderr).not.toContain('hunter2')
+    expect(out.stderr).not.toContain('host')
+  })
+
+  it.each(words)('as an experiment name: %s', async (word) => {
+    await seedHostile()
+    const out = await h.run('activate', 'hostile', word, '--yes')
+    expect(out.code).toBe(3)
+    expect(out.stderr).toContain('has no experiment named (not shown)')
+    expect(out.stderr).not.toContain(word)
+  })
+
+  it('an ordinary mistyped word is still printed', async () => {
+    expect((await h.run('lsit')).stderr).toContain("unknown command 'lsit'")
+  })
+})
+
+describe('explain names no instance when it finds none', () => {
+  it('prints neither argument when they are swapped', async () => {
+    const out = await h.run('explain', 'user-42', 'paywall')
+    expect(out.code).toBe(3)
+    expect(out.stderr).toBe(
+      'error: the instance has no document in this store: run openchameleon list (NOT_FOUND)\n',
+    )
+  })
+})

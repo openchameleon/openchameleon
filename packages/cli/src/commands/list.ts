@@ -54,7 +54,10 @@ async function instanceNames(adapter: IStorageAdapter): Promise<string[]> {
           'the store refused access: the credentials may be missing, or may lack permission to list the prefix',
         )
       case 'unreachable':
-        throw new StartupError('STORE_UNREACHABLE', 'the store could not be reached')
+        throw new StartupError(
+          'STORE_UNREACHABLE',
+          'the store could not be reached: check the bucket name and region',
+        )
       default:
         throw new StorageError('STORAGE_FAILED', 'the store could not be listed')
     }
@@ -139,7 +142,7 @@ export const list: Command = {
       json: { instances: rows },
       text:
         rows.length === 0
-          ? 'no instances'
+          ? 'no instances under this bucket and prefix'
           : [
               ...columns([
                 ['instance', 'live experiment', 'split', 'live since', 'by', 'label'],

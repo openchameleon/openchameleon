@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { serializeDocument } from '@/core/document.js'
 import { ConflictError, NotFoundError, StorageError, ValidationError } from '@/core/errors.js'
 import type { ErrorCode, ChameleonError } from '@/core/errors.js'
+import { openManagement } from '@/runtime/management.js'
 import type { ManagementHandle } from '@/runtime/types.js'
 import { storageFailure } from '@/storage/adapter-kit.js'
 import { arm, bytesOf, doc, startHarness, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
@@ -207,6 +208,23 @@ describe('every error a management call can raise, one test each', () => {
     )
   })
 
+  it('INVALID_NAME: a written locale tag may have at most 35 characters', async () => {
+    const h = await withDoc()
+    const locales = { 'abc-Latn-x-aaaaaaaa-bbbbbbbb-ccccccc': {} }
+    await refused(
+      h,
+      () =>
+        admin(h).createExperiment(
+          { name: 'a' },
+          { ...control, locales },
+          [{ ...slideshow, locales }],
+          [50, 50],
+        ),
+      'INVALID_NAME',
+      ValidationError,
+    )
+  })
+
   it('DOCUMENT_TOO_LARGE: a change that would make the document bigger than maxDocumentBytes', async () => {
     const h = await withDoc({}, { maxDocumentBytes: serializeDocument(doc()).byteLength + 100 })
     const error = await refused(
@@ -216,6 +234,27 @@ describe('every error a management call can raise, one test each', () => {
       ValidationError,
     )
     expect(error.message).toContain('delete archived experiments')
+  })
+
+  it('DOCUMENT_TOO_LARGE: when not even archiving fits, the message gives the way out, which works', async () => {
+    const full = serializeDocument(doc({ state: 'draft' })).byteLength
+    const h = await withDoc({ state: 'draft' }, { maxDocumentBytes: full })
+    const ref = { name: 'paywall-2026' }
+    const error = await refused(
+      h,
+      () => admin(h).archiveExperiment(ref),
+      'DOCUMENT_TOO_LARGE',
+      ValidationError,
+    )
+    expect(error.message).toContain('management handle in code with a larger maxDocumentBytes')
+    expect(error.message).toContain('openchameleon command is capped at 1 MiB')
+    const wide = await openManagement('paywall', {
+      storage: h.adapter,
+      maxDocumentBytes: 2 * full,
+    })
+    await wide.archiveExperiment(ref)
+    await wide.deleteExperiment(ref)
+    await expect(admin(h).readExperiments()).resolves.toMatchObject({ experiments: [] })
   })
 
   it('DOCUMENT_TOO_LARGE: a stored document already over the limit refuses every call, and the message offers only a higher limit', async () => {
@@ -231,6 +270,7 @@ describe('every error a management call can raise, one test each', () => {
     ]) {
       const error = await refused(h, call, 'DOCUMENT_TOO_LARGE', ValidationError)
       expect(error.message).toContain('raise maxDocumentBytes')
+      expect(error.message).toContain('openchameleon command is capped at 1 MiB')
       expect(error.message).not.toContain('delete')
     }
   })

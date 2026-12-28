@@ -7,6 +7,7 @@ Status: living; describes the helpers as they are.
 ## Table of contents
 
 - [Reference assignment](#reference-assignment)
+- [Tests that run documented code](#tests-that-run-documented-code)
 - [Tests that make a symbolic link](#tests-that-make-a-symbolic-link)
 - [Two-writer child and its failure record](#two-writer-child-and-its-failure-record)
 
@@ -15,6 +16,13 @@ Status: living; describes the helpers as they are.
 `reference-assign.ts` is the assignment rule as [`guide/assignment.md`](../../../../guide/assignment.md)
 states it, sharing no code with the library's `placeId`, so a test that compares the two can fail.
 The conformance test holds it to the published vectors.
+
+## Tests that run documented code
+
+`ts-blocks.ts` returns the `ts` blocks a page prints under one heading. `tests/storage/readme-sketches.test.ts` runs the
+adapter sketches of the storage README with it, and `tests/runtime/repeats-recipe.test.ts` runs the two recipes of the
+usage guide that drop repeated exposures, on the real library. If either says the page has no such heading or block, the
+page was reorganised: point the test at the new heading.
 
 ## Tests that make a symbolic link
 

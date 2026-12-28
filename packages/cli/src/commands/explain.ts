@@ -100,12 +100,12 @@ function explanation(
 export const explain: Command = {
   name: 'explain',
   usage: '<instance> <id>',
-  summary: 'which arm an id gets and why, recording nothing',
+  summary: 'which arm an id gets, recording nothing',
   arguments: { min: 2, max: 2 },
   async run({ args, flags, io, storage }) {
     const [instance, id] = args as [string, string]
     const defaultValue = await readDefault(io.cwd, flags.default)
-    const document = await openDocument(storage, instance)
+    const document = await openDocument(storage, instance, { nameless: true })
     const live = document.handle.getActiveExperiment()
     const assignment = await assign(document, instance, id, ANY_PAYLOAD)
     const refusal =

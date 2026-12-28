@@ -57,6 +57,25 @@ describe('validate with continueFrom and a unit', () => {
   })
 })
 
+describe('validate counts the arms of a continueFrom file once', () => {
+  it.each([[[]], [['--default', 'd.json']]])(
+    'passes a payload over half the size limit %s',
+    async (flags) => {
+      await h.write('d.json', JSON.stringify({ copy: '' }))
+      await h.write(
+        'e.json',
+        experimentFile({
+          continueFrom: 'paywall-2025',
+          control: { name: 'control', data: { copy: 'x'.repeat(600_000) } },
+          variations: [{ name: 'slideshow', data: { copy: '' } }],
+          splits: undefined,
+        }),
+      )
+      expect(await h.run('validate', 'e.json', ...flags)).toMatchObject({ code: 0 })
+    },
+  )
+})
+
 describe('validate refuses (exit 1) what create would refuse, with the library code', () => {
   it.each([
     ['an invalid experiment name', { name: 'Paywall 2026' }, 'INVALID_NAME'],

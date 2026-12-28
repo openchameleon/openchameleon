@@ -100,3 +100,13 @@ describe('canonicalLocale', () => {
     expect(canonicalLocale(['es'])).toBeNull()
   })
 })
+
+describe('a locale tag may have at most 35 characters', () => {
+  const longest = 'abc-Latn-x-aaaaaaaa-bbbbbbbb-cccccc'
+
+  it('reads one of 35 characters and refuses one of 36', () => {
+    expect(longest).toHaveLength(35)
+    expect(canonicalLocale(longest)).not.toBeNull()
+    expect(canonicalLocale(`${longest}c`)).toBeNull()
+  })
+})

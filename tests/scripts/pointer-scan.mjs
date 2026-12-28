@@ -27,10 +27,14 @@ const textOf = (root, f) => {
   return lstatSync(abs).isSymbolicLink() ? readlinkSync(abs) : readFileSync(abs, 'utf8')
 }
 
+// A deletion that is not staged yet leaves the name in git's list and nothing to read. Asked with lstat, so a
+// symbolic link whose target is missing still counts as there, and is scanned.
+const isThere = (root, f) => lstatSync(join(root, f), { throwIfNoEntry: false }) !== undefined
+
 /** Every tracked file except the generated ones, as `{ f, text }`; a file holding a NUL byte is binary and skipped. */
 function trackedFiles(root) {
   return tracked(root)
-    .filter((f) => !GENERATED.has(f))
+    .filter((f) => !GENERATED.has(f) && isThere(root, f))
     .map((f) => ({ f, text: textOf(root, f) }))
     .filter(({ text }) => !text.includes('\u0000'))
 }

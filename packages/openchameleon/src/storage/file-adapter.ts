@@ -16,6 +16,7 @@ import {
   type StorageFailure,
   type WriteResult,
 } from './adapter-kit.js'
+import { configVersion } from './config-version.js'
 
 /** Options for {@link file}. */
 export interface FileAdapterOptions {
@@ -76,7 +77,6 @@ function patient<F extends (...args: never[]) => Promise<unknown>>(call: F): F {
 
 const lstat = patient(fs.lstat)
 const open = patient(fs.open)
-const readFile = patient(fs.readFile)
 const rename = patient(fs.rename)
 const stat = patient(fs.stat)
 const unlink = patient(fs.unlink)
@@ -87,10 +87,6 @@ function kindOf(error: unknown): FailureKind {
   if (code === 'EACCES' || code === 'EPERM') return 'accessDenied'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'unreachable'
   return 'failed'
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex')
 }
 
 /** A size limit the adapter can honour: a positive whole number of bytes. */
@@ -112,10 +108,16 @@ async function checkRoot(dir: string): Promise<StorageFailure<FailureKind> | nul
   }
 }
 
-/** The SHA-256 of the file's bytes, or `null` when the file does not exist. */
+/**
+ * The SHA-256 of the file's bytes, or `null` when the file does not exist. The file is hashed piece
+ * by piece, never held whole. Throws for a path that is not a regular file.
+ */
 async function currentVersion(path: string): Promise<string | null> {
+  const hash = createHash('sha256')
   try {
-    return sha256(await readFile(path))
+    const read = await readRegularFile(path, Infinity, (chunk) => hash.update(chunk))
+    if (read === null) throw new Error('not a regular file')
+    return hash.digest('hex')
   } catch (error) {
     if (errorCode(error) === 'ENOENT') return null
     throw error
@@ -137,11 +139,17 @@ const REPLACED_RETRIES = 5
  * detected. At most `limit` bytes are read, so a file that grew after the `lstat` is never read in
  * full.
  */
-async function readRegularFile(path: string, limit: number): Promise<Uint8Array | null> {
+async function readRegularFile(
+  path: string,
+  limit: number,
+  take?: (chunk: Buffer) => void,
+): Promise<Uint8Array | null> {
   for (let attempt = 0; attempt <= REPLACED_RETRIES; attempt++) {
     let handle
     try {
-      handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      // Without O_NONBLOCK, opening a FIFO waits for a writer.
+      const safely = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+      handle = await open(path, constants.O_RDONLY | safely)
     } catch (error) {
       if (errorCode(error) === 'ELOOP') return null
       throw error
@@ -155,14 +163,16 @@ async function readRegularFile(path: string, limit: number): Promise<Uint8Array 
       if (!named.isFile()) return null
       const sameDevice = process.platform === 'win32' || named.dev === opened.dev
       if (!sameDevice || named.ino !== opened.ino) continue
-      if (limit === Infinity) return await handle.readFile()
+      if (limit === Infinity && take === undefined) return await handle.readFile()
       const chunks: Buffer[] = []
       let total = 0
       while (total < limit) {
         const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, limit - total))
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
         if (bytesRead === 0) break
-        chunks.push(chunk.subarray(0, bytesRead))
+        const piece = chunk.subarray(0, bytesRead)
+        if (take === undefined) chunks.push(piece)
+        else take(piece)
         total += bytesRead
       }
       return Buffer.concat(chunks)
@@ -191,7 +201,7 @@ async function listedVersion(path: string, maxBytes: number): Promise<string | n
   const bytes = await readRegularFile(path, maxBytes + 1)
   if (bytes === null) return null
   // The file may have grown between the stat and the read: at most one byte past the cap was read.
-  return bytes.length > maxBytes ? oversizeVersion(bytes.length) : sha256(bytes)
+  return bytes.length > maxBytes ? oversizeVersion(bytes.length) : configVersion(bytes)
 }
 
 /** Create the lock file exclusively. True when this caller now holds the lock. */
@@ -413,7 +423,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
             ? { ok: true, status: 'unchanged', version }
             : storageFailure('tooLarge')
         }
-        const version = sha256(bytes)
+        const version = configVersion(bytes)
         if (version === ifNoneMatch) return { ok: true, status: 'unchanged', version }
         return { ok: true, status: 'found', bytes, version }
       } catch {
@@ -439,7 +449,7 @@ export function file(options: FileAdapterOptions): IStorageAdapter {
         await writeTemp(tempPath, bytes)
         await rename(tempPath, path)
         await syncFolder(dir)
-        return { ok: true, version: sha256(bytes) }
+        return { ok: true, version: configVersion(bytes) }
       } catch (error) {
         return storageFailure(kindOf(error))
       } finally {

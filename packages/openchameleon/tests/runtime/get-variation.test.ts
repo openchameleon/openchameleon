@@ -375,13 +375,11 @@ describe('the locale length cap', () => {
       control: arm('control', classic, {
         es: { layout: 'clasico' },
         [at35]: { layout: 'long35' },
-        [at36]: { layout: 'long36' },
       }),
       variations: [
         arm('slideshow', slideshow, {
           es: { layout: 'diapositivas' },
           [at35]: { layout: 'long35' },
-          [at36]: { layout: 'long36' },
         }),
       ],
     })

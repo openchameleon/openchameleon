@@ -20,7 +20,7 @@ function failureOf(result: Failed): StartupError | StorageError {
     if (result.failure === 'unreachable') {
       return new StartupError(
         'STORE_UNREACHABLE',
-        `the store could not be reached (${result.reason})`,
+        `the store could not be reached: check the bucket name and region (${result.reason})`,
       )
     }
     return new StorageError('STORAGE_FAILED', `the probe could not finish: ${result.reason}`)

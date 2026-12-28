@@ -35,17 +35,13 @@ function reportInvalidId(context: ServeContext, id: unknown): void {
   })
 }
 
-/** The longest locale string `getVariation` reads: the practical limit of a BCP 47 tag. */
-export const MAX_LOCALE_LENGTH = 35
-
 /**
  * What a requested locale gets: the entry for the request's canonical tag, else the one for its
- * language alone, else `base`. An absent, `null`, non-string or ill-formed locale means `base`, and
- * so does one longer than `MAX_LOCALE_LENGTH` characters, which is never a real tag.
+ * language alone, else `base`. An absent, `null`, non-string or ill-formed locale means `base`
+ * (a tag over `MAX_LOCALE_LENGTH` characters counts as ill-formed).
  */
 export function localized<T>(base: T, byTag: ReadonlyMap<string, T>, locale: unknown): T {
   if (byTag.size === 0 || typeof locale !== 'string') return base
-  if (locale.length > MAX_LOCALE_LENGTH) return base
   const tag = canonicalLocale(locale)
   if (tag === null) return base
   const exact = byTag.get(tag)

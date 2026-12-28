@@ -1,4 +1,5 @@
 import { StartupError, ValidationError } from '../core/errors.js'
+import { checkedMaxDocumentBytes } from '../core/document.js'
 import type { StartupErrorCode } from '../core/errors.js'
 import { freezeJson } from '../core/json.js'
 import type { JsonValue } from '../core/json.js'
@@ -13,13 +14,7 @@ import { exposureSink } from './exposure.js'
 import { Management } from './management.js'
 import type { ManagementContext, StoredCopy } from './management.js'
 import type { Expose } from './exposure.js'
-import {
-  checkedMaxDocumentBytes,
-  entryOf,
-  loadDocument,
-  forEachLimit,
-  UNREACHABLE_MESSAGE,
-} from './documents.js'
+import { entryOf, loadDocument, forEachLimit, UNREACHABLE_MESSAGE } from './documents.js'
 import type { Loaded, StoreFailure } from './documents.js'
 import { Reporter } from './reporter.js'
 import type { Line } from './reporter.js'
