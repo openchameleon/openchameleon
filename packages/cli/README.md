@@ -801,7 +801,7 @@ by key; an array or a plain value is replaced whole.
 The arms of an experiment must cover the same locales. An arm with no translation for a locale that another arm has
 served its base payload, so it gets an overlay that gives that payload. Reported and left out: a locale with texts but no
 finished translation (never served), a translated payload that lacks a key the base payload has (no overlay can express
-it), and a tag that is not well-formed. An underscore is read as a hyphen (`en_US` is `en-US`). Two tags of one arm that
+it), and a tag that is not well-formed or is over 35 characters, the longest the library serves. An underscore is read as a hyphen (`en_US` is `en-US`). Two tags of one arm that
 are one locale are merged when they served the same payload, and refused when they did not.
 
 **Serving differs from the old library in one way.** The old library swapped in a locale's version only when the
@@ -918,12 +918,16 @@ gone: it is how an application that stored `Paywall Test (2020)-1587` finds `pay
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
-`index.json` that is not valid UTF-8 JSON, is not an instance, or is over 32 MiB), `INSTANCE_MISSING`, `ARCHIVE_UNREADABLE`, `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, `LIFECYCLE_REFUSED` (the
-library refused a change to that experiment while the document was built, so it is skipped and the rest are imported),
+`index.json` that is not valid UTF-8 JSON, is not an instance, is over 32 MiB or is nested more than 100 levels deep),
+`INSTANCE_MISSING`, `ARCHIVE_UNREADABLE` (the same for `archive.json`), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`,
 `NOT_ATTEMPTED` (an earlier step failed, so this instance was not attempted), `BLOCKED` (nothing was written because of
 a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by halves](#nothing-by-halves), and the library's
 own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
-`DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE` and so on). After the import, `openchameleon show <instance>` lists what
+`DOCUMENT_TOO_LARGE`, `INVALID_SPLIT_TABLE` and so on).
+An experiment that does not fit the instance's 1 MiB document is `DOCUMENT_TOO_LARGE`, the live one being placed
+first. An instance whose translations would multiply past 500,000 payload values across locales, or past 1 MiB (every
+arm gets an overlay for every locale of its experiment), is refused whole with the same code: cut locales or payload
+size in a copy, or leave it out with `--skip`. After the import, `openchameleon show <instance>` lists what
 was created.
 
 ## Output

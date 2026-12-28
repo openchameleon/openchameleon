@@ -11,4 +11,5 @@ to do, and `--check-ids`, `--skip` and `--custom-validate` are new. A `--skip` o
 the old store is a usage error, as is a `--skip` that could mean two experiments. A `--skip` is offered only for what it
 leaves out, and a line that takes a live experiment with it names it. A name that is a valid key already keeps it, and
 the summary names every live experiment left out and every renamed instance that had one. With `--from-dir`, unlisted
-experiment folders and symbolic links are warnings. A locale tag with `_` is read as `-`.
+experiment folders and symbolic links are warnings. A locale tag with `_` is read as `-`. Old data past a limit (nesting depth, translations that would multiply
+past what a document holds, a locale tag over 35 characters) is refused by name or not carried.
