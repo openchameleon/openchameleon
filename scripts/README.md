@@ -31,7 +31,7 @@ Figure — what smoke.mjs touches
                                        ├─ require('openchameleon')        CJS
                                        ├─ the same for openchameleon/adapter-kit, openchameleon/testing,
                                        │  @openchameleon/s3 and @openchameleon/cli
-                                       └─ calls resolveVariation(), instanceKey(), conformanceChecks() …
+                                       └─ calls file(), instanceKey(), conformanceChecks() …
 ```
 
 It reads the built output and that README. The example writes to a new temporary folder and removes it.

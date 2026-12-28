@@ -7,59 +7,6 @@ import type { SplitTable, VariationKey } from './types.js'
  */
 export const N_BUCKETS = 10_000
 
-/**
- * Resolve a bucket to its variation.
- *
- * Returns `null` when no range covers the bucket — the id is **unassigned**, which is a real
- * outcome and deliberately distinct from 'control'. Folding "not in the experiment" into the control
- * arm contaminates it with users who were never eligible, which is a silent, systematic bias.
- */
-export function resolveVariation(table: SplitTable, bucket: number): VariationKey | null {
-  for (const range of table) {
-    if (bucket >= range.start && bucket < range.end) return range.variation
-  }
-  return null
-}
-
-/**
- * Validate a split table up front, so a malformed one fails loudly at configuration time rather than
- * quietly mis-assigning traffic for the life of the experiment.
- *
- * Gaps are legal and mean "unassigned". Overlaps are not: they make assignment depend on declaration
- * order in a way nobody reasons about correctly. An empty range (`start === end`) is legal: it is a
- * 0% arm, and no bucket falls in it.
- */
-export function assertValidSplitTable(table: SplitTable): void {
-  const seen: { start: number; end: number }[] = []
-
-  for (const range of table) {
-    if (!Number.isInteger(range.start) || !Number.isInteger(range.end)) {
-      throw new InvalidSplitTableError(
-        `range for '${range.variation}' must use integer bounds, got [${range.start}, ${range.end})`,
-      )
-    }
-    if (range.start < 0 || range.end > N_BUCKETS) {
-      throw new InvalidSplitTableError(
-        `range for '${range.variation}' is outside [0, ${N_BUCKETS}): [${range.start}, ${range.end})`,
-      )
-    }
-    if (range.end < range.start) {
-      throw new InvalidSplitTableError(
-        `range for '${range.variation}' is inverted: [${range.start}, ${range.end})`,
-      )
-    }
-    if (range.start === range.end) continue
-    for (const prior of seen) {
-      if (range.start < prior.end && prior.start < range.end) {
-        throw new InvalidSplitTableError(
-          `range for '${range.variation}' overlaps another range: [${range.start}, ${range.end})`,
-        )
-      }
-    }
-    seen.push({ start: range.start, end: range.end })
-  }
-}
-
 /** The percentages in a table sum to this. */
 const TOTAL_PERCENT = 100
 

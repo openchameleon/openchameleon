@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StartupError } from '@/core/errors.js'
 import type { StartupErrorCode } from '@/core/errors.js'
 import { OpenChameleon } from '@/api/open-chameleon.js'
-import type { Logger } from '@/runtime/types.js'
 import { serializeDocument } from '@/core/document.js'
 import { arm, bytesOf, controlledAdapter, doc, OLD_FORMAT_ADVICE } from '../helpers/runtime-kit.js'
 import type { ControlledAdapter } from '../helpers/runtime-kit.js'
@@ -29,7 +28,7 @@ const startupCode = async (promise: Promise<unknown>): Promise<StartupErrorCode 
   return undefined
 }
 
-describe('OpenChameleon.manage(name, { storage, logger })', () => {
+describe('OpenChameleon.manage(name, { storage })', () => {
   it('reads only that instance document and lists nothing, through open and every call', async () => {
     const adapter = await store(async (a) => {
       await a.put('paywall', doc({ name: 'first' }))
@@ -60,20 +59,13 @@ describe('OpenChameleon.manage(name, { storage, logger })', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('gives no exposure warning and logs nothing at all', async () => {
-    const lines: string[] = []
-    const logger: Logger = {
-      info: (m) => lines.push(m),
-      warn: (m) => lines.push(m),
-      error: (m) => lines.push(m),
-    }
+  it('gives no exposure warning and writes nothing to the console', async () => {
     const spies = (['info', 'warn', 'error', 'log'] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => undefined),
     )
     const adapter = await store(async (a) => a.put('paywall', doc()))
-    const admin = await OpenChameleon.manage('paywall', { storage: adapter, logger })
+    const admin = await OpenChameleon.manage('paywall', { storage: adapter })
     await admin.activateExperiment({ name: 'paywall-2026' })
-    expect(lines).toEqual([])
     for (const spy of spies) expect(spy).not.toHaveBeenCalled()
   })
 

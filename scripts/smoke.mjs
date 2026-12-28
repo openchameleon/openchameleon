@@ -32,13 +32,10 @@ for (const name of names) {
 
 const esm = await import('openchameleon')
 const cjs = require('openchameleon')
-assert.equal(typeof esm.resolveVariation, 'function', 'ESM import should expose resolveVariation()')
-assert.equal(typeof esm.N_BUCKETS, 'number', 'ESM import should expose N_BUCKETS')
-assert.equal(
-  typeof cjs.resolveVariation,
-  'function',
-  'CJS require should expose resolveVariation()',
-)
+for (const mod of [esm, cjs]) {
+  assert.equal(typeof mod.OpenChameleon.create, 'function', 'the library should expose create()')
+  assert.equal(typeof mod.file, 'function', 'the library should expose file()')
+}
 
 // The adapter entry loads by name and its helpers work in both module systems.
 const kitEsm = await import('openchameleon/adapter-kit')
@@ -99,15 +96,6 @@ assert.equal(
   true,
   'the CLI executable dist/bin.js should be built',
 )
-
-// The built artifact actually runs, and the half-open range semantics survive the build.
-const table = [
-  { variation: 'control', start: 0, end: 5000 },
-  { variation: 'treatment', start: 5000, end: 10000 },
-]
-assert.equal(esm.resolveVariation(table, 0), 'control')
-assert.equal(esm.resolveVariation(table, 4999), 'control')
-assert.equal(esm.resolveVariation(table, 5000), 'treatment')
 
 // The package README's first example runs as a reader would paste it, and prints what the README shows: the
 // first `ts` block, and the `text` block that is the next fence after it.

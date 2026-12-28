@@ -1,5 +1,5 @@
 import { placeId } from '@/core/bucket.js'
-import { N_BUCKETS, resolveVariation } from '@/core/splits.js'
+import { N_BUCKETS } from '@/core/splits.js'
 import type { SplitTable } from '@/core/types.js'
 
 export interface Shuffle {
@@ -10,8 +10,9 @@ export interface Shuffle {
 /** The arm the library puts an id in: its bucket, looked up in the split table. */
 function armOf(id: string | number, exp: Shuffle): string {
   const placed = placeId(exp.seed, id)
-  const arm = placed.ok ? resolveVariation(exp.table, placed.bucket) : null
-  if (arm === null) throw new Error(`id ${String(id)} was put in no arm`)
+  // As the request path does it: the first range that ends above the bucket.
+  const arm = placed.ok ? exp.table.find((r) => placed.bucket < r.end)?.variation : undefined
+  if (arm === undefined) throw new Error(`id ${String(id)} was put in no arm`)
   return arm
 }
 

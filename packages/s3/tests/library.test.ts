@@ -18,12 +18,12 @@ function documented() {
 describe('the library over s3({ bucket, prefix }): the adapter owns the prefix', () => {
   it('manage writes and reads prod/<name>.json and nothing at the bucket root', async () => {
     const { fake, storage } = documented()
-    const handle = await OpenChameleon.manage('paywall', { storage, logger: quiet })
+    const handle = await OpenChameleon.manage('paywall', { storage })
     await handle.createExperiment({ name: 'first' }, arm('control'), [arm('b')], [50, 50])
     expect(fake.stored('prod/paywall.json')).toBeDefined()
     expect(fake.stored('paywall.json')).toBeUndefined()
 
-    const again = await OpenChameleon.manage('paywall', { storage, logger: quiet })
+    const again = await OpenChameleon.manage('paywall', { storage })
     expect(again.getAllExperiments().map((experiment) => experiment.name)).toEqual(['first'])
 
     const keys = fake.calls.flatMap((call) =>
@@ -35,7 +35,7 @@ describe('the library over s3({ bucket, prefix }): the adapter owns the prefix',
 
   it('create lists only under the prefix and loads the instances found there', async () => {
     const { fake, storage } = documented()
-    const writer = await OpenChameleon.manage('paywall', { storage, logger: quiet })
+    const writer = await OpenChameleon.manage('paywall', { storage })
     await writer.createExperiment({ name: 'first' }, arm('control'), [arm('b')], [50, 50])
     // Objects that are not this adapter's: a lookalike at the root and one under a sibling prefix.
     fake.seed('stray.json', bytes('not a document'))

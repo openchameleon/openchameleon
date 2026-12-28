@@ -15,5 +15,5 @@ export interface SplitRange {
   readonly end: number
 }
 
-/** An ordered split table. Declared order is significant: the first matching range wins. */
+/** The arms' ranges in declared order, control first. */
 export type SplitTable = readonly SplitRange[]

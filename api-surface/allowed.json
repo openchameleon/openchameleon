@@ -18,5 +18,29 @@
   {
     "entry": "@openchameleon/cli Io.env",
     "reason": "added, optional: the CLI reads OPENCHAMELEON_OPERATOR as the operator when --operator is not given"
+  },
+  {
+    "entry": "openchameleon ManageOptions.logger",
+    "reason": "removed: it was accepted and never read, so passing it did nothing"
+  },
+  {
+    "entry": "openchameleon N_BUCKETS",
+    "reason": "removed: the bucket count of the internal split tables; the assignment guide states the number for anyone porting the rule"
+  },
+  {
+    "entry": "openchameleon resolveVariation",
+    "reason": "removed: it works on a split table, and nothing in the library, the CLI or the docs hands a user one to pass to it"
+  },
+  {
+    "entry": "openchameleon assertValidSplitTable",
+    "reason": "removed: it works on a split table, and nothing in the library, the CLI or the docs hands a user one to pass to it"
+  },
+  {
+    "entry": "openchameleon SplitRange*",
+    "reason": "removed with the split-table functions: no other public signature names it"
+  },
+  {
+    "entry": "openchameleon SplitTable",
+    "reason": "removed with the split-table functions: no other public signature names it"
   }
 ]

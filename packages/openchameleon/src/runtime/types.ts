@@ -347,8 +347,6 @@ export interface Instance<T> extends ManagementHandle<T> {
 export interface ManageOptions {
   /** Where the documents live: any storage adapter. */
   readonly storage: IStorageAdapter
-  /** Accepted for symmetry with `create`; management calls raise typed errors and log nothing. */
-  readonly logger?: Logger
   /** The largest document read or written, in bytes. Default 1,048,576. */
   readonly maxDocumentBytes?: number
 }
