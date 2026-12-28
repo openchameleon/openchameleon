@@ -143,7 +143,7 @@ describe('import: room beside what the target holds', () => {
     ])
     expect(again.summary.leftOut[0]?.do).toContain('new empty prefix')
     expect(stored('p')).toBe(before)
-  }, 30_000)
+  })
 
   it('counts payload values of what the target holds', async () => {
     await old({ p: { experiments: [many('A')] } })
@@ -152,7 +152,7 @@ describe('import: room beside what the target holds', () => {
     const again = await json('--apply')
     expect(again.blockers).toEqual([])
     expect(statuses(again)).toEqual([['B-1', 'NO_ROOM']])
-  }, 30_000)
+  })
 
   it('does not count the values of what the target has archived', async () => {
     const archived = { archivals: { [String(T.archived)]: null }, archivedAt: T.archived }
@@ -160,7 +160,7 @@ describe('import: room beside what the target holds', () => {
     expect((await json('--apply')).code).toBe(0)
     await old({ p: { experiments: [many('B')] } })
     expect((await json('--apply')).code).toBe(0)
-  }, 30_000)
+  })
 
   it('blocks with an honest way when the live one does not fit beside it', async () => {
     await old({ p: { experiments: [big('A', size), big('B', size), big('C', size)] } })
@@ -236,7 +236,7 @@ describe('import: an experiment refused for another reason', () => {
       ['A-1', 'SPLITS_NOT_CARRIED'],
       ['B-1', 'ready'],
     ])
-  }, 30_000)
+  })
 })
 
 describe('import: a name more than one old name can take', () => {
