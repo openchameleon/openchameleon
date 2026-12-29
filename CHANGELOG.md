@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- With the file adapter, a change could be lost when a writer had crashed and left its lock behind and several others arrived together ten seconds later: two of them could both be told that they had written (55 of 943 measured rounds with six processes). Now only one writer breaks such a lock, and the others get a conflict. The S3 adapter has no lock and was never affected.
+
 ## [0.3.0] — 2026-12-28
 
 ### Changed

@@ -18,7 +18,7 @@ import {
 } from 'node:fs/promises'
 import type * as RealFsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { probeKey } from '@/storage/adapter-kit.js'
@@ -46,8 +46,6 @@ const staleLstat = vi.hoisted(() => ({
   refused: null as { call: string; path: string; code: string; times: number } | null,
   // Makes `lstat` of `path` report another device than the handle of the file has.
   device: null as { path: string; dev: bigint } | null,
-  // Makes every `link` fail with this code, as on a filesystem without hard links.
-  linkFails: null as string | null,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const real = await importOriginal<typeof RealFsPromises>()
@@ -95,12 +93,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         await hook.run()
       }
     }) as typeof real.rename,
-    link: (async (existing: string, created: string) => {
-      if (staleLstat.linkFails !== null) {
-        throw Object.assign(new Error('link refused'), { code: staleLstat.linkFails })
-      }
-      await real.link(existing, created)
-    }) as typeof real.link,
     open: (async (path: string, ...rest: unknown[]) => {
       if (staleLstat.replaced?.path === path) staleLstat.replaced.opens += 1
       const flags = rest[0]
@@ -169,7 +161,6 @@ afterEach(async () => {
   staleLstat.device = null
   staleLstat.afterStat = null
   staleLstat.afterRename = null
-  staleLstat.linkFails = null
   for (const dir of folders.splice(0)) {
     await chmod(dir, 0o755).catch(() => undefined)
     await rm(dir, { recursive: true, force: true })
@@ -819,6 +810,8 @@ describe('the lock', () => {
     await writeFile(lock, '')
     const past = new Date(Date.now() - 11_000)
     await utimes(lock, past, past)
+    let moved = false
+    staleLstat.afterRename = { from: lock, run: async () => void (moved = true) }
     // Writer B has judged the stale lock. Before it acts, writer A breaks it and takes a fresh one.
     let fresh: { dev: number; ino: number } | null = null
     staleLstat.afterStat = {
@@ -834,7 +827,8 @@ describe('the lock', () => {
       ok: false,
       kind: 'conflict',
     })
-    // A's lock is still in place, the same file, and B left nothing behind.
+    // A's lock is still in place, the same file, never moved, and B left nothing behind.
+    expect(moved).toBe(false)
     expect(await readdir(dir)).toEqual(['a.json.lock'])
     expect(await readFile(lock, 'utf8')).toBe('A')
     const { dev, ino } = await stat(lock)
@@ -870,132 +864,105 @@ describe('the lock', () => {
     expect({ dev, ino }).toEqual(before)
   })
 
-  it('a third writer that takes the lock while the breaker holds the fresh one aside is not overwritten', async () => {
-    const dir = await tempDir()
-    const adapter = file({ dir })
-    const lock = join(dir, 'a.json.lock')
-    await writeFile(lock, '')
+  /** The file a writer makes to be the only one that breaks the lock now at `lock`. */
+  const claimOn = async (lock: string, n: number): Promise<string> => {
+    const { dev, ino, mtimeMs } = await stat(lock)
+    return join(lock, '..', `.a.json.lock.stale-${dev}-${ino}-${mtimeMs}.${n}`)
+  }
+  const makeOld = (path: string): Promise<void> => {
     const past = new Date(Date.now() - 11_000)
-    await utimes(lock, past, past)
-    // Writer A breaks the stale lock and takes a fresh one before B acts.
-    staleLstat.afterStat = {
-      path: lock,
-      run: async () => {
-        await rm(lock)
-        await writeFile(lock, 'A')
-      },
-    }
-    // Writer C creates the lock in the instant after B moved A's fresh lock aside.
-    let third: { dev: number; ino: number } | null = null
-    staleLstat.afterRename = {
-      from: lock,
-      run: async () => {
-        await writeFile(lock, 'C')
-        const { dev, ino } = await stat(lock)
-        third = { dev, ino }
-      },
-    }
-    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
+    return utimes(path, past, past)
+  }
+  const staleLock = async (dir: string): Promise<string> => {
+    const lock = join(dir, 'a.json.lock')
+    await writeFile(lock, 'S')
+    await makeOld(lock)
+    return lock
+  }
+
+  it('a stale lock that another writer is breaking is left to that writer', async () => {
+    const dir = await tempDir()
+    const lock = await staleLock(dir)
+    const claim = await claimOn(lock, 0)
+    await writeFile(claim, '')
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(await readFile(lock, 'utf8')).toBe('S')
+    expect((await readdir(dir)).sort()).toEqual([basename(claim), 'a.json.lock'].sort())
+  })
+
+  it('a writer that died while breaking the lock holds nobody up once its claim is old', async () => {
+    const dir = await tempDir()
+    const lock = await staleLock(dir)
+    const claims = [await claimOn(lock, 0), await claimOn(lock, 1)]
+    for (const claim of claims) await writeFile(claim, '')
+    await makeOld(claims[0] as string)
+    // The next writer is breaking it: its claim is young.
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toMatchObject({
+      kind: 'conflict',
+    })
+    // It died too.
+    await makeOld(claims[1] as string)
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toMatchObject({ ok: true })
+    expect(await readdir(dir)).toEqual(['a.json'])
+  })
+
+  it('leaves an old claim in place when it could not break the lock', async () => {
+    const dir = await tempDir()
+    const lock = await staleLock(dir)
+    const dead = await claimOn(lock, 0)
+    await writeFile(dead, '')
+    await makeOld(dead)
+    staleLstat.refused = { call: 'move', path: lock, code: 'ENOSPC', times: 1 }
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toMatchObject({ ok: false })
+    expect((await readdir(dir)).sort()).toEqual([basename(dead), 'a.json.lock'].sort())
+  })
+
+  it('a claim that goes while it is looked at means the lock is busy', async () => {
+    const dir = await tempDir()
+    const lock = await staleLock(dir)
+    const claim = await claimOn(lock, 0)
+    await writeFile(claim, '')
+    staleLstat.refused = { call: 'stat', path: claim, code: 'ENOENT', times: 1 }
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toEqual({
+      ok: false,
+      kind: 'conflict',
+    })
+    expect(await readFile(lock, 'utf8')).toBe('S')
+  })
+
+  it('a writer that takes the lock as soon as the stale one is gone keeps it', async () => {
+    const dir = await tempDir()
+    const lock = await staleLock(dir)
+    staleLstat.afterRename = { from: lock, run: () => writeFile(lock, 'C') }
+    expect(await file({ dir }).write('a.json', encoder.encode('B'))).toEqual({
       ok: false,
       kind: 'conflict',
     })
     expect(await readdir(dir)).toEqual(['a.json.lock'])
     expect(await readFile(lock, 'utf8')).toBe('C')
-    const { dev, ino } = await stat(lock)
-    expect({ dev, ino }).toEqual(third)
   })
 
-  it('without hard links, the fresh lock it moved aside is replaced by a lock at the path, not lost', async () => {
-    const dir = await tempDir()
-    const adapter = file({ dir })
-    const lock = join(dir, 'a.json.lock')
-    await writeFile(lock, '')
-    const past = new Date(Date.now() - 11_000)
-    await utimes(lock, past, past)
-    staleLstat.afterStat = {
-      path: lock,
-      run: async () => {
-        await rm(lock)
-        await writeFile(lock, 'A')
-      },
+  it('exactly one of many writers that find the same stale lock gets in', async () => {
+    for (let round = 0; round < 50; round += 1) {
+      const dir = await tempDir()
+      const { version } = (await file({ dir }).write('a.json', encoder.encode('0'))) as {
+        version: string
+      }
+      await staleLock(dir)
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          file({ dir }).write('a.json', encoder.encode(`writer ${i}`), version),
+        ),
+      )
+      expect(results.filter(({ ok }) => ok)).toHaveLength(1)
+      expect(await readdir(dir)).toEqual(['a.json'])
     }
-    staleLstat.linkFails = 'EPERM'
-    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
-      ok: false,
-      kind: 'conflict',
-    })
-    // A lock is back at the path and the moved file is gone.
-    expect(await readdir(dir)).toEqual(['a.json.lock'])
-    // A writer arriving now still finds a lock.
-    staleLstat.linkFails = null
-    expect(await adapter.write('a.json', encoder.encode('D'))).toEqual({
-      ok: false,
-      kind: 'conflict',
-    })
   })
 
-  it('without hard links, a failed re-create leaves the moved lock in place and the write fails', async () => {
-    const dir = await tempDir()
-    const adapter = file({ dir })
-    const lock = join(dir, 'a.json.lock')
-    await writeFile(lock, '')
-    const past = new Date(Date.now() - 11_000)
-    await utimes(lock, past, past)
-    staleLstat.afterStat = {
-      path: lock,
-      run: async () => {
-        await rm(lock)
-        await writeFile(lock, 'A')
-      },
-    }
-    // Once the lock is moved aside, only the exclusive create of the lock fails; the folder stays
-    // writable, so a removal of the moved file would succeed if the code attempted one.
-    staleLstat.afterRename = {
-      from: lock,
-      run: async () => {
-        staleLstat.refused = { call: 'create', path: lock, code: 'EACCES', times: Infinity }
-      },
-    }
-    staleLstat.linkFails = 'EPERM'
-    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
-      ok: false,
-      kind: 'accessDenied',
-    })
-    const left = (await readdir(dir)).filter((name) => name.includes('.stale-'))
-    expect(left).toHaveLength(1)
-    expect(await readFile(join(dir, left[0] as string), 'utf8')).toBe('A')
-  })
-
-  it('a moved lock copy the holder swept before it was inspected means the lock is busy', async () => {
-    const dir = await tempDir()
-    const adapter = file({ dir })
-    const lock = join(dir, 'a.json.lock')
-    await writeFile(lock, '')
-    const past = new Date(Date.now() - 11_000)
-    await utimes(lock, past, past)
-    staleLstat.afterStat = {
-      path: lock,
-      run: async () => {
-        await rm(lock)
-        await writeFile(lock, 'A')
-      },
-    }
-    // The lock holder's sweep removes the moved copy right after the rename.
-    staleLstat.afterRename = {
-      from: lock,
-      run: async () => {
-        for (const name of await readdir(dir)) {
-          if (name.includes('.stale-')) await rm(join(dir, name))
-        }
-      },
-    }
-    expect(await adapter.write('a.json', encoder.encode('B'))).toEqual({
-      ok: false,
-      kind: 'conflict',
-    })
-  })
-
-  it('sweeps the copy of a lock a dead breaker left, once it is old, and keeps a recent one', async () => {
+  it('sweeps what a dead breaker left, once it is old, and keeps a recent file', async () => {
     const dir = await tempDir()
     const adapter = file({ dir })
     const old = join(dir, '.a.json.lock.stale-old')

@@ -201,8 +201,8 @@ process module, no npm package and not the file adapter. It does not see a globa
 ## `packages/openchameleon/src/storage`
 
 **Job:** what a store has to offer, the local-folder adapter, and the hash that names a document's content.
-**Never:** throw out of an adapter (for a string key), overwrite a document that changed since it was read (the file
-adapter has [one narrow gap](../packages/openchameleon/src/storage/README.md#a-write-lock-compare-write-rename) after a crashed writer), or delete one. **Enforced by:**
+**Never:** throw out of an adapter (for a string key), overwrite a document that changed since it was read (how the file
+adapter [locks](../packages/openchameleon/src/storage/README.md#a-write-lock-compare-write-rename)), or delete one. **Enforced by:**
 the adapter interface has no delete; the conformance suite, run over the file adapter in
 `tests/storage/file-adapter.test.ts`, holds the rest. **Tests:** `tests/storage/`. Rules:
 [storage README](../packages/openchameleon/src/storage/README.md).

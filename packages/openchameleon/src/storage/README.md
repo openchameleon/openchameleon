@@ -365,7 +365,7 @@ relative to it, like every key an adapter is given. It declares `{ conditionalWr
    │
    ├─ 1. create <key>.lock exclusively (open with "wx")
    │       exists, younger than 10 s ──► conflict (another writer is mid-write; re-read, retry)
-   │       exists, 10 s or older     ──► break it (below), create once more (fails ──► conflict)
+   │       exists, 10 s or older     ──► one writer breaks it (below) and creates it anew; the others ──► conflict
    ├─ 2. holding the lock, SHA-256 of the current file (or "missing")
    │       no ifMatch:  file present                          ──► conflict
    │       ifMatch:     file missing, or a different version  ──► conflict
@@ -378,45 +378,31 @@ relative to it, like every key an adapter is given. It declares `{ conditionalWr
 ```
 
 A lock whose file is older than 10 seconds was left by a writer that crashed, so it is broken
-instead of blocking writes forever. A plain remove would let two writers in: both judge the same stale
-lock, the first removes it and makes a fresh one, and the second then removes that fresh lock and makes
-its own. So the breaker never removes by path. It moves the lock to `.<key>.lock.stale-<random>` and
-compares that file (device, inode and modification time, which a rename keeps) with the one it judged
-stale. The same file: delete it and try the exclusive create once. A different file: it was another
-writer's fresh lock, so it is linked back (never over a lock made meanwhile) and this write answers
-`conflict`.
+instead of blocking writes for ever. Every writer that arrives after the crash judges the same stale lock, so only one
+of them may break it: a plain remove would let the second one remove the fresh lock of the first, and two writers would
+be inside. A writer therefore first **claims** that very lock, by an exclusive create of
+`.<key>.lock.stale-<device>-<inode>-<modified>.0`, and then looks at the lock's path again. A lock that is gone never comes
+back, so a claim that comes too late finds another lock, or none, and touches nothing.
 
 ```
  B judged stale lock S            A                                 B, continuing
  ──────────────────────────────   ───────────────────────────────   ──────────────────────────────
  stat <key>.lock  -> S (old)
-                                  rename S away, create fresh F
-                                                                    rename <key>.lock -> .stale-xyz  (this is F)
-                                                                    compare .stale-xyz with S: different
-                                                                    link F back to <key>.lock, drop .stale-xyz
-                                                                    ──► conflict (A keeps its lock)
+                                  claim S, look again: S
+                                  remove S, create fresh F
+                                  drop the claim
+                                                                    claim S, look again: F, not S
+                                                                    drop the claim
+                                                                    ──► conflict (F was never touched)
 ```
 
-Where the filesystem has no hard links (FAT, exFAT, some FUSE and SMB mounts) the put-back is an
-exclusive create of an empty lock instead, and the moved file is removed only once a lock is back at
-the path; if that create fails too, the moved file stays and the write fails.
+- The claim is there and young: another writer is breaking the lock, and this write answers `conflict`.
+- The claim is 10 seconds old: that writer died while breaking the lock. The claim is not removed, which would be the same
+  race again; the next number (`.1`) is claimed instead. The next write to the same key sweeps old claims, as it does temporary files.
+- Measured with a crashed lock and six processes arriving within 15 ms: exactly one got in, in each of 1,169 rounds.
 
-One gap remains: between B moving F aside and putting it back, the path holds no lock, and any writer
-arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs
-a crash (the original stale lock), a second writer breaking it, and any writer arriving in that window. Then
-two writers are inside, and the first one's release removes the other's lock. When several writers do arrive
-together after a crash it is not rare: measured with six writers within 15 ms of each other, two got in 86
-times in 1,500.
-
-Also in that gap (inferred from reading the code): if B dies, or its `stat` of the moved copy
-throws, after moving F aside, F stays under its `.stale-` name and the path holds no lock until F's
-holder releases; that release finds nothing at the path and does nothing. If the holder releases
-inside the gap, B puts back a lock nobody holds, and writes answer `conflict` until it is judged
-stale (up to 10 seconds): availability only, never two writers.
-
-A writer that dies between the move and the delete leaves a `.stale-` file behind; it is ignored
-by listings and never blocks a lock, and the next write to the same key removes it once it is older
-than 10 seconds, as it does a temporary file.
+What it counts on, as the lock itself does: a writer does not stop for 10 seconds in the middle of a write and then go on, as
+a suspended laptop or a paused process would. Such a writer is taken for dead, and both it and the next one can write.
 
 A writer killed mid-write (SIGKILL, power loss) cannot run its cleanup, so its temporary file stays.
 Listings ignore it, and the next write to the same key removes it once it is older than 10 seconds.
@@ -470,8 +456,7 @@ opening a name whose file is still being deleted. Both last for a moment, and bo
 (including the create of a lock or a temporary file), the delete of a lock or a temporary file, and the rename of
 the temporary file over the document. A write keeps its lock while it waits, so another writer gets `conflict`, as always.
 
-These are asked once: the move of a stale lock (by the time it was asked again, the path could hold another writer's fresh
-lock), the hard link that puts a lock back, the folder listing, the folder flush, and the removal of old leftovers, which
+These are asked once: the move of a stale lock, the folder listing, the folder flush, and the removal of old leftovers, which
 could otherwise repeat without a bound. A refused move of a stale lock usually means that another process is at it, so the
 write answers `conflict`, as for a live lock; once the lock is a minute old it is a missing permission, and the write answers
 `accessDenied`. So waiting adds a few seconds at most to the time the lock is held, short of the ten
