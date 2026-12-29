@@ -168,11 +168,24 @@ describe('the sender on the page', () => {
     expect(tries).toBe(5)
   })
 
-  it('names the error when it has no code', async () => {
-    const sender = make({ send: () => Promise.reject(new TypeError('secret')) })
+  it.each([
+    ['its name', new TypeError('secret'), 'TypeError'],
+    [
+      'a timeout, whose code is a number',
+      new DOMException('secret', 'TimeoutError'),
+      'TimeoutError',
+    ],
+    [
+      'the cause that fetch gives',
+      new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }),
+      'ECONNREFUSED',
+    ],
+    ['nothing at all', undefined, 'undefined'],
+  ])('says why without the message: %s', async (_, error, reason) => {
+    const sender = make({ send: () => Promise.reject(error) })
     fill(sender, 0, 1)
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(warnings).toEqual([{ waiting: 1, dropped: 0, reason: 'TypeError' }])
+    expect(warnings).toEqual([{ waiting: 1, dropped: 0, reason }])
   })
 
   it('holds at most `keep` events: the oldest go, and every one that went is counted', async () => {

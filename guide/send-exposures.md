@@ -84,6 +84,13 @@ export interface SenderOptions {
   ) => void
 }
 
+/** What failed: a code or a name, never the message, since a database can put your user's id in it. */
+function nameOf(error: unknown): string {
+  type Failure = { code?: unknown; name?: unknown; cause?: { code?: unknown } }
+  const { code, name, cause } = (error ?? {}) as Failure
+  return String(cause?.code ?? (typeof code === 'string' ? code : name))
+}
+
 export function exposureSender(options: SenderOptions) {
   const { send, size = 100, everyMs = 2_000, keep = 10_000, warn = console.warn } = options
   const waiting: ExposureEvent[] = []
@@ -117,9 +124,7 @@ export function exposureSender(options: SenderOptions) {
         await send(batch)
         reason = undefined
       } catch (error) {
-        // The code or the name, never the message: a database can put your user's id in it.
-        const { code, name } = error as { code?: unknown; name?: unknown }
-        reason = String(code ?? name)
+        reason = nameOf(error)
         // Back to the front. The other batches would most likely fail too.
         waiting.unshift(...batch)
         makeRoom()
@@ -184,7 +189,7 @@ export async function sendToCollector(events: readonly ExposureEvent[]): Promise
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(events),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(5_000),
     // Followed, a 301 or 302 becomes a GET without the events, and its 200 would look like success.
     redirect: 'error',
   })
@@ -302,8 +307,8 @@ process.once('SIGTERM', () => {
 })
 ```
 
-Your platform waits only so long before it kills the process, often 30 seconds. The ten seconds above and the last `send` must fit into that. A script or a job calls
-`sender.close()` before it ends: its timer does not keep a process alive.
+Your platform waits only so long before it kills the process, often 30 seconds. The ten seconds above and two `send`s must fit into that:
+the one under way and the last try. A script or a job calls `sender.close()` before it ends: its timer does not keep a process alive.
 
 Decide in `onExposure`, before `sender.add`, what is not counted: [staff and test accounts](usage.md#do-not-count-staff-and-test-accounts), or a user who has not
 agreed to analytics.
@@ -323,7 +328,8 @@ A lost exposure is recorded again the next time that user is served. What must n
 result. [The split check](trustworthy-results.md#check-the-split-first) finds that.
 
 **How much memory.** An event with a short id is a few hundred bytes, so the default of 10,000 waiting events is a few megabytes. Raise `keep` for an outage you
-want to outlast: at 200 exposures a second, 10,000 is 50 seconds.
+want to outlast: at 200 exposures a second, 10,000 is 50 seconds. It also holds what arrives between two sends, however fast they are, so the defaults carry about
+5,000 exposures a second from one process.
 
 ## Checklist
 
