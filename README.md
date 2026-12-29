@@ -19,11 +19,11 @@ npm install openchameleon
 **Try it with no AWS:** the library's [first run](packages/openchameleon/README.md#how-it-works) is one file that
 prints a result. You need Node.js 22 or later, and for real use a bucket.
 
-**Status: 🌱 Release 0.2.0.** The library, the S3 storage adapter (`@openchameleon/s3`) and the
+**Status: 🌱 Release 0.3.0.** The library, the S3 storage adapter (`@openchameleon/s3`) and the
 command line (`@openchameleon/cli`) are on npm and tested, and their public surfaces may still change in a minor
 release before 1.0. These pages are from `main`, which can be ahead of that release: read
-[the pages as released in 0.2.0](https://github.com/openchameleon/openchameleon/tree/v0.2.0) for what you install. The [package reference](packages/openchameleon/README.md)
-lists every call, and the [roadmap](ROADMAP.md) says what the first release holds and what comes after it.
+[the pages as released in 0.3.0](https://github.com/openchameleon/openchameleon/tree/v0.3.0) for what you install. The [package reference](packages/openchameleon/README.md)
+lists every call, and the [roadmap](ROADMAP.md) says what each release holds and what comes next.
 
 ## Table of contents
 

@@ -2,7 +2,7 @@
 
 How to report a vulnerability in OpenChameleon, which versions get fixes, and what is and is not in scope.
 
-> **Status:** release 0.2.0; this policy applies to `main` and to the latest release.
+> **Status:** release 0.3.0; this policy applies to `main` and to the latest release.
 
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 - [Supported versions](#supported-versions)
