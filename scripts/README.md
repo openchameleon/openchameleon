@@ -131,6 +131,7 @@ Messages, and what to do:
 | `added: <key> a required member added to an existing interface`                 | A required member breaks every implementer of that interface; it needs a row that says why.                                                      |
 | `api-surface: <ref> has no api-surface/surface.json yet ...`                    | The base has no snapshot (this change introduces it). Nothing to compare; it passes.                                                             |
 | `api-surface: <ref> is not a commit here; fetch it first`                       | The ref is missing from the checkout. `git fetch origin <branch>`.                                                                               |
+| `api-surface: one mode at a time; not run: ...`                                 | A run takes one of `--write`, `--check` and `--against <ref>`. Nothing was checked (exit 2): run them one after the other.                       |
 | `api-surface: two entries for <key>` / `<key>.prototype has no declaration`     | A class merged with an interface or a namespace of one name; give them different names.                                                          |
 
 Tested by `tests/scripts/api-surface.test.mjs`, on a throwaway git repository with fixture packages.
