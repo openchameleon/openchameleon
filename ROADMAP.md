@@ -4,7 +4,7 @@ What each release holds, what comes after them, and how releases work.
 
 **Scope:** the technical direction of the three packages in this repository. It lists what is built and what is planned, and it
 labels each item.
-**Status:** release 0.3.0. The release lists below are what each version holds; the list after them is
+**Status:** release 0.3.1. The release lists below are what each version holds; the list after them is
 expected to change. An item marked planned is intended, not promised.
 
 ## Table of contents
@@ -12,6 +12,7 @@ expected to change. An item marked planned is intended, not promised.
 - [The first release](#the-first-release)
 - [0.2.0](#020)
 - [0.3.0](#030)
+- [0.3.1](#031)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -66,13 +67,20 @@ experiment's seed and stored split. It is a breaking release: see the changelog.
   variable, a check of a payload against your code's default, and a log line for an emptied store.
 - **A limit on translated values,** `maxLocaleValues`: a document whose locales would multiply its payload past it is refused.
 
-## What is next
+## 0.3.1
 
-After 0.3.0, in the order the work is expected to come:
+A small release: nothing in it breaks, and no document changes.
 
-- **Examples for `onExposure`** (built on `main`). The library calls `onExposure` when a user is put in a variation and shown it, so
+- **The file adapter's lock.** When a writer had crashed and several others arrived together, two of them could both be told
+  that they had written. Now only one can. The S3 adapter was never affected.
+- **Examples for `onExposure`.** The library calls `onExposure` when a user is put in a variation and shown it, so
   the team can send it to its analytics, and sends nothing itself. [Send exposures](guide/send-exposures.md) holds small, tested
   examples to copy: a sender with batches and retries, an HTTP address and a table. One becomes a package when two teams ask for the same code.
+
+## What is next
+
+After 0.3.1:
+
 - **An analysis package** (later, separate from the library). The library records who was put in which variation and never owns
   results. A separate package would read the exposures and compute them; it is not started, and the library stays free of it.
 
