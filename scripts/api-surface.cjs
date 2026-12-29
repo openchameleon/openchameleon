@@ -535,6 +535,12 @@ function main(argv, defaultRoot) {
     })
   const read = (rel) => readFileSync(join(root, rel), 'utf8')
   const mode = args[0]
+  // One mode a run: a second one left unread would look like a check that passed.
+  const extra = args.slice(mode === '--against' ? 2 : 1)
+  if (extra.length > 0) {
+    console.error(`api-surface: one mode at a time; not run: ${extra.join(' ')}`)
+    return 2
+  }
   if (mode === '--write') {
     const snapshot = buildSnapshot(entryPoints(root), root)
     writeFileSync(join(root, SNAPSHOT_PATH), serialize(snapshot))

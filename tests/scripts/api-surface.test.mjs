@@ -192,6 +192,19 @@ describe('the snapshot (--write and --check)', () => {
   })
 })
 
+test('a run takes one mode: a second one is refused, never left unread', () => {
+  for (const [args, left] of [
+    [['--check', '--against', 'HEAD'], '--against HEAD'],
+    [['--write', '--check'], '--check'],
+    [['--against', 'HEAD', '--check'], '--check'],
+  ]) {
+    const { status, out, err } = run(...args)
+    assert.equal(status, 2)
+    assert.equal(out, '')
+    assert.equal(err, `api-surface: one mode at a time; not run: ${left}\n`)
+  }
+})
+
 describe('--against', () => {
   const breakIt = () => {
     withMain((s) => s.replace('export declare function drop(a: number): number;\n', ''))
