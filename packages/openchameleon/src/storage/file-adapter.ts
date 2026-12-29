@@ -33,7 +33,7 @@ const STUCK_LOCK_MS = 60_000
 /** A temporary file older than this was left by a writer that died mid-write. */
 const STALE_TEMP_MS = 10_000
 
-/** Joins a lock's name and the unique suffix of the copy of it that a breaker moved aside. */
+/** Joins a lock's name and the rest of the name of each file made while that lock is broken. */
 const STALE_MARK = '.stale-'
 
 /** What Windows answers for a file that another process has open, or whose name is still being deleted. */
@@ -223,6 +223,14 @@ async function createLock(lockPath: string): Promise<boolean> {
 }
 
 /**
+ * How long ago a file was made. Counted in both directions: once a clock was set back, a file looks
+ * newer than now, and a writer's leftovers must not hold others up until the clock has caught up.
+ */
+function ageMs({ mtimeMs }: Stats): number {
+  return Math.abs(Date.now() - mtimeMs)
+}
+
+/**
  * Take the lock: a lock that exists and is younger than the stale limit means another writer is
  * mid-write (`false`); an older one is broken, which is `breakStaleLock`'s job.
  */
@@ -235,77 +243,67 @@ async function acquireLock(lockPath: string): Promise<boolean> {
     if (errorCode(error) !== 'ENOENT') throw error
     return createLock(lockPath)
   }
-  if (Date.now() - judged.mtimeMs < STALE_LOCK_MS) return false
+  if (ageMs(judged) < STALE_LOCK_MS) return false
   return breakStaleLock(lockPath, judged)
 }
 
 /**
- * Break a lock that `judged` found stale, without ever removing a lock that is no longer that one.
+ * Break a lock that `judged` found stale. Only one writer may do it, and only while that same lock
+ * is still at the path.
  *
- * A plain unlink would remove whatever sits at the path by then: if another writer broke the same
- * stale lock first and made its own fresh one, this writer would remove that fresh lock and both
- * would be inside the critical section. So the lock is renamed to a name no one else uses, and the
- * renamed file is compared with the one judged stale (device, inode and modification time, which a
- * rename keeps). The same file: it is the stale lock, it is deleted and the exclusive create is
- * tried once. Another file: it was somebody's fresh lock, it is linked back and this attempt is
- * `false` (lock busy).
+ * Every writer that comes after a crash judges the same stale lock S. Removing whatever is at the
+ * path would let two in: the first removes S and makes its own lock F, the second removes F. So a
+ * writer first claims S, by an exclusive create of a file whose name holds the time S was made, and
+ * then looks at the path again. S cannot come back once it is gone, so a claim made too late finds
+ * another lock, or none, and leaves it alone.
  *
- *   B stats the stale lock S ......... A renames S away, creates fresh F
- *   B renames the path (now F) away -> compares: not S -> links F back, answers busy
+ * The time alone names S: a lock made later differs by about the stale limit or more. A device or
+ * inode number would add nothing and could split the claim: some Node versions on Windows report
+ * another device for the same path, and a file system may use a freed inode again.
  *
- * Where the filesystem has no hard links, F is put back by an exclusive create of an empty lock
- * instead, and the moved file is removed only after a lock is back at the path.
+ *   B stats S ....... A claims S, sees S, removes it, creates F, drops the claim
+ *   B claims S -> looks again: F, not S -> busy                     F was never touched
  *
- * The one gap left: between B taking F away and putting it back, the path holds no lock, and any
- * writer arriving in between creates a lock of its own and gets in without ever seeing the stale one. The gap needs a crash (the original stale lock), a second writer breaking
- * it, and any writer arriving in that window. Then two writers are inside, and the first one's
- * release removes the other's lock.
+ * A claim older than the stale limit was left by a writer that died while breaking S. It is not
+ * removed here, which would be the same race again: the next number is claimed. Once S is gone the
+ * claims on it mean nothing, and the next write sweeps them.
  *
- * Also in the gap (inferred from reading): if B dies, or its `stat` of the moved copy throws,
- * after moving F aside, F stays under its `.stale-` name and the path holds no lock until F's
- * holder releases; that release finds nothing at the path and does nothing. If the holder releases
- * inside the gap, B puts back a lock nobody holds, and writes answer `conflict` until it is judged
- * stale (up to 10 seconds): availability only, never two writers.
+ * Like the lock itself, this counts on no writer pausing for the stale limit and then going on, and
+ * on the clock not jumping that far during a write.
  */
 async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean> {
-  const stalePath = join(dirname(lockPath), `.${basename(lockPath)}${STALE_MARK}${randomUUID()}`)
-  try {
-    // Asked once: after a pause, the path could hold another writer's fresh lock.
-    await fs.rename(lockPath, stalePath)
-  } catch (error) {
-    // Windows refuses to move a file that another process has open: somebody is at the lock.
-    const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
-    if (refused && Date.now() - judged.mtimeMs < STUCK_LOCK_MS) return false
-    // Another writer broke it first: the path is free or holds its fresh lock; create decides.
-    if (errorCode(error) !== 'ENOENT') throw error
-    return createLock(lockPath)
-  }
-  let taken: Stats
-  try {
-    taken = await stat(stalePath)
-  } catch (error) {
-    // The lock holder's sweep removed the moved copy meanwhile: the lock is busy.
-    if (errorCode(error) !== 'ENOENT') throw error
-    return false
-  }
-  if (taken.dev === judged.dev && taken.ino === judged.ino && taken.mtimeMs === judged.mtimeMs) {
-    await removeQuietly(stalePath)
-    return createLock(lockPath)
-  }
-  try {
-    // `link` never replaces: if the path was taken meanwhile, the lock is not put back over it.
-    await fs.link(stalePath, lockPath)
-  } catch (error) {
-    if (errorCode(error) !== 'EEXIST') {
-      // No hard links here (FAT, exFAT, some FUSE and SMB mounts) or another device: the moved
-      // file is the only copy of the live lock, so a lock is made at the path before it goes.
-      // The exclusive create never replaces a lock another writer made meanwhile. If it fails
-      // too, the moved file stays and the write fails.
-      await createLock(lockPath)
+  const name = `.${basename(lockPath)}${STALE_MARK}${judged.mtimeMs}`
+  const beside = (suffix: number | string): string => join(dirname(lockPath), `${name}.${suffix}`)
+  let claim = 0
+  while (!(await createLock(beside(claim)))) {
+    try {
+      if (ageMs(await stat(beside(claim))) < STALE_LOCK_MS) return false
+    } catch (error) {
+      // The writer that held the claim is done with it: the lock is broken, and may be taken.
+      if (errorCode(error) !== 'ENOENT') throw error
+      return false
     }
+    claim += 1
   }
-  await removeQuietly(stalePath)
-  return false
+  try {
+    try {
+      if ((await stat(lockPath)).mtimeMs !== judged.mtimeMs) return false
+      const removed = beside(randomUUID())
+      // Moved first: on Windows a removed name stays taken while another process has the file open.
+      // Asked once: a refusal there means that somebody is at the lock.
+      await fs.rename(lockPath, removed)
+      // The path is free now. A file that cannot be deleted yet is left to a later write's sweep.
+      await removeQuietly(removed).catch(() => undefined)
+    } catch (error) {
+      const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
+      if (refused && ageMs(judged) < STUCK_LOCK_MS) return false
+      // Gone: its writer was slow, not dead, and has released it. The create decides.
+      if (errorCode(error) !== 'ENOENT') throw error
+    }
+    return await createLock(lockPath)
+  } finally {
+    await removeQuietly(beside(claim)).catch(() => undefined)
+  }
 }
 
 async function removeQuietly(path: string): Promise<void> {
@@ -317,12 +315,12 @@ async function removeQuietly(path: string): Promise<void> {
 }
 
 /**
- * Remove this document's temporary files, and the copies of a lock that a breaker died before
- * removing, once they are old. Call while holding the lock.
+ * Remove this document's temporary files, and what a writer left that died while breaking a lock,
+ * once they are old. Call while holding the lock.
  */
 async function sweepStaleTemps(dir: string, key: string): Promise<void> {
   const prefix = `.${key}.`
-  const movedLockPrefix = `.${key}${LOCK_SUFFIX}${STALE_MARK}`
+  const brokenLockPrefix = `.${key}${LOCK_SUFFIX}${STALE_MARK}`
   let names: string[]
   try {
     names = await fs.readdir(dir)
@@ -331,11 +329,11 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
   }
   for (const name of names) {
     if (!name.startsWith(prefix)) continue
-    if (!name.endsWith('.tmp') && !name.startsWith(movedLockPrefix)) continue
+    if (!name.endsWith('.tmp') && !name.startsWith(brokenLockPrefix)) continue
     try {
       // Asked once each: waiting for every one of them could outlast the lock.
       const info = await fs.lstat(join(dir, name))
-      if (Date.now() - info.mtimeMs >= STALE_TEMP_MS) await fs.unlink(join(dir, name))
+      if (ageMs(info) >= STALE_TEMP_MS) await fs.unlink(join(dir, name))
     } catch {
       // Gone already, or not ours to remove: the sweep is best effort.
     }

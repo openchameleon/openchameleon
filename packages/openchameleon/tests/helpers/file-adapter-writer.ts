@@ -75,7 +75,7 @@ promises.open = wrap('open', async (...args: unknown[]) => {
   }
   return handle
 })
-for (const name of ['lstat', 'stat', 'readFile', 'rename', 'link', 'unlink', 'readdir']) {
+for (const name of ['lstat', 'stat', 'readFile', 'rename', 'unlink', 'readdir']) {
   const original = promises[name]
   if (original !== undefined) promises[name] = wrap(name, original)
 }

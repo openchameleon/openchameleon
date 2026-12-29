@@ -70,7 +70,7 @@ machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`
   holds no user data (`packages/openchameleon/src/storage/README.md`, "The probe key").
 - **In memory**, the last good copy of each document, which is how a request is answered with no I/O.
 - **On local disk**, by the file adapter, the same documents in the folder you name, with short-lived `.lock` and temporary
-  files beside them while a write is in progress. A crash can leave a hidden temporary file, or a `.<name>.json.lock.stale-<id>` copy of a lock, which the next write of that document removes once it is 10 seconds old (`packages/openchameleon/src/storage/file-adapter.ts`, and the write sequence
+  files beside them while a write is in progress. A crash can leave a hidden temporary file, or an empty `.<name>.json.lock.stale-<id>` file, which the next write of that document removes once it is 10 seconds old (`packages/openchameleon/src/storage/file-adapter.ts`, and the write sequence
   in `packages/openchameleon/src/storage/README.md`); and, by the command line's `import --map <path>`, two local files
   (`<path>.json` and `<path>.csv`) that map the old experiment, arm and instance names and ids to the new ones
   (`packages/cli/src/commands/import.ts`, `packages/cli/src/import/report.ts`, `mapJson`). They hold experiment names, not user
