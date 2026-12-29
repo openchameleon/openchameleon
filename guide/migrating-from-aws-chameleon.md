@@ -9,7 +9,7 @@
 > release. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
-> **Status:** release 0.3.0: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **The
+> **Status:** release 0.3.1: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **The
 > one-day move needs 0.3.0 or later:** the 0.2.0 import does not bring a live experiment over live. Check `npx @openchameleon/cli --version` before you
 > plan the day.
 > **How to read the claims:** "verified in code" means read in the source of `openchameleon`,
