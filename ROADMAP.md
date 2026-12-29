@@ -4,7 +4,7 @@ What each release holds, what comes after them, and how releases work.
 
 **Scope:** the technical direction of the three packages in this repository. It lists what is built and what is planned, and it
 labels each item.
-**Status:** release 0.2.0. The release lists below are what each version holds; the list after them is
+**Status:** release 0.3.0. The release lists below are what each version holds; the list after them is
 expected to change. An item marked planned is intended, not promised.
 
 ## Table of contents
@@ -54,12 +54,17 @@ The second release, the three packages again at one version, adds:
 
 ## 0.3.0
 
-The next release, built on `main`, changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
+The third release changes how an id becomes a variation: each experiment has a random 32-bit seed that goes into the hash
 itself (assignment algorithm 2, document format 2, new conformance vectors), and `continueFrom` copies the earlier
-experiment's seed and stored split. It is a breaking release: see the changelog. It also makes an emptied store loud,
-lets [`createInBackground`](packages/openchameleon/README.md#start-when-the-store-is-down) serve what it can read, and refuses a document whose locales would multiply its payload
-past a limit. It adds `chameleon.status()`, the `explain` command, more columns in `list` and the `OPENCHAMELEON_OPERATOR`
-variable.
+experiment's seed and stored split. It is a breaking release: see the changelog. It also adds:
+
+- **Two ways to start, one rule for ready.** `create()` waits; `createInBackground()` returns at once. A server is ready when
+  everything the store lists is loaded, so nobody gets the default by mistake. The [start and deploy guide](guide/start-and-deploy.md)
+  covers health checks, releases, restarts and outages. Events (`ready`, `change`, `refresh`, `error`) replace the hooks.
+- **An import that keeps every user in their arm,** proved on every run, for a one-day move from `aws-chameleon`.
+- **More to look at:** `chameleon.status()`, the `explain` command, more columns in `list`, the `OPENCHAMELEON_OPERATOR`
+  variable, a check of a payload against your code's default, and a log line for an emptied store.
+- **A limit on translated values,** `maxLocaleValues`: a document whose locales would multiply its payload past it is refused.
 
 ## What is next
 
