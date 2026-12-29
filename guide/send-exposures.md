@@ -78,60 +78,96 @@ export interface SenderOptions {
   readonly everyMs?: number
   /** The most events held in memory. Over it the oldest go, and `warn` says how many. */
   readonly keep?: number
-  readonly warn?: (message: string, fields: { waiting: number; dropped: number }) => void
+  readonly warn?: (
+    message: string,
+    fields: { waiting: number; dropped: number; reason?: string },
+  ) => void
 }
 
 export function exposureSender(options: SenderOptions) {
   const { send, size = 100, everyMs = 2_000, keep = 10_000, warn = console.warn } = options
   const waiting: ExposureEvent[] = []
   let dropped = 0
+  let reason: string | undefined
   let sending: Promise<void> | undefined
+  let closed = false
 
   const makeRoom = (): void => {
-    if (waiting.length > keep) dropped += waiting.splice(0, waiting.length - keep).length
+    if (waiting.length <= keep) return
+    // A hundredth more than needed: taking one at a time off the front of a long list is slow.
+    dropped += waiting.splice(0, waiting.length - keep + Math.floor(keep / 100)).length
   }
 
-  async function sendAll(): Promise<void> {
-    while (waiting.length > 0) {
+  /** Says that something is wrong, for as long as it is. */
+  const report = (): void => {
+    if (dropped === 0 && reason === undefined) return
+    try {
+      warn('exposures were not sent', { waiting: waiting.length, dropped, reason })
+    } catch {
+      // A broken logger must not end the process.
+    }
+    dropped = 0
+  }
+
+  /** Sends what waits now. What arrives meanwhile waits for the next time, so this always ends. */
+  async function sendWaiting(): Promise<void> {
+    for (let batches = Math.ceil(waiting.length / size); batches > 0; batches -= 1) {
       const batch = waiting.splice(0, size)
       try {
         await send(batch)
-      } catch {
-        // Back to the front, for the next time. The rest would most likely fail too.
+        reason = undefined
+      } catch (error) {
+        // The code or the name, never the message: a database can put your user's id in it.
+        const { code, name } = error as { code?: unknown; name?: unknown }
+        reason = String(code ?? name)
+        // Back to the front. The other batches would most likely fail too.
         waiting.unshift(...batch)
         makeRoom()
-        break
+        return
       }
-    }
-    if (waiting.length > 0 || dropped > 0) {
-      warn('exposures were not sent', { waiting: waiting.length, dropped })
-      dropped = 0
     }
   }
 
   /** One at a time: a slow batch is not overtaken by the next tick. */
   function flush(): Promise<void> {
-    sending ??= sendAll().finally(() => (sending = undefined))
+    sending ??= sendWaiting().finally(() => (sending = undefined))
     return sending
   }
 
-  const timer = setInterval(() => void flush(), everyMs)
+  let ticks = 0
+  const timer = setInterval(() => {
+    ticks += 1
+    // Once a minute is enough to raise an alarm.
+    if (ticks % Math.ceil(60_000 / everyMs) === 0) report()
+    void flush()
+  }, everyMs)
   timer.unref()
 
   return {
     /** For `onExposure`: it only puts the event in the list, so a request never waits for it. */
     add(event: ExposureEvent): void {
+      if (closed) {
+        dropped += 1
+        report()
+        return
+      }
       waiting.push(event)
       makeRoom()
     },
-    /** For shutdown: finishes a send under way, or tries what is waiting once, and stops. */
+    /** For shutdown: tries everything that waits once more, says what is left, and stops. */
     async close(): Promise<void> {
       clearInterval(timer)
+      closed = true
+      await sending
       await flush()
+      report()
     },
   }
 }
 ```
+
+**What `send` must do.** Resolve only when the other side has the batch. Reject only when trying again can help: a batch that is refused for what is in it
+would hold back all the others. And give up by itself after some seconds: while one `send` hangs, nothing else is sent.
 
 ### To an HTTP address
 
@@ -140,24 +176,31 @@ import type { ExposureEvent } from 'openchameleon'
 
 const COLLECTOR = process.env.EXPOSURES_URL ?? 'http://localhost:8080/exposures'
 
+/** The answers that say the batch itself is wrong. Trying again would not change them. */
+const REFUSED = [400, 413, 422]
+
 export async function sendToCollector(events: readonly ExposureEvent[]): Promise<void> {
   const response = await fetch(COLLECTOR, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(events),
     signal: AbortSignal.timeout(10_000),
+    // Followed, a 301 or 302 becomes a GET without the events, and its 200 would look like success.
+    redirect: 'error',
   })
-  // Busy or broken: try again later.
-  if (response.status === 429 || response.status >= 500) {
-    throw new Error(`the collector answered ${response.status}`)
-  }
-  // Refused: the same batch would be refused again, and would hold back all the others.
-  if (!response.ok) {
+  await response.arrayBuffer() // read to the end, so the connection can be used again
+  if (response.ok) return
+  if (REFUSED.includes(response.status)) {
     console.error('the collector refused exposures', {
       status: response.status,
       count: events.length,
     })
+    return
   }
+  // Busy, broken, or set up wrongly (a key that expired, a wrong path): it can be put right.
+  throw Object.assign(new Error('the collector did not take the exposures'), {
+    code: `HTTP ${response.status}`,
+  })
 }
 ```
 
@@ -175,10 +218,10 @@ CREATE TABLE exposures (
   variation         VARCHAR(64)  NOT NULL,
   unit_id           VARCHAR(256) NOT NULL,  -- the id you gave getVariation, as text
   unit              TEXT         NOT NULL,  -- what the id identifies: 'user' by default
-  revision          INTEGER      NOT NULL,  -- which version of the payloads the user saw first
+  revision          INTEGER      NOT NULL,  -- which version of the payloads the first event had
   config_version    CHAR(64)     NOT NULL,  -- the exact stored document that decided it
   algorithm_version INTEGER      NOT NULL,
-  first_seen        TIMESTAMP    NOT NULL,
+  first_seen        TIMESTAMP    NOT NULL,  -- UTC, of the first event to arrive (PostgreSQL: TIMESTAMPTZ)
   PRIMARY KEY (instance, experiment, variation, unit_id)
 );
 ```
@@ -189,7 +232,10 @@ import type { ExposureEvent } from 'openchameleon'
 declare const db: { query(sql: string, values: readonly unknown[]): Promise<unknown> }
 
 export async function sendToTable(events: readonly ExposureEvent[]): Promise<void> {
-  const rows = events.map((event) => [
+  // Some databases take no zero byte in a text, and one such id would hold back every other event.
+  const storable = events.filter((event) => !event.unitId.includes('\0'))
+  if (storable.length === 0) return
+  const rows = storable.map((event) => [
     event.instance,
     event.experiment,
     event.variation,
@@ -211,8 +257,16 @@ export async function sendToTable(events: readonly ExposureEvent[]): Promise<voi
 }
 ```
 
-`ON CONFLICT DO NOTHING` skips a row that is there, in PostgreSQL and SQLite; other databases have a word of their own for it. PostgreSQL's placeholders are
-`$1, $2, …` in place of `?`. A warehouse without primary keys takes every event: count unique `unit_id` there.
+Before you copy it, look at these in your own database:
+
+- **Skipping a row that is there.** `ON CONFLICT DO NOTHING` is PostgreSQL's and SQLite's way; others have a word of their own.
+- **Placeholders.** PostgreSQL writes `$1, $2, …` in place of `?`.
+- **Upper and lower case.** MySQL and some others treat `Ann` and `ann` as the same text unless told otherwise, and two users would share a row. Give `unit_id` a
+  binary collation there.
+- **How many values one statement takes.** Keep `size` under a few thousand events, or every batch fails.
+- **No primary keys,** as in some warehouses: every event becomes a row. Count unique `unit_id`.
+
+Do not use the name of an experiment again for a new one: the table would take its users for the old ones.
 
 ## Put it together
 
@@ -243,21 +297,27 @@ process.once('SIGTERM', () => {
     await sender.close()
     process.exit(0)
   })
+  // A client that keeps its connection busy, or a stream, would hold the server open for ever.
+  setTimeout(() => server.closeAllConnections(), 10_000).unref()
 })
 ```
+
+Your platform waits only so long before it kills the process, often 30 seconds. The ten seconds above and the last `send` must fit into that. A script or a job calls
+`sender.close()` before it ends: its timer does not keep a process alive.
 
 Decide in `onExposure`, before `sender.add`, what is not counted: [staff and test accounts](usage.md#do-not-count-staff-and-test-accounts), or a user who has not
 agreed to analytics.
 
 ## What can get lost
 
-| What happens                         | What is lost                                                   | How you know                                            |
-| ------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------- |
-| the other side is down for a while   | nothing, until `keep` events wait; then the oldest             | `exposures were not sent`, with `waiting` and `dropped` |
-| it refuses a batch                   | that batch                                                     | your own error line, with the status and the count      |
-| the server is stopped with `SIGTERM` | nothing, if the last send succeeds                             | the same warning when it does not                       |
-| the server is killed or crashes      | what waited: about two seconds of exposures, more in an outage | nothing in this process; the split check below          |
-| `onExposure` itself throws           | that event                                                     | the library logs `ON_EXPOSURE_FAILED`                   |
+| What happens                                                                 | What is lost                                                                                                   | How you know                                                                        |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| the other side is down, or too slow                                          | nothing, until `keep` events wait; then the oldest                                                             | `exposures were not sent` once a minute, with `waiting`, `dropped` and the `reason` |
+| it refuses a batch for what is in it                                         | that batch                                                                                                     | your own error line, with the status and the count                                  |
+| an id holds a zero byte                                                      | that event, with a table                                                                                       | nothing; such an id is a mistake in your code                                       |
+| the server stops with `SIGTERM`                                              | nothing, if the last send succeeds                                                                             | the same warning when it does not                                                   |
+| the process ends another way: a crash, a kill, Ctrl-C, a script that is done | what waited and what was being sent: about two seconds of exposures, more while the other side is slow or down | nothing in this process; the split check below                                      |
+| `onExposure` itself throws                                                   | that event                                                                                                     | the library logs `ON_EXPOSURE_FAILED`                                               |
 
 A lost exposure is recorded again the next time that user is served. What must not happen is losing more from one arm than from another, which looks like a
 result. [The split check](trustworthy-results.md#check-the-split-first) finds that.
@@ -268,8 +328,8 @@ want to outlast: at 200 exposures a second, 10,000 is 50 seconds.
 ## Checklist
 
 - [ ] `onExposure` only hands the event over. Nothing in it waits, and nothing in it is slow.
-- [ ] `send` resolves only when the other side has the batch, and gives up by itself after some seconds.
+- [ ] `send` resolves only when the other side has the batch, rejects only when trying again can help, and gives up by itself after some seconds.
 - [ ] Repeats are dropped, by the table's key or by counting unique users.
-- [ ] `sender.close()` runs at shutdown, after `chameleon.close()`.
+- [ ] `sender.close()` runs at shutdown, after `chameleon.close()`, and before the platform's time is up. You tried it with a busy connection open.
 - [ ] `exposures were not sent` and `ON_EXPOSURE_FAILED` reach somebody.
 - [ ] No line you log contains an event: `unitId` is your user's id.

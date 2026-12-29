@@ -26,7 +26,7 @@ type MakeSender = (options: {
   size?: number
   everyMs?: number
   keep?: number
-  warn?: (message: string, fields: { waiting: number; dropped: number }) => void
+  warn?: (message: string, fields: Warning) => void
 }) => Sender
 
 let folder: string
@@ -35,7 +35,7 @@ let exposureSender: MakeSender
 let sendToCollector: Send
 let sendToTable: Send
 let collector: Server
-let answer = { status: 200 }
+let answer: { status: number; headers?: Record<string, string> } = { status: 200 }
 const received: ExposureEvent[][] = []
 
 beforeAll(async () => {
@@ -46,7 +46,7 @@ beforeAll(async () => {
     request.on('data', (chunk: Buffer) => (body += chunk.toString()))
     request.on('end', () => {
       received.push(JSON.parse(body) as ExposureEvent[])
-      response.writeHead(answer.status).end()
+      response.writeHead(answer.status, answer.headers).end()
     })
   })
   await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve))
@@ -87,16 +87,26 @@ const ids = (batches: readonly (readonly ExposureEvent[])[]): string[] =>
 const users = (from: number, to: number): string[] =>
   Array.from({ length: to - from }, (_, i) => `user-${from + i}`)
 
+interface Warning {
+  waiting: number
+  dropped: number
+  reason?: string
+}
+const MINUTE = 60_000
+
 describe('the sender on the page', () => {
   let batches: ExposureEvent[][]
   let down: boolean
-  const warnings: { waiting: number; dropped: number }[] = []
+  const warnings: Warning[] = []
   const send: Send = async (events) => {
-    if (down) throw new Error('down')
+    if (down) throw Object.assign(new Error('user-1 is in this message'), { code: 'HTTP 503' })
     batches.push([...events])
   }
   const make = (options: Partial<Parameters<MakeSender>[0]> = {}): Sender =>
     exposureSender({ send, warn: (_message, fields) => warnings.push(fields), ...options })
+  const fill = (sender: Sender, from: number, to: number): void => {
+    for (let n = from; n < to; n += 1) sender.add(event(n))
+  }
 
   beforeEach(() => {
     batches = []
@@ -110,42 +120,73 @@ describe('the sender on the page', () => {
 
   it('sends nothing in the request, then everything in batches, in order', async () => {
     const sender = make()
-    for (let n = 0; n < 250; n += 1) sender.add(event(n))
+    fill(sender, 0, 250)
     expect(batches).toEqual([])
     await vi.advanceTimersByTimeAsync(2_000)
     expect(batches.map((batch) => batch.length)).toEqual([100, 100, 50])
     expect(ids(batches)).toEqual(users(0, 250))
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
     expect(warnings).toEqual([])
     await sender.close()
   })
 
   it('tries a failed batch again: nothing is lost, sent twice or out of order', async () => {
     const sender = make({ size: 10 })
-    for (let n = 0; n < 25; n += 1) sender.add(event(n))
+    fill(sender, 0, 25)
     down = true
     await vi.advanceTimersByTimeAsync(4_000)
-    expect(warnings).toEqual([
-      { waiting: 25, dropped: 0 },
-      { waiting: 25, dropped: 0 },
-    ])
-    sender.add(event(25))
+    fill(sender, 25, 26)
     down = false
     await vi.advanceTimersByTimeAsync(2_000)
     expect(ids(batches)).toEqual(users(0, 26))
+    await sender.close()
+  })
+
+  it('says once a minute that the other side is down, why, and never whose events wait', async () => {
+    const sender = make()
+    fill(sender, 0, 25)
+    down = true
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    const line = { waiting: 25, dropped: 0, reason: 'HTTP 503' }
+    expect(warnings).toEqual([line, line])
+    down = false
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
     expect(warnings).toHaveLength(2)
     await sender.close()
   })
 
-  it('holds at most `keep` events: the oldest go, and it says how many', async () => {
+  it('asks a side that is down once every two seconds, however much waits', async () => {
+    let tries = 0
+    const sender = make({
+      send: async () => {
+        tries += 1
+        throw new Error('down')
+      },
+    })
+    fill(sender, 0, 1_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(tries).toBe(5)
+  })
+
+  it('names the error when it has no code', async () => {
+    const sender = make({ send: () => Promise.reject(new TypeError('secret')) })
+    fill(sender, 0, 1)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(warnings).toEqual([{ waiting: 1, dropped: 0, reason: 'TypeError' }])
+  })
+
+  it('holds at most `keep` events: the oldest go, and every one that went is counted', async () => {
     const sender = make({ keep: 100 })
     down = true
-    for (let n = 0; n < 130; n += 1) sender.add(event(n))
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(warnings).toEqual([{ waiting: 100, dropped: 30 }])
+    fill(sender, 0, 130)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    const [line] = warnings as [Warning]
+    expect(line.waiting).toBeLessThanOrEqual(100)
+    expect(line.waiting + line.dropped).toBe(130)
     down = false
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(ids(batches)).toEqual(users(30, 130))
-    // Said once: the next outage starts at 0.
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    // The newest, in order; and the loss is said once.
+    expect(ids(batches)).toEqual(users(line.dropped, 130))
     expect(warnings).toHaveLength(1)
     await sender.close()
   })
@@ -156,25 +197,84 @@ describe('the sender on the page', () => {
       keep: 100,
       send: () => new Promise((_, reject) => (fail = () => reject(new Error('down')))),
     })
-    for (let n = 0; n < 100; n += 1) sender.add(event(n))
+    fill(sender, 0, 100)
     await vi.advanceTimersByTimeAsync(2_000)
-    for (let n = 100; n < 160; n += 1) sender.add(event(n))
+    fill(sender, 100, 160)
     fail()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(warnings).toEqual([{ waiting: 100, dropped: 60 }])
+    await vi.advanceTimersByTimeAsync(MINUTE - 2_000)
+    const [line] = warnings as [Warning]
+    expect(line.waiting).toBeLessThanOrEqual(100)
+    // At this moment the batch of the last try is out of the list.
+    expect(line.waiting + line.dropped).toBeGreaterThanOrEqual(60)
+    expect(line.dropped).toBeGreaterThanOrEqual(60)
   })
 
-  it('has one send under way at a time, and close waits for it', async () => {
+  it('says what it drops while a send hangs, and while events come faster than they go', async () => {
+    const hanging = make({ keep: 10, send: () => new Promise(() => undefined) })
+    fill(hanging, 0, 1)
+    await vi.advanceTimersByTimeAsync(2_000)
+    fill(hanging, 1, 51)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({ dropped: 40, waiting: 10 })
+
+    warnings.length = 0
+    let sent = 0
+    const slow = make({
+      keep: 50,
+      size: 10,
+      everyMs: 1_000,
+      send: async (events) => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        sent += events.length
+      },
+    })
+    let added = 0
+    const traffic = setInterval(() => {
+      fill(slow, added, added + 20)
+      added += 20
+    }, 50)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    clearInterval(traffic)
+    expect(warnings).toHaveLength(1)
+    const closing = slow.close()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await closing
+    const lost = warnings.reduce((sum, { dropped }) => sum + dropped, 0)
+    expect(sent + lost).toBe(added)
+  })
+
+  it('sends batches, not one event a time, under steady traffic', async () => {
+    const sizes: number[] = []
+    const sender = make({
+      send: async (events) => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        sizes.push(events.length)
+      },
+    })
+    let n = 0
+    const traffic = setInterval(() => sender.add(event(n++)), 10)
+    await vi.advanceTimersByTimeAsync(10_000)
+    clearInterval(traffic)
+    // About 200 events every two seconds.
+    expect(sizes.length).toBeLessThanOrEqual(12)
+    const closing = sender.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await closing
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(n)
+  })
+
+  it('has one send under way at a time; close waits for it and sends what came meanwhile', async () => {
     const finish: (() => void)[] = []
     const sender = make({
-      size: 1,
       send: (events) => {
         batches.push([...events])
         return new Promise((resolve) => finish.push(resolve))
       },
     })
-    sender.add(event(0))
-    sender.add(event(1))
+    fill(sender, 0, 1)
+    await vi.advanceTimersByTimeAsync(2_000)
+    fill(sender, 1, 2)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(ids(batches)).toEqual(['user-0'])
     let closed = false
@@ -187,18 +287,31 @@ describe('the sender on the page', () => {
     finish[1]?.()
     await closing
     expect(vi.getTimerCount()).toBe(0)
+    expect(warnings).toEqual([])
   })
 
-  it('close sends what waits, and says what it could not send', async () => {
+  it('close tries once more, and says what it could not send and what comes too late', async () => {
     const sender = make()
-    sender.add(event(0))
+    fill(sender, 0, 1)
+    down = true
+    await sender.close()
+    expect(warnings).toEqual([{ waiting: 1, dropped: 0, reason: 'HTTP 503' }])
+    fill(sender, 1, 2)
+    expect(warnings[1]).toMatchObject({ dropped: 1 })
+  })
+
+  it('goes on when `warn` throws', async () => {
+    const sender = make({
+      warn: () => {
+        throw new Error('the logger broke')
+      },
+    })
+    fill(sender, 0, 1)
+    down = true
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    down = false
     await sender.close()
     expect(ids(batches)).toEqual(['user-0'])
-    const late = make()
-    late.add(event(1))
-    down = true
-    await late.close()
-    expect(warnings).toEqual([{ waiting: 1, dropped: 0 }])
   })
 
   it('takes the events of the library itself', async () => {
@@ -228,20 +341,32 @@ describe('the HTTP function on the page', () => {
     expect(received).toEqual([[event(1), event(2)]])
   })
 
-  it.each([429, 500, 503])('rejects on %d, so that the batch is tried again', async (status) => {
-    answer = { status }
-    await expect(sendToCollector([event(1)])).rejects.toThrow(String(status))
-  })
+  it.each([401, 403, 404, 408, 425, 429, 500, 503])(
+    'rejects on %d, so that the batch is tried again',
+    async (status) => {
+      answer = { status }
+      await expect(sendToCollector([event(1)])).rejects.toMatchObject({ code: `HTTP ${status}` })
+    },
+  )
 
-  it('gives a refused batch up, saying how many, never whose', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    answer = { status: 400 }
-    await sendToCollector([event(1), event(2)])
-    expect(error.mock.calls).toEqual([
-      ['the collector refused exposures', { status: 400, count: 2 }],
-    ])
-    error.mockRestore()
-  })
+  it.each([301, 302, 303, 307, 308])(
+    'rejects on a redirect (%d), which would drop the events',
+    async (status) => {
+      answer = { status, headers: { location: '/elsewhere' } }
+      await expect(sendToCollector([event(1)])).rejects.toThrow()
+    },
+  )
+
+  it.each([400, 413, 422])(
+    'gives a refused batch (%d) up, saying how many, never whose',
+    async (status) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      answer = { status }
+      await sendToCollector([event(1), event(2)])
+      expect(error.mock.calls).toEqual([['the collector refused exposures', { status, count: 2 }]])
+      error.mockRestore()
+    },
+  )
 })
 
 describe('the table on the page', () => {
@@ -260,6 +385,8 @@ describe('the table on the page', () => {
     // The same users again, on a later payload; and a repeat inside one batch.
     await sendToTable(everybody.map((e) => ({ ...e, revision: 2 })))
     await sendToTable([event(100, arm(100)), event(100, arm(100))])
+    // An id no database text can hold costs its own event, not the batch.
+    await sendToTable([event(0, { unitId: 'a\0b' })])
     const rows = database.prepare('SELECT unit_id, revision FROM exposures').all()
     expect(rows).toHaveLength(101)
     expect(rows.every(({ revision }) => revision === 1)).toBe(true)
