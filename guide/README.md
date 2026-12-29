@@ -26,6 +26,8 @@ packages on npm. Their public surfaces may still change in a minor release befor
   building the default per request, undoing a change, starting and stopping at a set time).
 - [**Start and deploy**](start-and-deploy.md): how to start a server so that nobody gets the default by mistake (Express,
   health checks, releases, restarts), and what happens when the store is down.
+- [**Send exposures**](send-exposures.md): get each exposure to your analytics or your database in batches, with retries and nothing
+  lost at shutdown. The code is ready to copy.
 - [**Results you can trust**](trustworthy-results.md): what to check before you believe a result (the split check, ramping up,
   repeats, several experiments, who is counted, the minutes around a change and when to stop).
 

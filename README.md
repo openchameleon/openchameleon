@@ -69,16 +69,17 @@ library for engineers: experiments are defined, assigned and changed from server
 
 ## Where to look
 
-| Doc                                                                              | What it is                                                                  |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [`guide/usage.md`](guide/usage.md)                                               | Set up a bucket, run a first experiment, and the recipe book                |
-| [`guide/start-and-deploy.md`](guide/start-and-deploy.md)                         | Start a server so that nobody gets the default by mistake, and release it   |
-| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The move from `aws-chameleon`                                               |
-| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library: every call, option, error code and log code                    |
-| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                      |
-| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                            |
-| [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, and where to look for a task                  |
-| [`guide/README.md`](guide/README.md)                                             | Every other guide: API reference, assignment, results you can trust, limits |
+| Doc                                                                              | What it is                                                                        |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [`guide/usage.md`](guide/usage.md)                                               | Set up a bucket, run a first experiment, and the recipe book                      |
+| [`guide/start-and-deploy.md`](guide/start-and-deploy.md)                         | Start a server so that nobody gets the default by mistake, and release it         |
+| [`guide/send-exposures.md`](guide/send-exposures.md)                             | Send each exposure to your analytics or your database: batches, retries, shutdown |
+| [`guide/migrating-from-aws-chameleon.md`](guide/migrating-from-aws-chameleon.md) | The move from `aws-chameleon`                                                     |
+| [`packages/openchameleon/README.md`](packages/openchameleon/README.md)           | The library: every call, option, error code and log code                          |
+| [`packages/s3/README.md`](packages/s3/README.md)                                 | The S3 storage adapter                                                            |
+| [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                  |
+| [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, and where to look for a task                        |
+| [`guide/README.md`](guide/README.md)                                             | Every other guide: API reference, assignment, results you can trust, limits       |
 
 Also: [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md),
 [privacy](PRIVACY.md), [code of conduct](CODE_OF_CONDUCT.md) and [releasing](RELEASING.md).

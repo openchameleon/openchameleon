@@ -69,7 +69,8 @@ that crashes for 6 users in 100 would):
 A pass is not proof. Over the seeds 0 to 1,999 with 10,000 users each, that same loss went over 10.83 in 802 runs, 40 in 100,
 and the healthy split did so in 3, where about 2 are expected (measured). A small loss needs many users to show.
 
-**The query.** On a table `exposures(instance, experiment, variation, unit_id)` holding the events you sent (run on SQLite with
+**The query.** On a table `exposures(instance, experiment, variation, unit_id)` holding the events you sent
+([one to copy](send-exposures.md#to-a-table); run on SQLite with
 the failing counts above, it returns 13.36):
 
 ```sql
