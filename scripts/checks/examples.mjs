@@ -39,6 +39,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const EXTRA_DOCS = [
   'guide/usage.md',
   'guide/start-and-deploy.md',
+  'guide/send-exposures.md',
   'guide/trustworthy-results.md',
   'guide/migrating-from-aws-chameleon.md',
   'packages/openchameleon/src/storage/README.md',

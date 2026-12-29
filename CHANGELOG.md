@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- A guide to [sending exposures](https://github.com/openchameleon/openchameleon/blob/main/guide/send-exposures.md): code to copy that sends them in batches, tries again, says what it dropped and finishes at shutdown, for an HTTP address and for a table. The tests run it from the page.
+
 ### Fixed
 
 - With the file adapter, a change could be lost when a writer had crashed and left its lock behind and several others arrived together ten seconds later: two of them could both be told that they had written (55 of 943 measured rounds with six processes). Now only one writer breaks such a lock, and the others get a conflict. The S3 adapter has no lock and was never affected.
