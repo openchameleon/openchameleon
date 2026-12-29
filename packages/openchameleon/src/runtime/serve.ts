@@ -14,6 +14,8 @@ export interface ServeContext {
   readonly report: (line: Line) => void
   /** Records an exposure; absent when the app gave no `onExposure`. */
   readonly expose?: Expose
+  /** Says that a default was served before everything the store lists was loaded. */
+  readonly beforeReady?: () => void
 }
 
 /** The result for a user who is in no experiment. */
@@ -137,6 +139,7 @@ export function serve(
   if (given.force !== undefined) return serveForced(view, given.force, given.locale)
   const live = view.active
   if (live === null || !live.servable) {
+    context.beforeReady?.()
     if (!normalizeId(id).ok) reportInvalidId(context, id)
     return unassigned(context)
   }

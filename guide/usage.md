@@ -237,9 +237,8 @@ uses another store carries it. Both libraries ship ESM and CommonJS builds with 
 ### 4. Start the library
 
 `create()` loads every instance's file and **resolves only once the configuration is in memory**, so
-there is no moment in which a call returns nothing useful. If the bucket cannot be reached or read it
-rejects with a `StartupError`, and your application decides whether to start without experiments, or
-passes `startup: 'serve-defaults'` (below) and boots on the defaults.
+there is no moment in which a call returns nothing useful. **Open your port after it**, and no user ever gets the default because
+a server was still starting. If the bucket cannot be reached or read it rejects with a `StartupError`.
 
 ```ts
 import { OpenChameleon } from 'openchameleon'
@@ -263,32 +262,26 @@ The adapter owns the prefix: the library asks it for `paywall.json` and the adap
 and, without `region`, the region come from the AWS SDK's default chain. Every `create()` option is in
 the table below.
 
-| Option                            | Meaning                                                                                                                                                    |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                         | Required. Where the files live: `s3(...)` or `file({ dir })`.                                                                                              |
-| `onExposure`                      | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.                                                           |
-| `logger`                          | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console.                                                 |
-| `refreshIntervalMs`               | How often the bucket is re-read. Default 30 seconds.                                                                                                       |
-| `startup`                         | `'fail-fast'` (default) rejects when the store cannot be read at boot; `'serve-defaults'` boots anyway.                                                    |
-| `maxDocumentBytes`                | The largest instance file read or written. Default 1 MiB.                                                                                                  |
-| `maxLocaleValues`                 | The most payload values in one instance file: each arm's payload values times its translated languages, archived experiments not counted. Default 500,000. |
-| `onStart`, `onRefresh`, `onError` | Hooks for monitoring (step 9).                                                                                                                             |
+| Option              | Meaning                                                                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`           | Required. Where the files live: `s3(...)` or `file({ dir })`.                                                                                              |
+| `onExposure`        | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.                                                           |
+| `logger`            | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console.                                                 |
+| `refreshIntervalMs` | How often the bucket is re-read. Default 30 seconds.                                                                                                       |
+| `maxDocumentBytes`  | The largest instance file read or written. Default 1 MiB.                                                                                                  |
+| `maxLocaleValues`   | The most payload values in one instance file: each arm's payload values times its translated languages, archived experiments not counted. Default 500,000. |
 
-**Booting while the store is down.** With `startup: 'serve-defaults'`, `create()` resolves even when
-the store or a file cannot be read, and serves what it can. If the bucket cannot be listed, every
-`getVariation` answers the default you gave `getInstance`. If it can, each file that was read and
-accepted is live, and an instance whose file is refused (invalid, or another format version) or could
-not be read serves its default; unread files are tried again at each refresh. No exposure is recorded
-for an instance on its default. `onStart` is called at the first listing that answers. The usual
-alerts tell the team: `REFRESH_FAILED` or `DOCUMENT_REFUSED` at once, `CONFIG_STALE` at the tenth
-unsuccessful pass counting the startup one (about 4.5 minutes after boot at the default interval).
-A bad option still rejects. The first pass gets 5 seconds: what was read by then is served (without
-the option `create()` waits the full 90 seconds at the default interval before rejecting). Only an
-app whose users can safely see the default should choose it; the default stays fail-fast.
+**If your application must not wait.** `OpenChameleon.createInBackground()` takes the same options and returns at once. It loads in the
+background: until an instance is loaded, `getVariation` answers the default you gave `getInstance` for it, no exposure is recorded, and
+the log says `NOT_READY` once. `await chameleon.waitUntilReady()` or the `ready` event tells you when everything is loaded. If the bucket cannot be read it keeps
+trying at each refresh; a file that is refused (invalid, or another format version) leaves only its own instance on the default.
+
+**[Start and deploy](start-and-deploy.md)** is the playbook: Express, health checks, sharing one object between files, what
+happens during a release or a restart, and when the store is down.
 
 **Give the experiments a bucket or prefix of their own.** Every `<name>.json` directly under it that
-fits the instance name rule is read as a document, so a foreign file there is refused, and with the
-default `startup` that stops the next boot.
+fits the instance name rule is read as a document, so a foreign file there is refused, and `create()` then
+rejects at the next start.
 
 **After a change, servers differ for a while.** Each server re-reads the store on its own timer, so
 for up to about 33 seconds (the interval plus its 10 % jitter, plus the time a refresh takes) some
@@ -611,7 +604,7 @@ decide the length of the experiment before you start it.
 ### 9. Watch it run
 
 The library writes a line, with a stable `code`, to your logger whenever something needs attention. Pass
-`logger` and the three hooks and alert on them:
+`logger`, listen to the events and alert on them:
 
 ```ts
 import { OpenChameleon } from 'openchameleon'
@@ -624,11 +617,15 @@ export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
   onExposure: () => {},
   logger: console,
-  onStart: ({ instances }) => metrics.gauge('chameleon.instances', instances.length),
-  onError: ({ code, instance }) => {
-    if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE' || code === 'STORE_EMPTY')
-      alerts.send(code, instance ?? 'store')
-  },
+})
+
+chameleon.on('ready', ({ instances }) => metrics.gauge('chameleon.instances', instances.length))
+chameleon.on('change', ({ changed, removed }) =>
+  console.info('experiments changed', { changed, removed }),
+)
+chameleon.on('error', ({ code, instance }) => {
+  if (code === 'DOCUMENT_REFUSED' || code === 'CONFIG_STALE' || code === 'STORE_EMPTY')
+    alerts.send(code, instance ?? 'store')
 })
 ```
 
@@ -636,32 +633,39 @@ export const chameleon = await OpenChameleon.create({
 
 Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
 `REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
-`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED` and `HOOK_FAILED`.
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED` and `NOT_READY` (a request got the default before everything
+was loaded: [start and deploy](start-and-deploy.md)).
 
 | Code                 | What it means                                                                                                                                             | What to do                                                                                  |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `DOCUMENT_REFUSED`   | a stored instance file is invalid and is not served; users get the last good copy, or the default where there is none                                     | read the message, fix the file or the change                                                |
 | `CONFIG_STALE`       | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | `instances` names the ones at fault when only some are; else check the store and its access |
-| `STORE_EMPTY`        | the store lists no file although this server holds some (error), or had none at startup (warn)                                                            | check the bucket, prefix or folder, and restore deleted files                               |
+| `STORE_EMPTY`        | the store lists no file although this server holds some (error), or it became ready with none (warn)                                                      | check the bucket, prefix or folder, and restore deleted files                               |
 | `INSTANCE_REMOVED`   | one instance's file is gone; it serves its default                                                                                                        | restore the file, unless you removed it                                                     |
 | `INSTANCE_NOT_FOUND` | your code asked for an instance with no file (info)                                                                                                       | expected before its first experiment; otherwise check the name                              |
 
 When the bucket cannot be read, serving never stops: servers keep the last good copy however old.
-`onError` is called for every warning and error line with the same code, never with an id or a payload.
-`onRefresh` runs after a refresh that read every file it needed, so you can alert when it goes quiet.
+
+| Event     | When                                                                              | What you get                           |
+| --------- | --------------------------------------------------------------------------------- | -------------------------------------- |
+| `ready`   | once, when the experiments are loaded; a listener added later is still told       | `instances`: names and versions        |
+| `change`  | once ready, after a refresh in which experiments changed, appeared or went        | `changed`, `removed`: instance names   |
+| `refresh` | after every refresh that read what it needed, so you can alert when it goes quiet | the same, often two empty lists        |
+| `error`   | for every warning and error line but `LISTENER_FAILED`; never an id or a payload  | `code`, `level`, `instance`, `message` |
+
+`off(event, listener)` removes a listener. An `error` event nobody listens to does nothing: the line is in your log.
 
 **Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
-suits a health endpoint. `ready` is true once a listing of the store has answered and at least one of the
-documents it showed was loaded, or it showed none (a new store is ready, and `STORE_EMPTY` says so in the log).
-From then on it stays true, so a bad file or an outage later never takes your servers out. It says nothing about
-one particular instance; `instances` does:
+suits a health endpoint. `ready` is true once everything the store lists has been loaded, the rule by which `create()`
+resolves (a new store is ready, and `STORE_EMPTY` says so in the log). From then on it stays true, so a bad file or an
+outage later never takes your servers out. It says nothing about one particular instance; `instances` does:
 
 ```ts
 import type { Chameleon } from 'openchameleon'
 
 declare const chameleon: Chameleon
 
-/** A readiness probe: false until this server has loaded something, or has seen that there is nothing to load. */
+/** A readiness probe: false until this server has loaded everything the store lists. */
 export const ready = (): boolean => chameleon.status().ready
 
 /** For a page that must not open without these. False until each has its first experiment, so not on a new store. */
@@ -687,8 +691,8 @@ experiment, the change is out when every server reports a `configVersion` for th
 before the change, all of them the same, and none has logged `INVALID_PAYLOAD`. That last part holds only for
 servers that have called `getInstance` for the instance: a server checks payloads for no other.
 
-With `startup: 'serve-defaults'` a server that boots while the store is down stays not ready until the store
-answers. If serving the default is acceptable, do not gate traffic on `ready`. A wrong prefix lists as empty, so
+A server made with `createInBackground()` while the store is down, or while one file in it is broken, is not ready until
+that is repaired. If serving the default is acceptable, do not gate traffic on `ready`. A wrong prefix lists as empty, so
 `ready` turns true there: alert on `STORE_EMPTY`, or check `instances`.
 
 ### 10. Shut down
@@ -933,8 +937,9 @@ starts no timer.
 
 There is no in-memory adapter. Tests and scripts use the file adapter on a temporary folder, which
 behaves like the bucket, compare-and-set included. It is for one machine only, not a network file
-system. It skips anything that is not a regular file (a link, a folder, a device) and logs `DOCUMENT_REFUSED` for
-each, so mount or copy real files. A Kubernetes ConfigMap or Secret mount is made of links, so it is skipped:
+system. It never reads anything that is not a regular file (a link, a folder, a device): `create()` rejects when one has a
+document's name, and a running server logs `DOCUMENT_REFUSED`. So mount or copy real files; a Kubernetes ConfigMap or
+Secret mount is made of links:
 
 ```ts
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -1309,7 +1314,7 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 | `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                                                                                    |
 | `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                                                                                   |
 | `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again under new names, so that their exposure keys are new (or import them again if they came from aws-chameleon) |
-| `INVALID_DOCUMENT`       | a stored file is invalid; the message says which rule                                                                                                                                                                                                                                            |
+| `INVALID_DOCUMENT`       | a stored file is invalid, or a link or a folder has its name; the message says which                                                                                                                                                                                                             |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,

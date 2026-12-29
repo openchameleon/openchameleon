@@ -5,7 +5,7 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 /** The severity of a log line. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** The level of every log code the library writes; `STORE_EMPTY` at startup is a `warn`. */
+/** The level of every log code the library writes; `STORE_EMPTY` is a `warn` when a server becomes ready with no document. */
 export const LOG_LEVELS = {
   EXPOSURES_NOT_RECORDED: 'warn',
   REFRESH_FAILED: 'warn',
@@ -18,7 +18,8 @@ export const LOG_LEVELS = {
   INVALID_PAYLOAD: 'error',
   INVALID_ID: 'warn',
   ON_EXPOSURE_FAILED: 'error',
-  HOOK_FAILED: 'error',
+  LISTENER_FAILED: 'error',
+  NOT_READY: 'warn',
 } as const satisfies Record<string, LogLevel>
 
 /** The stable code on every log line. */
@@ -34,18 +35,21 @@ export interface Logger {
   error(message: string, fields: LogFields): void
 }
 
-/** What `onStart` receives: each loaded instance's name and the hash of its document's bytes. */
-export interface StartInfo {
+/** What the `ready` event carries: each loaded instance's name and the hash of its document's bytes. */
+export interface ReadyInfo {
   readonly instances: readonly { readonly name: string; readonly configVersion: string }[]
 }
 
-/** What `onRefresh` receives: the instances whose document changed or appeared, and those that went. */
+/**
+ * What the `change` and `refresh` events carry: the instances whose document changed or appeared,
+ * and those that went.
+ */
 export interface RefreshInfo {
   readonly changed: readonly string[]
   readonly removed: readonly string[]
 }
 
-/** What `onError` receives: the same code and message as the log line; never an id or a payload. */
+/** What the `error` event carries: the same code and message as the log line; never an id or a payload. */
 export interface ErrorInfo {
   readonly code: LogCode
   readonly level: 'warn' | 'error'
@@ -54,12 +58,35 @@ export interface ErrorInfo {
   readonly message: string
 }
 
-/** The three optional hooks. A hook that throws or rejects is caught and logged as `HOOK_FAILED`. */
-export interface Hooks {
-  readonly onStart?: (info: StartInfo) => unknown
-  readonly onRefresh?: (info: RefreshInfo) => unknown
-  readonly onError?: (info: ErrorInfo) => unknown
+/** What each event of `chameleon.on` hands its listeners. */
+export interface ChameleonEvents {
+  /**
+   * Once, when `status().ready` turns true. A listener added later is still told, once. The process
+   * keeps running while a listener waits for it.
+   */
+  readonly ready: ReadyInfo
+  /**
+   * Once ready, after a refresh that changed what is served from the store. Not for the load that made
+   * it ready, and not for a write this process made itself.
+   */
+  readonly change: RefreshInfo
+  /**
+   * After each refresh that read what it had to, also when nothing changed. Not for the first listing
+   * that answers, nor for an emptied store. After `change` when both fire.
+   */
+  readonly refresh: RefreshInfo
+  /** A warning or an error, as it is logged. An event nobody listens to does nothing. */
+  readonly error: ErrorInfo
 }
+
+/** The name of an event of `chameleon.on`. */
+export type ChameleonEvent = keyof ChameleonEvents
+
+/**
+ * A listener of one event. It may be async. One that throws or rejects is caught and logged as
+ * `LISTENER_FAILED`.
+ */
+export type ChameleonListener<E extends ChameleonEvent> = (info: ChameleonEvents[E]) => unknown
 
 /**
  * What `onExposure` receives: the record that a user was put in an arm and handed its payload. It
@@ -93,8 +120,8 @@ export interface ExposureEvent {
   readonly exposureKey: string
 }
 
-/** What `create` takes. */
-export interface CreateOptions extends Hooks {
+/** What `create` and `createInBackground` take. */
+export interface CreateOptions {
   /** Where the documents live: any storage adapter. */
   readonly storage: IStorageAdapter
   /**
@@ -115,15 +142,6 @@ export interface CreateOptions extends Hooks {
    * value: one with a lower value refuses the document.
    */
   readonly maxLocaleValues?: number
-  /**
-   * What `create` does when the store or a document cannot be read at startup. `'fail-fast'` (the
-   * default) rejects, also for a document that is invalid or of a newer or an earlier release.
-   * `'serve-defaults'` resolves anyway and serves what it could read: an instance
-   * whose document was refused or not read serves its default and records no exposure, and unread
-   * documents are tried again at each refresh. `onStart` is called at the first listing of the
-   * store that answers. Invalid options still reject; any other value is a `RangeError`.
-   */
-  readonly startup?: 'fail-fast' | 'serve-defaults'
 }
 
 /** What `getInstance` takes. */
@@ -374,9 +392,9 @@ export interface ManageOptions {
 /** What this server holds and how old it is, for a readiness probe or an alert. */
 export interface RuntimeStatus {
   /**
-   * True once a listing of the store has answered and at least one of the documents it showed was
-   * loaded, or it showed none; from then on it stays true, since what is held keeps serving. It says
-   * nothing about one particular instance: look for that one in `instances`.
+   * True once every document the store lists was loaded, as `create` requires, or it lists none.
+   * From then on it stays true, since what is held keeps serving. It does not say that one
+   * particular instance exists: look for that one in `instances`.
    */
   readonly ready: boolean
   /**
@@ -385,10 +403,10 @@ export interface RuntimeStatus {
    */
   readonly lastGoodRefreshAt: string | null
   /** Each instance whose document this server holds, in alphabetical order, with the SHA-256 of its bytes. */
-  readonly instances: StartInfo['instances']
+  readonly instances: ReadyInfo['instances']
 }
 
-/** The running library: what `create` resolves to. */
+/** The running library: what `create` resolves to and `createInBackground` returns. */
 export interface Chameleon {
   /** The instance called `name`; the same one every time for the same default. */
   getInstance<T>(name: string, options: InstanceOptions<T>): Instance<T>
@@ -397,12 +415,32 @@ export interface Chameleon {
    * for code that manages without serving. Payloads written through it are not shape-checked.
    */
   manage(name: string): ManagementHandle
-  /** The name of every instance that has a document, in alphabetical order. */
+  /**
+   * The name of every instance that has a document, in alphabetical order; empty until the store
+   * has answered.
+   */
   getAllInstances(): readonly string[]
   /** The name of every instance whose document has a live experiment, in alphabetical order. */
   getActiveInstances(): readonly string[]
   /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
   status(): RuntimeStatus
-  /** Stop the refresh loop. Safe to call twice. */
+  /**
+   * Resolves when `status().ready` is true: everything the store lists is loaded. Without
+   * `timeoutMs` it waits as long as it takes. With it, it rejects with a `StartupError`
+   * (`NOT_READY`) after that many milliseconds, and loading goes on. When `close()` comes before
+   * ready it rejects with `CLOSED`, and so does every later call. A `timeoutMs` that is not an
+   * integer from 1 to 2,147,483,647 rejects with a `RangeError`. The process keeps running while a
+   * wait is pending.
+   */
+  waitUntilReady(options?: { readonly timeoutMs?: number }): Promise<void>
+  /**
+   * Call `listener` at each `event`. Several listeners are called in the order added; adding the
+   * same function twice calls it once. An unknown event or a listener that is not a function is a
+   * `TypeError`.
+   */
+  on<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): this
+  /** Stop calling `listener` at `event`. */
+  off<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): this
+  /** Stop the refresh loop and every event. Safe to call twice. */
   close(): Promise<void>
 }

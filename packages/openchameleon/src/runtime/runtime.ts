@@ -11,6 +11,7 @@ import type { IStorageAdapter } from '../storage/adapter.js'
 import { instanceNameFromKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock, Random, TimerHandle } from './clock.js'
+import { Events } from './events.js'
 import { exposureSink } from './exposure.js'
 import { Management } from './management.js'
 import type { ManagementContext, StoredCopy } from './management.js'
@@ -32,14 +33,16 @@ import type {
 import { Staleness } from './staleness.js'
 import type {
   Chameleon,
+  ChameleonEvent,
+  ChameleonListener,
   CreateOptions,
   GetVariationOptions,
   Instance,
   InstanceOptions,
   Logger,
   ManagementHandle,
+  ReadyInfo,
   RuntimeStatus,
-  StartInfo,
   Variation,
 } from './types.js'
 
@@ -56,11 +59,8 @@ export const MAX_REFRESH_INTERVAL_MS = Math.floor((2 ** 31 - 1) / 3)
 /** Each refresh waits its interval plus or minus this fraction of it, so a fleet spreads out. */
 export const JITTER_FRACTION = 0.1
 
-/**
- * Under `startup: 'serve-defaults'` the first pass is bounded at this long, so a hung store cannot
- * hold `create()` past a typical readiness probe.
- */
-export const SERVE_DEFAULTS_FIRST_PASS_MS = 5_000
+/** The longest `waitUntilReady` can be told to wait: the longest delay a timer holds. */
+export const MAX_WAIT_MS = 2 ** 31 - 1
 
 /** Documents read at once. */
 const READ_CONCURRENCY = 8
@@ -149,24 +149,30 @@ function makeCheck(
 /** An instance as the runtime holds it: the public `Instance` plus what the request path reads. */
 export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   readonly default: T
+  readonly check: PayloadCheck
+  readonly #read: (name: string) => InstanceView
   readonly #context: ServeContext
 
   constructor(
     name: string,
     defaultValue: T,
-    readonly check: PayloadCheck,
-    private readonly read: (name: string) => InstanceView,
-    private readonly report: (line: Line) => void,
-    private readonly expose: Expose | undefined,
+    check: PayloadCheck,
+    read: (name: string) => InstanceView,
+    report: (line: Line) => void,
+    expose: Expose | undefined,
     management: ManagementContext,
+    beforeReady?: () => void,
   ) {
     super(management)
     this.default = defaultValue
+    this.check = check
+    this.#read = read
     this.#context = {
       name,
       default: defaultValue as JsonValue,
       report,
       ...(expose === undefined ? {} : { expose }),
+      ...(beforeReady === undefined ? {} : { beforeReady }),
     }
   }
 
@@ -176,12 +182,12 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
 
   /** What the request path reads: the instance's current, immutable view. */
   view(): InstanceView {
-    return this.read(this.name)
+    return this.#read(this.name)
   }
 }
 
 /** Each held instance with the hash of its document, in alphabetical order. */
-function versionsOf(entries: ReadonlyMap<string, SnapshotEntry>): StartInfo['instances'] {
+function versionsOf(entries: ReadonlyMap<string, SnapshotEntry>): ReadyInfo['instances'] {
   return [...entries.values()]
     .map(({ name, configVersion }) => ({ name, configVersion }))
     .sort((a, b) => (a.name < b.name ? -1 : 1))
@@ -225,7 +231,12 @@ function assemble(plan: Plan, results: ReadonlyMap<string, Loaded>): Pass {
         break
       case 'refused':
         refused.push({ name, loaded })
-        refusedVersions.set(name, { version: versions.get(name) as string, loaded })
+        // The version of the bytes that were read, when the store gives it: the listing's may be of a
+        // good document that was being written again, and must not be remembered as refused.
+        refusedVersions.set(name, {
+          version: loaded.version ?? (versions.get(name) as string),
+          loaded,
+        })
         break
       case 'unchanged':
         break
@@ -255,6 +266,12 @@ function storeError({
   readonly failure: PassFailure
   readonly cause?: unknown
 }): StartupError {
+  if (failure === 'empty') {
+    return startupError(
+      'STORE_UNREACHABLE',
+      'the store lists no instance document although this server holds some',
+    )
+  }
   return failure === 'accessDenied'
     ? startupError(
         'STORE_ACCESS_DENIED',
@@ -264,15 +281,18 @@ function storeError({
     : startupError('STORE_UNREACHABLE', UNREACHABLE_MESSAGE, cause)
 }
 
-/** Reject, for `fail-fast`, a first pass that did not read and accept everything. */
-function assertStartable(pass: Pass): void {
-  if (!pass.ok) throw storeError(pass)
-  if (pass.failed !== undefined) throw storeError(pass.failed)
+/**
+ * Why a pass did not load everything the store lists, or `undefined` when it did. `create` rejects
+ * with it, and a server that loads in the background is ready at the first pass without one.
+ */
+function startupProblem(pass: Pass): StartupError | undefined {
+  if (!pass.ok) return storeError(pass)
+  if (pass.failed !== undefined) return storeError(pass.failed)
   const first = pass.refused[0]
   if (first !== undefined && first.loaded.kind === 'refused') {
     const { problem } = first.loaded
     const where = problem.path === '' ? '' : ` at ${problem.path}`
-    throw problem.rule === 'formatVersion'
+    return problem.rule === 'formatVersion'
       ? startupError(
           'UNKNOWN_FORMAT_VERSION',
           `the document of instance '${first.name}' has a format version that ${problem.message}`,
@@ -282,17 +302,51 @@ function assertStartable(pass: Pass): void {
           `the document of instance '${first.name}' is invalid: ${problem.message}${where}`,
         )
   }
+  const [skipped] = pass.skipped
+  return skipped === undefined
+    ? undefined
+    : startupError(
+        'INVALID_DOCUMENT',
+        `the document of instance '${skipped}' is not a regular file: a link or a folder is never read`,
+      )
 }
 
 /** At most this many names are written into a message; the line's fields carry them all. */
 const NAMES_IN_MESSAGE = 10
 
+function closedBeforeReady(): StartupError {
+  return startupError('CLOSED', 'close() was called before the experiments were loaded')
+}
+
 function startupError(code: StartupErrorCode, message: string, cause?: unknown): StartupError {
   return new StartupError(code, message, cause === undefined ? undefined : { cause })
 }
 
+/** Throw for options no runtime can start with: the same for both ways of starting. */
+function checkOptions(options: CreateOptions): void {
+  if (typeof options?.storage?.list !== 'function') {
+    throw new TypeError('create needs a storage adapter')
+  }
+  const interval = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS
+  if (!Number.isSafeInteger(interval) || interval < 1) {
+    throw new RangeError('refreshIntervalMs must be a positive integer')
+  }
+  if (interval > MAX_REFRESH_INTERVAL_MS) {
+    throw new RangeError(
+      `refreshIntervalMs must be at most ${MAX_REFRESH_INTERVAL_MS} ms (about 8 days): the pass deadline is three intervals and a timer holds at most 2^31 - 1 ms`,
+    )
+  }
+  checkedLimits(options)
+}
+
+/** One `waitUntilReady` call that has not settled. */
+interface Waiter {
+  readonly resolve: () => void
+  readonly reject: (error: StartupError) => void
+}
+
 /**
- * The runtime behind `OpenChameleon.create`: it loads every instance's document, serves them from
+ * The runtime behind `OpenChameleon.create` and `createInBackground`: it loads every instance's document, serves them from
  * an immutable snapshot that is replaced whole, refreshes on a jittered timer with one listing per
  * pass, and keeps the last good copy when the store fails. Time and randomness come in through
  * {@link RuntimeDeps}.
@@ -308,6 +362,13 @@ export class Runtime implements Chameleon {
   readonly #instances = new Map<string, RuntimeInstance<unknown>>()
   readonly #staleness: Staleness
   readonly #exposure: Expose | undefined
+  readonly #events: Events
+  readonly #waiters = new Set<Waiter>()
+  /** Pending while somebody waits for `ready`; the one timer of a background load that holds the process. */
+  #hold: TimerHandle | undefined
+  /** Present when the object exists before the load: only then can a default be served too early. */
+  readonly #beforeReady: (() => void) | undefined
+  #notReadySaid = false
   #snapshot: Snapshot = { entries: new Map(), views: new Map() }
   #timer: TimerHandle | undefined
   #deadline: TimerHandle | undefined
@@ -318,12 +379,14 @@ export class Runtime implements Chameleon {
   #closed = false
   /** False until a listing of the store has answered: until then every instance serves its default. */
   #started = false
-  /** True from the first listing that left this server holding a document, or that showed none. */
+  /** True from the first pass that loaded everything the store lists. */
   #ready = false
+  /** Why the last pass before ready did not. */
+  #problem: StartupError | undefined
   /** Every name the last applied listing showed, readable or not. */
   #listed: ReadonlySet<string> = new Set()
 
-  private constructor(options: CreateOptions, deps: RuntimeDeps) {
+  private constructor(options: CreateOptions, deps: RuntimeDeps, inBackground: boolean) {
     this.#options = options
     this.#adapter = options.storage
     this.#clock = deps.clock ?? systemClock
@@ -332,9 +395,13 @@ export class Runtime implements Chameleon {
     this.#limits = checkedLimits(options)
     this.#reporter = new Reporter({
       logger: options.logger ?? consoleLogger,
-      hooks: options,
+      publish: (info) => this.#events.emit('error', info),
       clock: this.#clock,
     })
+    this.#events = new Events((event, error, info) =>
+      this.#reporter.listenerFailed(event, error, 'code' in info ? info.code : undefined),
+    )
+    this.#beforeReady = inBackground ? () => this.#sayNotReady() : undefined
     this.#staleness = new Staleness(this.#clock.now())
     const { onExposure } = options
     this.#exposure =
@@ -347,38 +414,44 @@ export class Runtime implements Chameleon {
         : undefined
   }
 
-  /** Load everything, call `onStart` and start the refresh loop; reject with a `StartupError` if the store fails. */
+  /** Load everything and start the refresh loop; reject with a `StartupError` if the store fails. */
   static async start(options: CreateOptions, deps: RuntimeDeps = {}): Promise<Runtime> {
-    if (typeof options?.storage?.list !== 'function') {
-      throw new TypeError('create needs a storage adapter')
-    }
-    const interval = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS
-    if (!Number.isSafeInteger(interval) || interval < 1) {
-      throw new RangeError('refreshIntervalMs must be a positive integer')
-    }
-    if (interval > MAX_REFRESH_INTERVAL_MS) {
-      throw new RangeError(
-        `refreshIntervalMs must be at most ${MAX_REFRESH_INTERVAL_MS} ms (about 8 days): the pass deadline is three intervals and a timer holds at most 2^31 - 1 ms`,
-      )
-    }
-    checkedLimits(options)
-    const { startup } = options
-    if (startup !== undefined && startup !== 'fail-fast' && startup !== 'serve-defaults') {
-      throw new RangeError("startup must be 'fail-fast' or 'serve-defaults'")
-    }
-    const runtime = new Runtime(options, deps)
+    checkOptions(options)
+    const runtime = new Runtime(options, deps, false)
+    runtime.#events.hold()
     await runtime.#load()
     runtime.#schedule()
+    // A tick scheduled here runs once every pending promise callback has: the caller's line after
+    // `await` has added its listeners by then.
+    process.nextTick(() => runtime.#events.release())
+    return runtime
+  }
+
+  /** Return at once; load and then keep refreshing. Throws for invalid options. */
+  static startInBackground(options: CreateOptions, deps: RuntimeDeps = {}): Runtime {
+    checkOptions(options)
+    const runtime = new Runtime(options, deps, true)
+    runtime.#loadInBackground().catch(() => undefined)
     return runtime
   }
 
   async #load(): Promise<void> {
-    const serveDefaults = this.#options.startup === 'serve-defaults'
     const startedAt = this.#clock.now()
-    const pass = await this.#boundedPass(serveDefaults ? SERVE_DEFAULTS_FIRST_PASS_MS : undefined)
-    if (!serveDefaults) assertStartable(pass)
+    // Held: a program that awaits `create` has nothing else running yet.
+    const pass = await this.#boundedPass({ hold: true })
+    const problem = startupProblem(pass)
+    if (problem !== undefined) throw problem
     this.#warnIfNoExposure()
     this.#finish(pass, startedAt)
+  }
+
+  /** The first pass is a refresh like any other: nothing rejects, and the loop tries again. */
+  async #loadInBackground(): Promise<void> {
+    // Nothing touches the store until the caller has its object.
+    await undefined
+    if (this.#closed) return
+    await this.#refresh(true)
+    this.#schedule()
   }
 
   #warnIfNoExposure(): void {
@@ -390,19 +463,13 @@ export class Runtime implements Chameleon {
     }
   }
 
-  #callOnStart(entries: ReadonlyMap<string, SnapshotEntry>): void {
-    const instances = versionsOf(entries)
-    const { onStart } = this.#options
-    if (onStart !== undefined) this.#reporter.callHook('onStart', () => onStart({ instances }))
-  }
-
   /**
    * One pass raced against its deadline on the injected clock. Never rejects: a throw, a hang past
    * the deadline or a misbehaving adapter comes back as a failed pass, and a result that arrives
    * after the deadline is ignored. A pass that has its listing comes back at the deadline with what
-   * it has read so far, the rest counted as unread. `boundMs` shortens the deadline.
+   * it has read so far, the rest counted as unread.
    */
-  #boundedPass(boundMs?: number): Promise<Pass> {
+  #boundedPass(timer?: { readonly hold: boolean }): Promise<Pass> {
     return new Promise<Pass>((resolve) => {
       let settled = false
       const progress: Progress = { aborted: false }
@@ -416,18 +483,21 @@ export class Runtime implements Chameleon {
         }
         resolve(pass)
       }
-      const deadline = Math.max(3 * this.#intervalMs, MIN_PASS_DEADLINE_MS)
-      const limit = boundMs === undefined ? deadline : Math.min(boundMs, deadline)
+      const limit = Math.max(3 * this.#intervalMs, MIN_PASS_DEADLINE_MS)
       try {
-        this.#deadline = this.#clock.setTimeout(() => {
-          finish(
-            progress.soFar?.() ?? {
-              ok: false,
-              failure: 'unreachable',
-              cause: new Error(`the store did not answer within ${limit} ms`),
-            },
-          )
-        }, limit)
+        this.#deadline = this.#clock.setTimeout(
+          () => {
+            finish(
+              progress.soFar?.() ?? {
+                ok: false,
+                failure: 'unreachable',
+                cause: new Error(`the store did not answer within ${limit} ms`),
+              },
+            )
+          },
+          limit,
+          timer,
+        )
         this.#readPass(progress).then(finish, (cause: unknown) =>
           finish({ ok: false, failure: 'failed', cause }),
         )
@@ -482,7 +552,7 @@ export class Runtime implements Chameleon {
         const known = current.get(name)?.version
         results.set(name, await loadDocument(this.#adapter, name, known, this.#limits))
       },
-      () => progress.aborted,
+      () => progress.aborted || this.#closed,
     )
     return assemble(plan, results)
   }
@@ -547,11 +617,12 @@ export class Runtime implements Chameleon {
     }
   }
 
-  async #refresh(): Promise<void> {
+  async #refresh(first = false): Promise<void> {
     const startedAt = this.#clock.now()
     const pass = await this.#boundedPass()
     if (this.#closed) return
     try {
+      if (first) this.#warnIfNoExposure()
       this.#finish(pass, startedAt)
     } catch {
       // Whatever went wrong after the read counts as a failed refresh.
@@ -599,14 +670,18 @@ export class Runtime implements Chameleon {
     }
   }
 
-  /** Apply a pass, at startup or at a refresh: swap in what it read, log, count it, call the hooks. */
+  /** Apply a pass, at startup or at a refresh: swap in what it read, log, count it, tell listeners. */
   #finish(pass: Pass, startedAt: number): void {
+    // A listener told that `onExposure` is missing may have closed it.
+    if (this.#closed) return
+    if (!this.#ready) this.#problem = startupProblem(pass)
     if (!pass.ok) {
       if (pass.failure === 'empty') this.#reportEmpty()
       else this.#fail(pass.failure)
       return
     }
-    // The first listing that answers is the start: `onStart` then, not `onRefresh`.
+    // The first listing that answers is the start: it is no `refresh`.
+    const wasReady = this.#ready
     const starting = !this.#started
     this.#started = true
     this.#listed = pass.listed
@@ -618,35 +693,139 @@ export class Runtime implements Chameleon {
     if (changed.length > 0 || removed.length > 0) {
       this.#swap(entries, [...changed, ...removed])
     }
-    // By what the pass itself holds: a document this process wrote meanwhile was not loaded by it.
-    this.#ready ||= pass.listed.size === 0 || [...pass.listed].some((n) => pass.entries.has(n))
+    // A listener told of a refused payload may have closed it.
+    if (this.#closed) return
+    if (!wasReady && this.#problem === undefined) {
+      this.#ready = true
+      for (const waiter of this.#waiters) waiter.resolve()
+    }
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
-    if (starting) this.#reportStart(pass)
+    if (!wasReady && this.#ready && pass.listed.size === 0) this.#reportNoDocument()
+    if (starting) for (const name of this.#instances.keys()) this.#reportNotFound(name)
     this.#count(pass, startedAt)
-    if (starting) {
-      this.#callOnStart(this.#snapshot.entries)
-      return
+    // Frozen: both events, and every listener, get this same object.
+    const moved = Object.freeze({
+      changed: Object.freeze([...changed]),
+      removed: Object.freeze([...removed]),
+    })
+    if (!wasReady && this.#ready) this.#becameReady()
+    else if (wasReady && (changed.length > 0 || removed.length > 0)) {
+      this.#events.emit('change', moved)
     }
-    // A refresh that failed to read a document is not a successful refresh: no `onRefresh`.
-    const { onRefresh } = this.#options
-    const info = { changed, removed }
-    if (pass.failed === undefined && onRefresh !== undefined)
-      this.#reporter.callHook('onRefresh', () => onRefresh(info))
+    // A refresh that failed to read a document is not a successful refresh: no `refresh`.
+    if (!starting && pass.failed === undefined) this.#events.emit('refresh', moved)
   }
 
-  /** What only the start says: a store with no document, and instances already asked for that have none. */
-  #reportStart(pass: Pass & { readonly ok: true }): void {
-    if (pass.listed.size === 0) {
-      this.#reporter.emit({
-        code: 'STORE_EMPTY',
-        level: 'warn',
-        message:
-          'the store holds no instance document, so every instance serves its default: a new store, or the wrong bucket, prefix or folder',
-      })
+  #becameReady(): void {
+    // Frozen: a late listener gets this same object.
+    const instances = Object.freeze(versionsOf(this.#snapshot.entries).map((i) => Object.freeze(i)))
+    this.#events.emit('ready', Object.freeze({ instances }))
+    this.#holdWhileAwaited()
+  }
+
+  /**
+   * Keep the process running while somebody waits for `ready`: a pending `waitUntilReady`, or a
+   * `ready` listener that has not been told. A server that opens its port only then has nothing else
+   * running, and the refresh timer never holds the process, so with the store down it would end
+   * without a word.
+   */
+  #holdWhileAwaited(): void {
+    const awaited =
+      !this.#ready && !this.#closed && (this.#waiters.size > 0 || this.#events.awaitsReady)
+    if (awaited) {
+      this.#hold ??= this.#clock.setTimeout(
+        () => {
+          this.#hold = undefined
+          this.#holdWhileAwaited()
+        },
+        MAX_WAIT_MS,
+        { hold: true },
+      )
+    } else if (this.#hold !== undefined) {
+      this.#clock.clearTimeout(this.#hold)
+      this.#hold = undefined
     }
-    for (const name of this.#instances.keys()) this.#reportNotFound(name)
+  }
+
+  /** Once per object: a default was served while something the store lists was not loaded. */
+  #sayNotReady(): void {
+    if (this.#ready || this.#notReadySaid || this.#closed) return
+    this.#notReadySaid = true
+    this.#reporter.emitDeferred({
+      code: 'NOT_READY',
+      message: 'getVariation served a default before everything the store lists was loaded',
+    })
+  }
+
+  waitUntilReady(options?: { readonly timeoutMs?: number }): Promise<void> {
+    const timeoutMs = options?.timeoutMs
+    if (
+      timeoutMs !== undefined &&
+      !(Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= MAX_WAIT_MS)
+    ) {
+      return Promise.reject(new RangeError(`timeoutMs must be an integer from 1 to ${MAX_WAIT_MS}`))
+    }
+    if (this.#ready) return Promise.resolve()
+    if (this.#closed) {
+      // Not at once: a caller that tries again in a loop would never let a timer or a signal run.
+      return new Promise((_, reject) => setImmediate(() => reject(closedBeforeReady())))
+    }
+    return new Promise<void>((resolve, reject) => {
+      const settle = (): void => {
+        this.#waiters.delete(waiter)
+        if (timer !== undefined) this.#clock.clearTimeout(timer)
+        this.#holdWhileAwaited()
+      }
+      const waiter: Waiter = {
+        resolve: () => {
+          settle()
+          resolve()
+        },
+        reject: (error) => {
+          settle()
+          reject(error)
+        },
+      }
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : this.#clock.setTimeout(() => waiter.reject(this.#stillLoading(timeoutMs)), timeoutMs)
+      this.#waiters.add(waiter)
+      this.#holdWhileAwaited()
+    })
+  }
+
+  #stillLoading(timeoutMs: number): StartupError {
+    const why = this.#problem?.message ?? 'the store has not answered yet'
+    return startupError(
+      'NOT_READY',
+      `not ready after ${timeoutMs} ms: ${why}. Loading goes on`,
+      this.#problem,
+    )
+  }
+
+  on<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): this {
+    this.#events.on(event, listener)
+    this.#holdWhileAwaited()
+    return this
+  }
+
+  off<E extends ChameleonEvent>(event: E, listener: ChameleonListener<E>): this {
+    this.#events.off(event, listener)
+    this.#holdWhileAwaited()
+    return this
+  }
+
+  /** Ready with nothing: right for a new store, and the only sign of a wrong one. */
+  #reportNoDocument(): void {
+    this.#reporter.emit({
+      code: 'STORE_EMPTY',
+      level: 'warn',
+      message:
+        'the store holds no instance document, so every instance serves its default: a new store, or the wrong bucket, prefix or folder',
+    })
   }
 
   #reportEmpty(): void {
@@ -799,6 +978,7 @@ export class Runtime implements Chameleon {
       (line) => this.#reporter.emitDeferred(line),
       this.#exposure,
       this.#managementContext(name, check),
+      this.#beforeReady,
     )
     this.#instances.set(name, instance)
     this.#swap(this.#snapshot.entries, [name])
@@ -860,17 +1040,21 @@ export class Runtime implements Chameleon {
     return {
       ready: this.#ready,
       lastGoodRefreshAt: at === null ? null : new Date(at).toISOString(),
-      // Until a listing has answered, a document written by this process is held and not served.
-      instances: this.#started ? versionsOf(this.#snapshot.entries) : [],
+      instances: versionsOf(this.#shown()),
     }
   }
 
+  /** Until a listing has answered, a document written by this process is held and not served. */
+  #shown(): ReadonlyMap<string, SnapshotEntry> {
+    return this.#started ? this.#snapshot.entries : new Map()
+  }
+
   getAllInstances(): readonly string[] {
-    return [...this.#snapshot.entries.keys()].sort()
+    return [...this.#shown().keys()].sort()
   }
 
   getActiveInstances(): readonly string[] {
-    return [...this.#snapshot.entries.values()]
+    return [...this.#shown().values()]
       .filter((entry) => entry.experiments.some((held) => held.view.state === 'live'))
       .map((entry) => entry.name)
       .sort()
@@ -878,6 +1062,9 @@ export class Runtime implements Chameleon {
 
   close(): Promise<void> {
     this.#closed = true
+    this.#events.close()
+    for (const waiter of this.#waiters) waiter.reject(closedBeforeReady())
+    this.#holdWhileAwaited()
     if (this.#timer !== undefined) {
       this.#clock.clearTimeout(this.#timer)
       this.#timer = undefined

@@ -40,7 +40,7 @@ only `OpenChameleon.create` reads the store.
 - [Exported types](#exported-types)
 - [Payload keys that are refused](#payload-keys-that-are-refused)
 - [Errors](#errors)
-- [Log lines and hooks](#log-lines-and-hooks)
+- [Log lines and events](#log-lines-and-events)
 - [Requirements and licence](#requirements-and-licence)
 
 ## How it works
@@ -133,65 +133,104 @@ in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
 | `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.                                                          |
 | `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                                                                           |
 | `maxLocaleValues`   | The most payload values one document may hold across its locales, counted as in [limits and scale](../../guide/limits-and-scale.md#limits). Default 500,000. A positive integer, or `create` rejects with a `RangeError`. Give every server and tool on one store the same value. |
-| `startup`           | `'fail-fast'` (the default) or `'serve-defaults'`: what `create` does when the store or a document cannot be read at startup (see [Start when the store is down](#start-when-the-store-is-down)). Any other value is a `RangeError`.                                              |
-| `onStart`           | Hook, called once, at the first listing of the store that answers, with the loaded instances: `{ instances: [{ name, configVersion }] }`.                                                                                                                                         |
-| `onRefresh`         | Hook, called after every refresh that did not fail to read the store, with `{ changed, removed }`, the names of the instances whose document changed or appeared, and those that went.                                                                                            |
-| `onError`           | Hook, called with `{ code, level, instance?, message }` for every warning or error the library logs.                                                                                                                                                                              |
 
 A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
-as a rejection, not a throw. A hook may be a plain or an async function; it is never awaited,
-and one that throws or rejects is caught and logged as `HOOK_FAILED` (which never calls `onError`).
+as a rejection, not a throw.
 
 `create` rejects with a `StartupError` when the store cannot be listed or read, or a stored document is
 invalid or of another format version; see [Errors](#errors). A rejected `create` leaves no
-timer behind.
+timer behind. It waits for one pass over the store, which is given up after three refresh intervals, and
+never less than 30 seconds.
 
 ### Start when the store is down
 
-By default an unreachable store at startup rejects `create`, so an outage during a deploy stops the app
-from booting. Pass `startup: 'serve-defaults'` to boot anyway:
+`create` rejects when the store cannot be read, so an outage during a deploy stops the app from
+booting. `OpenChameleon.createInBackground(options)` takes the same options, returns the object at once
+and loads in the background:
 
 ```ts
 import { OpenChameleon, file } from 'openchameleon'
 
 declare const analytics: { track(name: string, event: unknown): void }
 
-const chameleon = await OpenChameleon.create({
+const chameleon = OpenChameleon.createInBackground({
   storage: file({ dir: './experiments' }),
   onExposure: (event) => analytics.track('exposure', event),
-  startup: 'serve-defaults',
-  onStart: ({ instances }) => console.info('instances loaded', instances.length),
-  onError: ({ code, instance }) => {
+})
+chameleon
+  .on('ready', ({ instances }) => console.info('instances loaded', instances.length))
+  .on('error', ({ code, instance }) => {
     if (code === 'REFRESH_FAILED') console.warn('the store or a document could not be read')
     if (code === 'DOCUMENT_REFUSED') console.warn('a document was refused', instance)
     if (code === 'STORE_EMPTY') console.warn('the store lists no document')
-  },
-})
+  })
+
+// Optional: hold your own startup back, for no longer than you choose.
+try {
+  await chameleon.waitUntilReady({ timeoutMs: 2000 })
+} catch (error) {
+  console.warn('starting on the defaults', error)
+}
 ```
 
-Under this option `create` serves what it can. When the store cannot be listed, every instance serves
-its default. When it can, each document that was read and accepted is served; an instance whose
-document is refused (invalid, or another format version; `DOCUMENT_REFUSED`) or could not be read
-(`REFRESH_FAILED`, read again at each refresh) serves its default. Only invalid options still
-reject. An instance on its default has `variation` and `experiment` `null`, records no exposure, and
-throws `FORCE_UNRESOLVED` for a `force`. `onStart` is called at the first listing that answers, and
-from then on the library behaves as after any startup. `CONFIG_STALE` follows at the tenth
-unsuccessful pass counting the startup one (about 4.5 minutes after boot at the default interval).
+The store is first called after `createInBackground` has returned, so a listener added on the next
+lines misses nothing. Invalid options throw at once. Nothing else is thrown: what was read and accepted
+is served, and the rest is tried again at each refresh.
 
-Under this option the first pass is given 5 seconds (a fixed bound, not an option): what was read by then is served, and a hung store makes `create` resolve within 5 s on defaults. Without the option `create` waits the full pass deadline (three intervals, at least 30 seconds) and rejects.
+- **Before ready**, an instance with nothing loaded serves your default: `variation` and `experiment`
+  are `null`, no exposure is recorded, and a `force` throws `FORCE_UNRESOLVED`. The first such
+  `getVariation` of the object logs `NOT_READY`. `getAllInstances` and `getActiveInstances` are empty
+  until the store has answered, `status().ready` is `false`, and the management calls work, since they
+  read the store themselves.
+- **After a partial load**, an instance whose document was refused (invalid, another format version, or
+  a link or folder in its place; `DOCUMENT_REFUSED`) or could not be read (`REFRESH_FAILED`) serves its
+  default the same way, while the others are served. The object is **not ready** until every document the
+  store lists is loaded: the rule `create()` has.
+- **`waitUntilReady()`** resolves when `status().ready` is `true`, and at once if it already is. Without
+  `timeoutMs` it waits as long as it takes. With it (an integer from 1 to 2,147,483,647, or it rejects
+  with a `RangeError`) it rejects after that time with a `StartupError` whose code is `NOT_READY`. Its
+  message says what is missing (the store has not answered, or which instance is at fault and why), and
+  its `cause` is the error `create()` would have rejected with. Loading goes on.
+  When `close()` comes before ready, it rejects with the code `CLOSED`, and so does every later call: a
+  program that tries again should stop there. To wait as long as it takes, leave `timeoutMs` out: no loop is needed.
+- **Whoever waits for ready keeps the process running**: a pending `waitUntilReady()`, with or without
+  `timeoutMs`, a `ready` listener that has not been told yet, and a `create()` that is still loading. So a server that opens its port only
+  then does not end without a word while the store is down. Once nobody waits, nothing of the library
+  holds the process open. With a store that is never read, a wait without `timeoutMs` or a `ready` listener
+  holds it until `close()`.
+- `CONFIG_STALE` follows at the tenth unsuccessful pass, counting the first one (about 4.5 minutes
+  after the start at the default interval).
 
-**The refresh.** After startup the store is listed on a timer, and only documents whose version
+### Events: `on` and `off`
+
+`chameleon.on(event, listener)` adds a listener and `chameleon.off(event, listener)` removes it; both
+return the object, on one from `create` and from `createInBackground` alike.
+
+| Event     | When                                                                                                                                                       | The listener gets                          |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `ready`   | Once, when `status().ready` turns `true`. A listener added later is still told, once, right after `on` returns.                                            | `{ instances: [{ name, configVersion }] }` |
+| `change`  | Once ready, after a refresh that changed what is served from the store. Not for the load that made it ready, and not for a write this process made.        | `{ changed, removed }`, names of instances |
+| `refresh` | After each refresh that read what it had to, also when nothing changed. Not for an emptied store, nor the first listing that answers. After `change`.      | `{ changed, removed }`                     |
+| `error`   | For every warning or error the library logs, except `LISTENER_FAILED`. An `error` nobody listens to does nothing: it never throws and never stops the app. | `{ code, level, instance?, message }`      |
+
+Listeners are called in the order they were added, and adding the same function twice calls it once.
+An unknown event or a listener that is not a function is a `TypeError`. A listener may be async; it is
+never awaited, and one that throws or rejects is logged as `LISTENER_FAILED` and does not stop the
+others. What `create` logged while it was loading reaches an `error` listener added on the line after
+`await`.
+
+**The refresh.** After the first load the store is listed on a timer, and only documents whose version
 changed are read again. A refresh that finds nothing new is one listing call. If the store fails or a
 document is refused, the library keeps serving the last good copy of it; `REFRESH_FAILED`, then after
 ten refreshes in a row that did not fully succeed `CONFIG_STALE`, say so, and `CONFIG_RECOVERED`
 says it is over. A change made through the management calls in this process is served at once, before
 the next refresh; a change made elsewhere (the CLI, another server) reaches a server within 1.1
-intervals (the wait is jittered by up to 10 %) plus the time a pass takes. `onRefresh` is called after
+intervals (the wait is jittered by up to 10 %) plus the time a pass takes. The `refresh` event fires after
 a refresh that refused a document as well; it is skipped only when the store failed to answer or
 listed nothing while documents are held, or a document could not be read.
 
 **An emptied store is never silent.** A listing with no document, while this server holds one, keeps
-the last copy of everything and logs `STORE_EMPTY`; a startup that finds no document warns with the
+the last copy of everything and logs `STORE_EMPTY`; a server that becomes ready with no document warns with the
 same code. One document gone among others logs `INSTANCE_REMOVED` and that instance serves its
 default. When the only document is deleted it looks like an emptied store, so deactivate its
 experiment, wait until every server has refreshed (about 33 seconds with the default interval), then
@@ -452,9 +491,9 @@ live.state // 'live'
   `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
   ([below](#what-this-server-holds-status)).
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
-  call twice. A refresh already running finishes its store calls but applies nothing and calls no
-  hook. Calls made after `close` keep working on the last snapshot. The timers never keep the process
-  alive, but call `close` in scripts and tests so they exit cleanly.
+  call twice. A refresh already running starts no further read, applies nothing, logs nothing and
+  no listener is called after `close`. Calls made after `close` keep working on the last snapshot. The timers never keep the process
+  alive (a `create()` still loading and waiting for `ready` do), but call `close` in scripts and tests so they exit cleanly.
 
 ### What this server holds: `status()`
 
@@ -471,10 +510,11 @@ chameleon.status()
 // }
 ```
 
-- **`ready`**: true once a listing of the store has answered and at least one of the documents it showed was
-  loaded, or it showed none. From then on it stays true: a later bad document, failed read or outage
-  changes nothing the server already serves. So one that starts and can read none of its documents is not ready; one that starts with a
-  new store and no experiment yet is, and `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
+- **`ready`**: true once everything the store lists has been loaded, the same rule by which `create()` resolves: the
+  listing answered, and every document in it was read and accepted. From then on it stays true: a later bad document,
+  failed read or outage changes nothing the server already serves. So one that starts while a document is broken is not
+  ready until that document is repaired or removed; one that starts with a new store and no experiment yet is, and
+  `STORE_EMPTY` says so in the log. Use it as a readiness probe. It
   says nothing about one particular instance: if one must be there, look for it in `instances`. Nor does it say that your
   code accepts the stored payloads: that is the `INVALID_PAYLOAD` line.
 - **`lastGoodRefreshAt`**: when the last refresh that fully succeeded started (UTC), or `null` when none has. A
@@ -505,16 +545,17 @@ shared between machines use a bucket.
   the same version cannot both win. A lock older than 10 seconds, left by a crashed writer, is broken.
 - A version is the SHA-256 of the file's bytes, in lowercase hexadecimal.
 - **It skips anything that is not a regular file, and says so.** A link named `<name>.json` is never
-  followed: `list` returns its key in `skipped`, the runtime logs `DOCUMENT_REFUSED` (level `error`)
-  with the check `not-a-regular-file` at startup and on each refresh while it is there, at most once
-  per instance per minute, and reading one fails. A folder or a device with such a name is reported
+  followed: `list` returns its key in `skipped`, and reading one fails. At startup `create()` rejects with
+  `INVALID_DOCUMENT` naming that instance. Later, and with `createInBackground`, the runtime logs
+  `DOCUMENT_REFUSED` (level `error`) with the check `not-a-regular-file` on each refresh while it is
+  there, at most once per instance per minute. A folder or a device with such a name is reported
   the same way. A skipped name is treated as absent: a copy already served for it is dropped and the
   defaults serve until a regular file is back. Mount or copy real files into `dir`.
 - **An oversized file is refused on its own.** The listing never reads a file larger than
   `maxDocumentBytes`: it lists the version `oversize:<bytes>`, and the read that follows answers
   `tooLarge`. At a refresh only that instance is refused (`DOCUMENT_REFUSED`) and the rest keep serving;
   at startup `create()` rejects with `INVALID_DOCUMENT` naming that instance, instead of `STORE_UNREACHABLE`
-  (under `startup: 'serve-defaults'` it resolves and only that instance serves its default).
+  (with `createInBackground`, only that instance serves its default).
 - Only regular files named `<name>.json` with a valid instance name are listed; other files,
   uppercase names, lock and temporary files and nested folders are skipped.
 
@@ -574,12 +615,12 @@ for (const check of checks) {
 
 Names only; each is exported as a type.
 
-- `openchameleon`: `ArmInput`, `Chameleon`, `ChameleonErrorOptions`, `ConflictErrorCode`,
+- `openchameleon`: `ArmInput`, `Chameleon`, `ChameleonErrorOptions`, `ChameleonEvent`, `ChameleonEvents`, `ChameleonListener`, `ConflictErrorCode`,
   `CreateExperimentOptions`, `CreateOptions`, `ErrorCode`, `ErrorInfo`, `Experiment`, `ExperimentArm`,
   `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExperimentsRead`, `ExposureEvent`,
-  `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Hooks`, `Instance`, `InstanceOptions`,
+  `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Instance`, `InstanceOptions`,
   `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
-  `NotFoundErrorCode`, `RefreshInfo`, `StartInfo`, `StartupErrorCode`,
+  `NotFoundErrorCode`, `ReadyInfo`, `RefreshInfo`, `StartupErrorCode`,
   `StorageErrorCode`, `Swapped`, `ValidationErrorCode`, `Variation`, `VariationKey`, `WriteOptions`.
 - `openchameleon/adapter-kit`: `AdapterCapabilities`, `IStorageAdapter`, `ListEntry`, `ListOptions`,
   `ListResult`, `ListSucceeded`, `ReadFound`, `ReadOptions`, `ReadResult`, `ReadUnchanged`, `StorageFailure`,
@@ -605,10 +646,12 @@ the subclasses are `StartupError`, `ValidationError` (with its subclass `Invalid
 
 | Code                             | Class             | Raised when                                                                                                                                                                                                                                                                                                                       | What you see                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | -------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STORE_ACCESS_DENIED`            | `StartupError`    | `create` or the static `manage` is refused by the store (under `startup: 'serve-defaults'`, `create` resolves instead)                                                                                                                                                                                                            | `create` or `manage` rejects; check credentials and permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw (the throw is the `cause`; under `startup: 'serve-defaults'`, `create` boots on defaults instead)                                                                                                                                           | `create` or `manage` rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one (`create` under `serve-defaults` resolves instead)                                                                                                                                                                                        | rejects, naming the instance and which it is; upgrade the library; a document from an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `INVALID_DOCUMENT`               | `StartupError`    | a document is too large, not UTF-8, not JSON or breaks a rule (`create` under `serve-defaults` resolves instead)                                                                                                                                                                                                                  | rejects, naming the instance and the rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `STORE_ACCESS_DENIED`            | `StartupError`    | `create` or the static `manage` is refused by the store (`createInBackground` serves defaults instead)                                                                                                                                                                                                                            | `create` or `manage` rejects; check credentials and permissions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `STORE_UNREACHABLE`              | `StartupError`    | the store cannot be reached or failed, a pass over it timed out, or the adapter threw (the throw is the `cause`; `createInBackground` serves defaults instead)                                                                                                                                                                    | `create` or `manage` rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `UNKNOWN_FORMAT_VERSION`         | `StartupError`    | a document has another format version: written by a newer release, or by an earlier one (`createInBackground` does not reject)                                                                                                                                                                                                    | rejects, naming the instance and which it is; upgrade the library; a document from an earlier release: move it out of the store's folder and keep it, then create its experiments again (or import them again if they came from aws-chameleon)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `INVALID_DOCUMENT`               | `StartupError`    | a document is too large, not UTF-8, not JSON or breaks a rule, or a link or a folder has its name (`createInBackground` does not reject)                                                                                                                                                                                          | rejects, naming the instance and the rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `NOT_READY`                      | `StartupError`    | `waitUntilReady` passed its `timeoutMs`; loading goes on                                                                                                                                                                                                                                                                          | the promise rejects; after a timeout, loading goes on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `CLOSED`                         | `StartupError`    | `waitUntilReady` was waiting when `close()` was called, or was called after it, and the experiments were never loaded: do not try again                                                                                                                                                                                           | the promise rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `INVALID_NAME`                   | `ValidationError` | a name, label, unit, operator or locale breaks its rule: an instance, experiment, arm or `continueFrom` name breaks the name rule; a label has a control character; a unit or operator is empty or has one; two arms of an experiment share a name; a locale tag is malformed, over 35 characters or repeated in another spelling | the call throws or rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `INVALID_PAYLOAD`                | `ValidationError` | a default or written payload is not plain JSON, has a forbidden key, or fails the shape check or `validate`                                                                                                                                                                                                                       | the call throws or rejects; a stored base payload that fails is logged and its experiment is not served; a stored locale overlay that fails is logged and that locale is ignored, the experiment still serving                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `DOCUMENT_TOO_LARGE`             | `ValidationError` | a management read finds a document over `maxDocumentBytes`, or a write would make one or would pass `maxLocaleValues` (500,000 by default) payload values across its locales, or the store refuses the body for its size                                                                                                          | the call rejects. A write that would grow the document past the limit: archive and delete experiments, or raise `maxDocumentBytes` in code (the CLI is capped at 1 MiB); where not even archiving fits, archive and delete with a `manage` handle with a larger one. A stored document already over the limit, which every management call reads first: only raising `maxDocumentBytes` helps, because deleting needs that read. A body the store refuses for its size, though within `maxDocumentBytes`: the store's own limit is lower; delete archived experiments, or raise the store's limit and keep `maxDocumentBytes` no higher than it. A write past `maxLocaleValues`: use fewer locales or smaller payloads, archive old experiments, or raise `maxLocaleValues` on every server and tool (the CLI is fixed at 500,000). A stored document already over it is `STORAGE_FAILED` on a management call, and only a higher limit helps |
@@ -632,40 +675,42 @@ Other things you can see:
 
 - `create` and the static `manage` are asynchronous, so they reject (not throw) with a `TypeError` for
   a missing `storage`, and a `RangeError` for a `refreshIntervalMs`, `maxDocumentBytes` or `maxLocaleValues` that is not a
-  positive integer or a `refreshIntervalMs` over 715,827,882, or a `startup` that is not `'fail-fast'` or `'serve-defaults'`. A time, seed or similar
+  positive integer or a `refreshIntervalMs` over 715,827,882; `createInBackground` throws the same at once. A time, seed or similar
   value that is malformed is a `RangeError`, a defect in the calling code, with no code.
 - A management call given a name on its own where `{ name }` is expected rejects with a `TypeError`.
-- After startup nothing is thrown for a store failure, a refused document or a bad stored payload:
+- After the first load nothing is thrown for a store failure, a refused document or a bad stored payload:
   the library keeps serving the last good copy and writes the log lines below.
 - `getVariation` throws only for `FORCE_UNRESOLVED`; a bad id, a bad locale and no live experiment
   give the default.
 
-## Log lines and hooks
+## Log lines and events
 
-Every line is `logger.<level>(message, { code, ...fields })`; a `warn` or `error` line also calls
-`onError` with the same code and message, except `HOOK_FAILED`, which never calls `onError`. No line and no hook argument carries a payload, a user's id,
-a stored key or document text. A line is rate-limited to one per code and instance per 60 seconds,
-for the logger and `onError` alike. A logger that throws is ignored.
+Every line is `logger.<level>(message, { code, ...fields })`; a `warn` or `error` line also reaches the
+[`error` listeners](#events-on-and-off) with the same code and message, except `LISTENER_FAILED`, which
+never does. No line and no listener argument carries a payload, a user's id, a stored key or document
+text. A line is rate-limited to one per code and instance per 60 seconds, for the logger and the `error`
+event alike. A logger that throws is ignored.
 
 | Code                     | Level   | Written when                                                                                                                                                                     | Fields beside `code`                                                                                                                                       |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EXPOSURES_NOT_RECORDED` | `warn`  | startup, with no `onExposure`                                                                                                                                                    | none                                                                                                                                                       |
+| `EXPOSURES_NOT_RECORDED` | `warn`  | the first load, with no `onExposure`                                                                                                                                             | none                                                                                                                                                       |
 | `REFRESH_FAILED`         | `warn`  | the first store failure of a streak                                                                                                                                              | `error`                                                                                                                                                    |
 | `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has), and `instances` when only some are refused or unread |
 | `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                                                             | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                           |
 | `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes`                                                                  |
-| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` at a startup that finds none                                                                                            | none                                                                                                                                                       |
+| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` when a server becomes ready with none                                                                                   | none                                                                                                                                                       |
 | `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                                                                                 |
 | `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                                                                                 |
 | `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                                                                                      |
 | `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                                                                                       |
 | `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                                                                                       |
-| `HOOK_FAILED`            | `error` | `onStart`, `onRefresh` or `onError` threw or rejected                                                                                                                            | `hook`, `errorName`, and for `onError` `forCode`                                                                                                           |
+| `LISTENER_FAILED`        | `error` | a listener of an event threw or rejected                                                                                                                                         | `event`, `errorName`, and for `error` `forCode`                                                                                                            |
+| `NOT_READY`              | `warn`  | `getVariation` served a default before everything the store lists was loaded, on an object from `createInBackground`; once per object                                            | none                                                                                                                                                       |
 
 Lines for `getVariation`
-(`INVALID_ID`, `ON_EXPOSURE_FAILED`) are delivered in a microtask after it returns, so neither the
-logger nor `onError` can delay a request. Hooks are called synchronously on the refresh path and are
-never awaited.
+(`INVALID_ID`, `ON_EXPOSURE_FAILED`, `NOT_READY`) are delivered in a microtask after it returns, so neither the
+logger nor an `error` listener can delay a request. Listeners are called synchronously on the refresh
+path and are never awaited.
 
 A store outage of 12 minutes at the default interval gives one `REFRESH_FAILED` at the first failed
 refresh, one `CONFIG_STALE` (`ageMs` about 300,000) at the tenth, and one `CONFIG_RECOVERED`

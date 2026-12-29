@@ -50,5 +50,65 @@
   {
     "entry": "openchameleon ManageOptions.maxLocaleValues",
     "reason": "added, optional: the limit on payload values across a document's locales can now be set, as the size limit can"
+  },
+  {
+    "entry": "openchameleon Hooks*",
+    "reason": "removed: the three hooks are replaced by chameleon.on, which takes several listeners per event"
+  },
+  {
+    "entry": "openchameleon StartInfo*",
+    "reason": "removed: renamed ReadyInfo, the payload of the ready event"
+  },
+  {
+    "entry": "openchameleon CreateOptions.startup",
+    "reason": "removed: create always rejects what it cannot load, and createInBackground serves defaults instead"
+  },
+  {
+    "entry": "openchameleon CreateOptions",
+    "reason": "no longer extends Hooks, which is gone"
+  },
+  {
+    "entry": "openchameleon OpenChameleon",
+    "reason": "createInBackground added: returns at once and loads in the background"
+  },
+  {
+    "entry": "openchameleon RuntimeStatus.instances",
+    "reason": "the same shape, now named through ReadyInfo"
+  },
+  {
+    "entry": "openchameleon (referenced) LOG_LEVELS",
+    "reason": "HOOK_FAILED is now LISTENER_FAILED, and NOT_READY is added for a default served before ready"
+  },
+  {
+    "entry": "openchameleon (referenced) ERROR_CODES",
+    "reason": "NOT_READY and CLOSED added: waitUntilReady timed out, or close() came first"
+  },
+  {
+    "entry": "openchameleon Chameleon.on",
+    "reason": "added: listeners for ready, change, refresh and error"
+  },
+  {
+    "entry": "openchameleon Chameleon.off",
+    "reason": "added: removes a listener"
+  },
+  {
+    "entry": "openchameleon Chameleon.waitUntilReady",
+    "reason": "added: await readiness on an object that was returned before the load"
+  },
+  {
+    "entry": "openchameleon ChameleonEvent",
+    "reason": "added: the event names of on and off"
+  },
+  {
+    "entry": "openchameleon ChameleonEvents*",
+    "reason": "added: what each event hands its listeners"
+  },
+  {
+    "entry": "openchameleon ChameleonListener",
+    "reason": "added: the listener of one event"
+  },
+  {
+    "entry": "openchameleon ReadyInfo*",
+    "reason": "added: the payload of the ready event"
   }
 ]

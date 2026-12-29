@@ -108,7 +108,7 @@ async function inStore(h: Harness, name: string): Promise<string> {
 }
 
 // This property proves what is served, not the refresh info: the lists `changed` and `removed`
-// that `onRefresh` receives are covered by two unit tests in management-memory.test.ts: 'changed
+// that the `refresh` event carries are covered by two unit tests in management-memory.test.ts: 'changed
 // leaves out an instance another process changed and this process then wrote' and 'removed leaves
 // out an instance another process deleted and this process then wrote'.
 describe('a refresh and the writes this process makes, in any interleaving', () => {

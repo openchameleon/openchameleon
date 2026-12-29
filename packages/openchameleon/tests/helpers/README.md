@@ -10,6 +10,7 @@ Status: living; describes the helpers as they are.
 - [Reference assignment](#reference-assignment)
 - [Tests that run documented code](#tests-that-run-documented-code)
 - [Tests that make a symbolic link](#tests-that-make-a-symbolic-link)
+- [The waiting child](#the-waiting-child)
 - [Two-writer child and its failure record](#two-writer-child-and-its-failure-record)
 
 ## What else is here
@@ -40,6 +41,11 @@ page was reorganised: point the test at the new heading.
 `links.ts` exports `canLink`: whether this process may make a symbolic link, tried once in a temporary folder. On Windows
 that can need a privilege. A test file declares such tests with `it.skipIf(!canLink)`, so they are skipped, and counted as
 skipped, only where no link can be made.
+
+## The waiting child
+
+`waiting-child.ts` is the child process of `tests/runtime/wait-holds-process.test.ts`: a program that
+waits for a store, run on its own so that the test can see whether Node keeps it running.
 
 ## Two-writer child and its failure record
 

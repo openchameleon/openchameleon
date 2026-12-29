@@ -105,8 +105,8 @@ export interface ListSucceeded {
   /**
    * Keys the adapter saw under the prefix that are named like instance documents but that it will
    * not serve, for a reason the key alone does not show (the file adapter lists a symbolic link or
-   * a folder named `<name>.json` here). The runtime logs each as a refused document. Optional: an
-   * adapter that never sets it stays valid.
+   * a folder named `<name>.json` here). `create` rejects for one; a running server logs it as a refused
+   * document. Optional: an adapter that never sets it stays valid.
    */
   readonly skipped?: readonly string[]
 }

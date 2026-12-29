@@ -159,7 +159,7 @@ describe('invalid ids', () => {
     '\ud800',
   ]
 
-  it('serves the default and logs INVALID_ID with no id in the line or onError', async () => {
+  it('serves the default and logs INVALID_ID with no id in the line or the error event', async () => {
     const { h, instance } = await paywall()
     for (const id of bad) {
       const v = (
@@ -226,9 +226,9 @@ describe('invalid ids', () => {
     expect(h.errors).toHaveLength(reported)
   })
 
-  it('catches a throwing logger and a throwing onError on the request path', async () => {
+  it('catches a throwing logger and a throwing error listener on the request path', async () => {
     const seen: string[] = []
-    const { instance } = await paywall(
+    const { h, instance } = await paywall(
       {},
       {
         logger: {
@@ -241,16 +241,16 @@ describe('invalid ids', () => {
             seen.push(String(fields.code))
           },
         },
-        onError: (info) => {
-          if (info.code === 'INVALID_ID') throw new Error('onError down')
-        },
       },
     )
+    h.chameleon.on('error', (info) => {
+      if (info.code === 'INVALID_ID') throw new Error('listener down')
+    })
     expect(instance.getVariation('')).toEqual({ data: defaults, variation: null, experiment: null })
     await flush()
     await flush()
     expect(seen).toContain('INVALID_ID')
-    expect(seen).toContain('HOOK_FAILED')
+    expect(seen).toContain('LISTENER_FAILED')
   })
 
   it('ignores the id of a forced view', async () => {

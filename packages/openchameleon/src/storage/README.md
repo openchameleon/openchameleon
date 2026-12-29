@@ -439,10 +439,10 @@ Listings ignore it, and the next write to the same key removes it once it is old
     read: its version is `oversize:<bytes>`, which no SHA-256 can equal, so the runtime's follow-up
     `read` answers `tooLarge`. At a refresh only that instance is refused (`DOCUMENT_REFUSED`) while
     every other one keeps serving; at startup `create()` rejects with `INVALID_DOCUMENT` naming it
-    (`serve-defaults` resolves instead).
+    (`createInBackground` serves the default instead).
   - **Skipped:** anything with such a name that is not a regular file (a link, a folder, a device) is
-    never followed and is returned in `skipped`; the runtime logs `DOCUMENT_REFUSED` with the check
-    `not-a-regular-file`, so a Kubernetes ConfigMap or Secret mount, which is made of links, is
+    never followed and is returned in `skipped`; `create()` rejects with `INVALID_DOCUMENT` naming it, and a
+    running server logs `DOCUMENT_REFUSED` with the check `not-a-regular-file`, so a Kubernetes ConfigMap or Secret mount, which is made of links, is
     reported instead of read as an empty folder.
   - **Dropped:** the probe file, `.lock` files, temporary files, files not ending in `.json`,
     uppercase names, nested folders and anything in them. Any other prefix answers `failed`.

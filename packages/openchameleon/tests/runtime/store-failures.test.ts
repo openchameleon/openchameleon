@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { StartupError } from '@/core/errors.js'
 import { STALE_AFTER_REFRESHES } from '@/runtime/staleness.js'
 import type { CreateOptions, ExposureEvent } from '@/runtime/types.js'
-import { bytesOf, doc, startHarness } from '../helpers/runtime-kit.js'
+import { backgroundHarness, bytesOf, doc, startHarness } from '../helpers/runtime-kit.js'
 import type { ControlledAdapter, Harness } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
@@ -11,7 +11,7 @@ const NAMES = ['alpha', 'beta'] as const
 const BROKEN = bytesOf('{not json')
 
 type Condition = 'empty listing' | 'failed listing' | 'one missing' | 'one refused' | 'one unread'
-type Mode = 'fail-fast' | 'serve-defaults'
+type Mode = 'create' | 'background'
 
 /** What the row expects: the log codes with their levels and instances, and what is served. */
 interface Expected {
@@ -19,57 +19,65 @@ interface Expected {
   readonly logs: readonly string[]
   /** The instances that serve an arm; the others serve their defaults. */
   readonly serving: readonly string[]
-  /** The instances `onStart` named (startup rows), `null` when it was not called. */
+  /** The instances `ready` named (startup rows), `null` when it did not fire. */
   readonly started?: readonly string[] | null
 }
 
 const bothDefaultNotFound = ['info INSTANCE_NOT_FOUND alpha', 'info INSTANCE_NOT_FOUND beta']
 
-/** Startup: what `create` meets, under each mode. */
+/** Startup: what each way of starting meets. */
 const STARTUP: Record<Condition, Record<Mode, Expected>> = {
   'empty listing': {
-    'fail-fast': { logs: ['warn STORE_EMPTY', ...bothDefaultNotFound], serving: [], started: [] },
-    'serve-defaults': {
+    create: { logs: ['warn STORE_EMPTY', ...bothDefaultNotFound], serving: [], started: [] },
+    background: {
       logs: ['warn STORE_EMPTY', ...bothDefaultNotFound],
       serving: [],
       started: [],
     },
   },
   'failed listing': {
-    'fail-fast': { rejects: 'STORE_UNREACHABLE', logs: [], serving: [] },
-    'serve-defaults': { logs: ['warn REFRESH_FAILED'], serving: [], started: null },
+    create: { rejects: 'STORE_UNREACHABLE', logs: [], serving: [] },
+    background: {
+      logs: ['warn REFRESH_FAILED', 'warn NOT_READY'],
+      serving: [],
+      started: null,
+    },
   },
   'one missing': {
-    'fail-fast': {
+    create: {
       logs: ['info INSTANCE_NOT_FOUND beta'],
       serving: ['alpha'],
       started: ['alpha'],
     },
-    'serve-defaults': {
+    background: {
       logs: ['info INSTANCE_NOT_FOUND beta'],
       serving: ['alpha'],
       started: ['alpha'],
     },
   },
   'one refused': {
-    'fail-fast': { rejects: 'INVALID_DOCUMENT', logs: [], serving: [] },
-    'serve-defaults': {
-      logs: ['error DOCUMENT_REFUSED beta'],
+    create: { rejects: 'INVALID_DOCUMENT', logs: [], serving: [] },
+    background: {
+      logs: ['error DOCUMENT_REFUSED beta', 'warn NOT_READY'],
       serving: ['alpha'],
-      started: ['alpha'],
+      started: null,
     },
   },
   'one unread': {
-    'fail-fast': { rejects: 'STORE_UNREACHABLE', logs: [], serving: [] },
-    'serve-defaults': { logs: ['warn REFRESH_FAILED'], serving: ['alpha'], started: ['alpha'] },
+    create: { rejects: 'STORE_UNREACHABLE', logs: [], serving: [] },
+    background: {
+      logs: ['warn REFRESH_FAILED', 'warn NOT_READY'],
+      serving: ['alpha'],
+      started: null,
+    },
   },
 }
 
-/** A refresh of a running process that holds both: the same under either mode. */
+/** A refresh of a running process that holds both: the same however it was started. */
 interface Refresh {
   readonly logs: readonly string[]
   readonly serving: readonly string[]
-  /** Whether `onRefresh` was called. */
+  /** Whether `refresh` fired. */
   readonly refreshed: boolean
   /** The tenth such pass in a row logs `CONFIG_STALE`, naming these (`[]`: the whole store). */
   readonly stale: readonly string[] | null
@@ -130,11 +138,10 @@ function serving(h: Harness, exposures: ExposureEvent[]): string[] {
 
 async function start(
   setup: (a: ControlledAdapter) => Promise<void>,
-  startup: Mode,
+  mode: Mode,
 ): Promise<{ h: Harness; exposures: ExposureEvent[] }> {
   const exposures: ExposureEvent[] = []
-  const h = await startHarness(setup, {
-    startup,
+  const h = await (mode === 'create' ? startHarness : backgroundHarness)(setup, {
     onExposure: (event: ExposureEvent) => void exposures.push(event),
   } satisfies Partial<CreateOptions>)
   return { h, exposures }
@@ -171,10 +178,10 @@ const DISTURB: Record<Condition, (a: ControlledAdapter) => Promise<void>> = {
 }
 
 const CONDITIONS = Object.keys(STARTUP) as Condition[]
-const MODES: readonly Mode[] = ['fail-fast', 'serve-defaults']
+const MODES: readonly Mode[] = ['create', 'background']
 const ROWS = CONDITIONS.flatMap((condition) => MODES.map((mode) => ({ condition, mode })))
 
-describe('startup, by what the store answers and the startup option', () => {
+describe('startup, by what the store answers and the way of starting', () => {
   it.each(ROWS)('$condition, $mode', async ({ condition, mode }) => {
     const expected = STARTUP[condition][mode]
     if (expected.rejects !== undefined) {
@@ -193,7 +200,7 @@ describe('startup, by what the store answers and the startup option', () => {
     expect(serving(h, exposures)).toEqual(expected.serving)
     await h.clock.advance(0)
     expect(lines(h)).toEqual(expected.logs)
-    expect(h.starts.map((s) => s.instances.map((i) => i.name))).toEqual(
+    expect(h.ready.map((s) => s.instances.map((i) => i.name))).toEqual(
       expected.started === null ? [] : [expected.started],
     )
     await h.chameleon.close()
@@ -225,7 +232,7 @@ describe('a refresh of a running process, by what the store answers and the star
 
 describe('an emptied store', () => {
   it('is named without any location, and the usual recovery line follows when documents return', async () => {
-    const { h } = await start(putBoth, 'fail-fast')
+    const { h } = await start(putBoth, 'create')
     for (const name of NAMES) h.adapter.remove(name)
     for (let pass = 0; pass < 3; pass++) await h.clock.advance(INTERVAL)
     expect(lines(h)).toEqual(Array.from({ length: 2 }, () => 'error STORE_EMPTY'))
@@ -239,7 +246,7 @@ describe('an emptied store', () => {
   it('that holds only the one held instance keeps its copy: removing it is not an INSTANCE_REMOVED', async () => {
     const { h, exposures } = await start(
       async (a) => a.put('alpha', doc({ state: 'live' })),
-      'fail-fast',
+      'create',
     )
     h.adapter.remove('alpha')
     await h.clock.advance(INTERVAL)
@@ -249,7 +256,7 @@ describe('an emptied store', () => {
   })
 
   it('a process that never held a document logs nothing on its refreshes', async () => {
-    const { h } = await start(async () => undefined, 'fail-fast')
+    const { h } = await start(async () => undefined, 'create')
     const before = h.logs.length
     for (let pass = 0; pass < 12; pass++) await h.clock.advance(INTERVAL)
     expect(h.logs.slice(before)).toEqual([])
@@ -258,7 +265,7 @@ describe('an emptied store', () => {
   })
 
   it('a store that could not be listed at startup and then lists nothing warns STORE_EMPTY and names unfound instances', async () => {
-    const { h } = await start(async (a) => void (a.listFault = 'unreachable'), 'serve-defaults')
+    const { h } = await start(async (a) => void (a.listFault = 'unreachable'), 'background')
     h.chameleon.getInstance('alpha', { default: DEFAULT })
     expect(h.lines('INSTANCE_NOT_FOUND')).toEqual([])
     h.adapter.listFault = undefined
@@ -272,7 +279,7 @@ describe('an emptied store', () => {
   })
 
   it('logs INSTANCE_NOT_FOUND once per name, however often getInstance is called', async () => {
-    const { h } = await start(putBoth, 'fail-fast')
+    const { h } = await start(putBoth, 'create')
     for (let i = 0; i < 3; i++) h.chameleon.getInstance('paywal', { default: DEFAULT })
     await h.clock.advance(120_000)
     h.chameleon.getInstance('paywal', { default: DEFAULT })
@@ -281,47 +288,42 @@ describe('an emptied store', () => {
   })
 })
 
-describe('serve-defaults serves what it can', () => {
+describe('createInBackground serves what it can', () => {
   it('retries the unread document at each refresh and serves it once it is read', async () => {
-    const { h, exposures } = await start(ARRANGE['one unread'], 'serve-defaults')
+    const { h, exposures } = await start(ARRANGE['one unread'], 'background')
     await h.clock.advance(INTERVAL)
     expect(serving(h, exposures)).toEqual(['alpha'])
     h.adapter.readFaultFor = undefined
     await h.clock.advance(INTERVAL)
     expect(serving(h, exposures)).toEqual(['alpha', 'beta'])
     expect(h.refreshes).toEqual([{ changed: ['beta'], removed: [] }])
-    expect(h.starts).toHaveLength(1)
+    expect(h.ready).toHaveLength(1)
     await h.chameleon.close()
   })
 
-  it('serves what loaded when the first pass reaches its 5 second bound', async () => {
+  it('serves what loaded when the first pass reaches its deadline', async () => {
     const exposures: ExposureEvent[] = []
-    const h = await startHarness(
+    const h = await backgroundHarness(
       async (a) => {
         await putBoth(a)
         const read = a.read.bind(a)
         a.read = (key, options) =>
           key === 'beta.json' ? new Promise(() => undefined) : read(key, options)
       },
-      {
-        startup: 'serve-defaults',
-        onExposure: (event: ExposureEvent) => void exposures.push(event),
-      },
-      {},
-      () => 0.5,
-      async (clock) => {
-        await clock.advance(0) // the listing and the first read answer
-        await clock.advance(5_000)
-      },
+      { onExposure: (event: ExposureEvent) => void exposures.push(event) },
     )
+    await h.clock.advance(3 * INTERVAL - 1)
+    expect(h.chameleon.status().ready).toBe(false)
+    await h.clock.advance(1)
     expect(serving(h, exposures)).toEqual(['alpha'])
     expect(lines(h)).toEqual(['warn REFRESH_FAILED'])
-    expect(h.starts.map((s) => s.instances.map((i) => i.name))).toEqual([['alpha']])
+    expect(h.chameleon.status().ready).toBe(false)
+    expect(h.ready).toEqual([])
     await h.chameleon.close()
   })
 
   it('CONFIG_STALE speaks of the whole store when no instance is current', async () => {
-    const { h } = await start(async (a) => a.put('alpha', BROKEN), 'serve-defaults')
+    const { h } = await start(async (a) => a.put('alpha', BROKEN), 'background')
     for (let pass = 1; pass < STALE_AFTER_REFRESHES; pass++) await h.clock.advance(INTERVAL)
     expect(h.lines('CONFIG_STALE')[0]?.fields.instances).toBeUndefined()
     // This server holds no copy of anything, so the line must not promise one.
@@ -339,7 +341,7 @@ describe('one read that never answers', () => {
     exposures: ExposureEvent[]
     release: () => Promise<void>
   }> {
-    const { h, exposures } = await start(putBoth, 'fail-fast')
+    const { h, exposures } = await start(putBoth, 'create')
     for (const name of NAMES) h.chameleon.getInstance(name, { default: DEFAULT })
     let open: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (open = resolve))
@@ -381,7 +383,7 @@ describe('one read that never answers', () => {
     const second = await start(async (a) => {
       await putBoth(a)
       await a.put('gamma', doc({ state: 'live' }))
-    }, 'fail-fast')
+    }, 'create')
     second.h.adapter.read = () => new Promise(() => undefined)
     await second.h.adapter.put('beta', doc({ state: 'live', name: 'next' }))
     second.h.adapter.remove('gamma')
@@ -414,7 +416,7 @@ function skip(a: ControlledAdapter, keys: readonly string[]): void {
 
 describe('a listing with no document but a skipped name', () => {
   it('keeps every copy when the skipped name is not one that is held', async () => {
-    const { h, exposures } = await start(putBoth, 'fail-fast')
+    const { h, exposures } = await start(putBoth, 'create')
     for (const name of NAMES) h.adapter.remove(name)
     skip(h.adapter, ['zzz.json'])
     await h.clock.advance(INTERVAL)
@@ -426,7 +428,7 @@ describe('a listing with no document but a skipped name', () => {
   it('drops the copy of a held name that is itself skipped', async () => {
     const { h, exposures } = await start(
       async (a) => a.put('alpha', doc({ state: 'live' })),
-      'fail-fast',
+      'create',
     )
     h.adapter.remove('alpha')
     skip(h.adapter, ['alpha.json'])
@@ -436,7 +438,7 @@ describe('a listing with no document but a skipped name', () => {
   })
 
   it('a skipped name is refused, never logged as INSTANCE_REMOVED', async () => {
-    const { h } = await start(putBoth, 'fail-fast')
+    const { h } = await start(putBoth, 'create')
     h.adapter.remove('beta')
     skip(h.adapter, ['beta.json'])
     await h.clock.advance(INTERVAL)

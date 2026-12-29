@@ -14,14 +14,14 @@ function reporter() {
     }
   const r = new Reporter({
     logger: { info: log('info'), warn: log('warn'), error: log('error') },
-    hooks: { onError: (info) => errors.push(info) },
+    publish: (info) => errors.push(info),
     clock,
   })
   return { r, clock, logged, errors }
 }
 
-describe('one line per code per instance per minute, shared by the logger and onError', () => {
-  it('writes the first line and drops repeats inside the minute, for logger and onError alike', () => {
+describe('one line per code per instance per minute, shared by the logger and the error event', () => {
+  it('writes the first line and drops repeats inside the minute, for logger and the error event alike', () => {
     const { r, clock, logged, errors } = reporter()
     const line = { code: 'INVALID_ID', instance: 'paywall', message: 'm' } as const
     for (let i = 0; i < 100; i++) r.emit(line)
@@ -48,7 +48,7 @@ describe('one line per code per instance per minute, shared by the logger and on
     expect(errors).toHaveLength(4)
   })
 
-  it('writes an info line to the logger only, never to onError, under the same limit', () => {
+  it('writes an info line to the logger only, never to the error event, under the same limit', () => {
     const { r, logged, errors } = reporter()
     expect(r.emit({ code: 'CONFIG_RECOVERED', message: 'm' })).toBe(true)
     expect(r.emit({ code: 'CONFIG_RECOVERED', message: 'm' })).toBe(false)
@@ -56,7 +56,7 @@ describe('one line per code per instance per minute, shared by the logger and on
     expect(errors).toEqual([])
   })
 
-  it('passes the same code and message to the logger and onError', () => {
+  it('passes the same code and message to the logger and the error event', () => {
     const { r, errors } = reporter()
     r.emit({ code: 'INVALID_ID', instance: 'a', message: 'the message' })
     expect(errors).toEqual([
@@ -64,7 +64,7 @@ describe('one line per code per instance per minute, shared by the logger and on
     ])
   })
 
-  it('limits a failure that repeats on every refresh: logger and onError see the same lines', async () => {
+  it('limits a failure that repeats on every refresh: logger and the error event see the same lines', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc()))
     await h.adapter.put('paywall', bytesOf('{"formatVersion":2,"experiments":[{"__proto__":1}]}'))
     for (let i = 0; i < 6; i++) await h.clock.advance(30_000)

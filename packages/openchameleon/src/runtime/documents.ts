@@ -23,6 +23,8 @@ export type Loaded =
       readonly problem: Pick<DocumentProblem, 'rule' | 'message' | 'path'>
       /** The document's size when its bytes were read; unknown when the adapter stopped early. */
       readonly sizeBytes?: number
+      /** The version of the bytes that were read; unknown when the adapter stopped early. */
+      readonly version?: string
     }
   | { readonly kind: 'failed'; readonly failure: StoreFailure; readonly cause?: unknown }
 
@@ -131,6 +133,7 @@ function interpret(result: ReadResult, limits: DocumentLimits): Fetched {
     return {
       kind: 'refused',
       problem: parsed.problem,
+      version: result.version,
       ...(parsed.problem.rule === 'size' ? { sizeBytes: result.bytes.byteLength } : {}),
     }
   }

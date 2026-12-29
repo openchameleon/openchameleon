@@ -4,7 +4,7 @@ import { doc, startHarness } from '../helpers/runtime-kit.js'
 const INTERVAL = 30_000
 
 describe('the alert events carry no prefix field (an adapter keeps its root to itself)', () => {
-  it('REFRESH_FAILED, CONFIG_STALE and CONFIG_RECOVERED: neither the log fields nor the onError payload have a prefix key', async () => {
+  it('REFRESH_FAILED, CONFIG_STALE and CONFIG_RECOVERED: neither the log fields nor the error event have a prefix key', async () => {
     const h = await startHarness(async (a) => a.put('paywall', doc({ state: 'live' })))
     h.adapter.listFault = 'unreachable'
     await h.clock.advance(11 * INTERVAL)

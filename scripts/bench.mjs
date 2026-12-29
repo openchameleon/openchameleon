@@ -160,8 +160,8 @@ async function measure() {
       list: (...args) => ((listed = performance.now()), storage.list(...args)),
     },
     refreshIntervalMs: 20,
-    onRefresh: () => void refreshes.push(performance.now() - listed),
   })
+  timed.on('refresh', () => void refreshes.push(performance.now() - listed))
   while (refreshes.length < 25) await sleep(20)
   await timed.close()
 

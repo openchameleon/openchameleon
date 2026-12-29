@@ -13,8 +13,8 @@ import type {
   CreateOptions,
   ErrorInfo,
   LogFields,
+  ReadyInfo,
   RefreshInfo,
-  StartInfo,
 } from '@/runtime/types.js'
 import {
   instanceKey,
@@ -29,7 +29,7 @@ const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolv
 export class FakeClock implements Clock {
   #now: number
   #next = 1
-  readonly #timers = new Map<number, { at: number; callback: () => void }>()
+  readonly #timers = new Map<number, { at: number; callback: () => void; hold: boolean }>()
 
   /** Far from any real date, so code that reads the real clock instead of this one shows. */
   constructor(start = Date.UTC(2001, 1, 3, 4, 5, 6)) {
@@ -40,9 +40,13 @@ export class FakeClock implements Clock {
     return this.#now
   }
 
-  setTimeout(callback: () => void, delayMs: number): unknown {
+  setTimeout(
+    callback: () => void,
+    delayMs: number,
+    options?: { readonly hold?: boolean },
+  ): unknown {
     const id = this.#next++
-    this.#timers.set(id, { at: this.#now + delayMs, callback })
+    this.#timers.set(id, { at: this.#now + delayMs, callback, hold: options?.hold === true })
     return id
   }
 
@@ -55,10 +59,14 @@ export class FakeClock implements Clock {
     return this.#timers.size
   }
 
-  /** The delay of the one pending timer, from now. */
+  /** How many waiting timers keep a real process running. */
+  get held(): number {
+    return [...this.#timers.values()].filter((timer) => timer.hold).length
+  }
+
+  /** The delay of the next pending timer, from now. */
   get nextDelay(): number {
-    const [only] = [...this.#timers.values()]
-    return (only as { at: number }).at - this.#now
+    return Math.min(...[...this.#timers.values()].map(({ at }) => at)) - this.#now
   }
 
   /** Move time forward, running each due timer in order and letting its work finish. */
@@ -231,9 +239,11 @@ export function translatedBytes(
 
 export interface Recorded {
   readonly logs: { level: 'info' | 'warn' | 'error'; message: string; fields: LogFields }[]
+  /** What the `error`, `refresh`, `change` and `ready` events handed their listener. */
   readonly errors: ErrorInfo[]
   readonly refreshes: RefreshInfo[]
-  readonly starts: StartInfo[]
+  readonly changes: RefreshInfo[]
+  readonly ready: ReadyInfo[]
 }
 
 export interface Harness extends Recorded {
@@ -245,44 +255,81 @@ export interface Harness extends Recorded {
   runtime: Runtime
 }
 
-/** Start a runtime on a controlled adapter, a fake clock and recording hooks. */
-export async function startHarness(
-  setup: (adapter: ControlledAdapter) => Promise<void> = async () => undefined,
-  options: { [K in keyof CreateOptions]?: CreateOptions[K] | undefined } = {},
-  flaws: MemoryAdapterFlaws = {},
-  random: () => number = () => 0.5,
-  /** Runs while `create` is waiting, so a test can move the clock past a bound. */
-  whileStarting?: (clock: FakeClock) => Promise<void>,
-): Promise<Harness> {
+type HarnessOptions = { [K in keyof CreateOptions]?: CreateOptions[K] | undefined }
+
+async function prepare(
+  setup: (adapter: ControlledAdapter) => Promise<void>,
+  options: HarnessOptions,
+  flaws: MemoryAdapterFlaws,
+  random: () => number,
+) {
   const adapter = controlledAdapter(flaws)
   await setup(adapter)
   const clock = new FakeClock()
-  const recorded: Recorded = { logs: [], errors: [], refreshes: [], starts: [] }
+  const recorded: Recorded = {
+    logs: [],
+    errors: [],
+    refreshes: [],
+    changes: [],
+    ready: [],
+  }
   const log =
     (level: 'info' | 'warn' | 'error') =>
     (message: string, fields: LogFields): void => {
       recorded.logs.push({ level, message, fields })
     }
-  const starting = Runtime.start(
-    {
-      storage: adapter,
-      onExposure: () => undefined,
-      logger: { info: log('info'), warn: log('warn'), error: log('error') },
-      onStart: (info) => recorded.starts.push(info),
-      onRefresh: (info) => recorded.refreshes.push(info),
-      onError: (info) => recorded.errors.push(info),
-      ...options,
-    } as CreateOptions,
-    { clock, random },
-  )
-  await whileStarting?.(clock)
-  const runtime = await starting
-  return {
+  const createOptions = {
+    storage: adapter,
+    onExposure: () => undefined,
+    logger: { info: log('info'), warn: log('warn'), error: log('error') },
+    ...options,
+  } as CreateOptions
+  const harness = (runtime: Runtime): Harness => ({
     ...recorded,
     adapter,
     clock,
     chameleon: runtime,
     runtime,
     lines: (code) => recorded.logs.filter((line) => line.fields.code === code),
+  })
+  const listen = (runtime: Runtime): void => {
+    runtime
+      .on('error', (info) => recorded.errors.push(info))
+      .on('refresh', (info) => recorded.refreshes.push(info))
+      .on('change', (info) => recorded.changes.push(info))
+      .on('ready', (info) => recorded.ready.push(info))
   }
+  return { createOptions, deps: { clock, random }, clock, harness, listen }
+}
+
+/** `create` on a controlled adapter and a fake clock, with a listener added after the `await`. */
+export async function startHarness(
+  setup: (adapter: ControlledAdapter) => Promise<void> = async () => undefined,
+  options: HarnessOptions = {},
+  flaws: MemoryAdapterFlaws = {},
+  random: () => number = () => 0.5,
+  /** Runs while `create` is waiting, so a test can move the clock past a bound. */
+  whileStarting?: (clock: FakeClock) => Promise<void>,
+): Promise<Harness> {
+  const t = await prepare(setup, options, flaws, random)
+  const starting = Runtime.start(t.createOptions, t.deps)
+  await whileStarting?.(t.clock)
+  const runtime = await starting
+  t.listen(runtime)
+  await settle()
+  return t.harness(runtime)
+}
+
+/** `createInBackground`, listeners added at once, then the first pass given time to finish. */
+export async function backgroundHarness(
+  setup: (adapter: ControlledAdapter) => Promise<void> = async () => undefined,
+  options: HarnessOptions = {},
+  flaws: MemoryAdapterFlaws = {},
+  random: () => number = () => 0.5,
+): Promise<Harness> {
+  const t = await prepare(setup, options, flaws, random)
+  const runtime = Runtime.startInBackground(t.createOptions, t.deps)
+  t.listen(runtime)
+  await t.clock.advance(0)
+  return t.harness(runtime)
 }

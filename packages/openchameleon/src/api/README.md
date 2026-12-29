@@ -2,8 +2,9 @@
 
 The public facade of the `openchameleon` package: `OpenChameleon.create(options)`, which starts the
 runtime with the real clock and the real random source and resolves to a `Chameleon`
-(`getInstance`, `manage`, `getAllInstances`, `getActiveInstances`, `close`), and each instance has
-`getVariation` and the management calls. It also holds the static `OpenChameleon.manage(name,
+(`getInstance`, `manage`, `getAllInstances`, `getActiveInstances`, `status`, `waitUntilReady`, `on`,
+`off`, `close`), and `createInBackground(options)`, which returns the same object at once and loads
+behind it. Each instance has `getVariation` and the management calls. It also holds the static `OpenChameleon.manage(name,
 { storage })`, the management handle for code that serves nothing. Everything it does is in
 [`../runtime`](../runtime/README.md); this folder holds only the entry point so the runtime stays
 testable with a fake clock.
@@ -11,7 +12,8 @@ testable with a fake clock.
 Status: built; living.
 
 ```
- OpenChameleon.create(options)        ──► Runtime.start(options)           (real clock, Math.random)
+ OpenChameleon.create(options)             ──► Runtime.start(options)               (real clock, Math.random)
+ OpenChameleon.createInBackground(options) ──► Runtime.startInBackground(options)   (the same)
  OpenChameleon.manage(name, options)  ──► openManagement(name, options)    (reads <name>.json once;
                                                                             no listing, no timer, no warning)
 ```
@@ -23,11 +25,12 @@ Status: built; living.
 
 ## What it does
 
-- Importing the package does nothing; `create` does the work.
+- Importing the package does nothing; `create` and `createInBackground` do the work.
 - `create` rejects with `StartupError` when the store cannot be reached or read, or a stored document
-  is invalid; the codes and their causes are in the runtime README.
-- The public types (`CreateOptions`, `Chameleon`, `Instance`, `InstanceOptions`, `Logger`, the hooks'
-  argument types and the log codes) are defined in `runtime/types.ts` and exported from the package
+  is invalid; the codes and their causes are in the runtime README. `createInBackground` throws only for
+  invalid options and serves the default of whatever is not loaded yet.
+- The public types (`CreateOptions`, `Chameleon`, `Instance`, `InstanceOptions`, `Logger`, the events'
+  payload types and the log codes) are defined in `runtime/types.ts` and exported from the package
   entry.
 - `getVariation(id, { locale, force })` is on every instance; how it works is in the runtime README.
 - `onExposure` is called when a user is put in a variation and shown it, so the team can send it to

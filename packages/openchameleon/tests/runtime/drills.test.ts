@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { arm, bytesOf, doc, startHarness } from '../helpers/runtime-kit.js'
-import type { ControlledAdapter } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
 const SECRET = 'SECRET-PAYLOAD-9'
@@ -53,7 +52,7 @@ describe('failure drill: the store goes down', () => {
     await h.clock.advance(5 * INTERVAL)
     expect(h.lines('CONFIG_RECOVERED')).toHaveLength(1)
     expect(h.lines('REFRESH_FAILED')).toHaveLength(1)
-    // Only warn and error lines reach onError: two stale lines, one REFRESH_FAILED.
+    // Only warn and error lines reach the error event: two stale lines, one REFRESH_FAILED.
     expect(h.errors.map((e) => e.code)).toEqual(['REFRESH_FAILED', 'CONFIG_STALE', 'CONFIG_STALE'])
   })
 
@@ -122,7 +121,7 @@ describe('failure drill: a corrupt document', () => {
       expect.objectContaining({ code: 'DOCUMENT_REFUSED', level: 'error', instance: 'paywall' }),
     ])
     expect(JSON.stringify([h.logs, h.errors])).not.toContain(SECRET)
-    // The refresh itself read the store: onRefresh is called, nothing changed.
+    // The refresh itself read the store: refresh fires, nothing changed.
     expect(h.refreshes).toEqual([{ changed: [], removed: [] }])
   })
 
@@ -195,29 +194,29 @@ describe('failure drill: an oversize document', () => {
   })
 })
 
-describe('hooks cannot hurt the library', () => {
-  it('catches a throwing or rejecting onRefresh and onError and logs HOOK_FAILED without calling onError', async () => {
+describe('listeners cannot hurt the library', () => {
+  it('catches a throwing or rejecting listener and logs LISTENER_FAILED without an error event', async () => {
     const calls: string[] = []
-    const stored = async (a: ControlledAdapter): Promise<void> => a.put('paywall', doc())
-    const h = await startHarness(stored, {
-      onRefresh: () => {
+    const h = await startHarness((a) => a.put('paywall', doc()))
+    h.chameleon
+      .on('refresh', () => {
         throw new Error('nope')
-      },
-      onError: (info) => {
+      })
+      .on('error', (info) => {
         calls.push(info.code)
         return Promise.reject(new Error('nope'))
-      },
-    })
+      })
     h.adapter.listFault = 'unreachable'
     await h.clock.advance(INTERVAL)
     h.adapter.listFault = undefined
-    // HOOK_FAILED is rate limited too: one per minute, so the second hook's line waits for its turn.
-    await h.clock.advance(3 * INTERVAL)
-    const failed = h.lines('HOOK_FAILED')
-    expect(failed.map((l) => l.fields.hook).sort()).toEqual(['onError', 'onRefresh'])
-    expect(failed.find((l) => l.fields.hook === 'onError')?.fields.forCode).toBe('REFRESH_FAILED')
+    // LISTENER_FAILED is rate limited per event, so neither listener hides the other.
+    await h.clock.advance(INTERVAL)
+    const failed = h.lines('LISTENER_FAILED')
+    expect(failed.map((l) => l.fields.event).sort()).toEqual(['error', 'refresh'])
+    expect(failed.find((l) => l.fields.event === 'error')?.fields.forCode).toBe('REFRESH_FAILED')
     expect(calls).toEqual(['REFRESH_FAILED'])
-    expect(h.lines('HOOK_FAILED').every((l) => l.level === 'error')).toBe(true)
+    expect(h.errors.map((e) => e.code)).toEqual(['REFRESH_FAILED'])
+    expect(failed.every((l) => l.level === 'error')).toBe(true)
   })
 
   it('survives a logger that throws', async () => {

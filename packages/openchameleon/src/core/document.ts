@@ -137,7 +137,11 @@ function isInstant(value: unknown): value is string {
 
 /** Thrown inside the checks and caught at their entry; never leaves this file. */
 class Refusal {
-  constructor(readonly problem: DocumentProblem) {}
+  readonly problem: DocumentProblem
+
+  constructor(problem: DocumentProblem) {
+    this.problem = problem
+  }
 }
 
 function refuse(rule: DocumentRule, path: string, message: string, writeMessage?: string): never {

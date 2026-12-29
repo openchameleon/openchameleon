@@ -87,7 +87,7 @@ What the person running the library sees for each:
 | `tooLarge`     | `StartupError INVALID_DOCUMENT`                                                   | log `DOCUMENT_REFUSED`, the last good copy serves | `ValidationError DOCUMENT_TOO_LARGE`, on a read or a write |
 | `conflict`     | does not happen (no write)                                                        | does not happen                                   | `ConflictError CONFLICT`: read again and retry             |
 
-`create` with `startup: 'serve-defaults'` resolves instead of rejecting. The CLI turns a `StartupError` or
+`createInBackground` serves defaults instead of rejecting. The CLI turns a `StartupError` or
 `StorageError` into exit code 4 and a `CONFLICT` into 2.
 
 ## Worked example

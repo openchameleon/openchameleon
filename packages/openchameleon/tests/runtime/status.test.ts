@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { serializeDocument } from '@/core/document.js'
 import { control, slideshow } from '../helpers/management-kit.js'
-import { arm, bytesOf, doc, FakeClock, startHarness } from '../helpers/runtime-kit.js'
+import {
+  arm,
+  bytesOf,
+  doc,
+  backgroundHarness,
+  FakeClock,
+  startHarness,
+} from '../helpers/runtime-kit.js'
 import type { Harness } from '../helpers/runtime-kit.js'
 
 const INTERVAL = 30_000
-const SERVE_DEFAULTS = { startup: 'serve-defaults' } as const
 /** The fake clock's starting time, so every time asserted here comes from it. */
 const START = new FakeClock().now()
 const at = (ms: number): string => new Date(START + ms).toISOString()
@@ -30,10 +36,10 @@ const both = [held('onboarding', other), held('paywall')]
 
 describe('status before the first listing answers', () => {
   it('is not ready, has no refresh time and lists nothing, though this process has written', async () => {
-    const h = await startHarness(async (a) => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', first)
       a.listFault = 'unreachable'
-    }, SERVE_DEFAULTS)
+    })
     const nothing = { ready: false, lastGoodRefreshAt: null, instances: [] }
     expect(h.chameleon.status()).toEqual(nothing)
     await h.chameleon
@@ -52,7 +58,7 @@ describe('status after a good start and good refreshes', () => {
   it('lists every document alphabetically with the hash of its bytes, timed by the start of the pass', async () => {
     const h = await two()
     expect(h.chameleon.status()).toEqual({ ready: true, lastGoodRefreshAt: at(0), instances: both })
-    expect(h.starts[0]?.instances).toEqual(both)
+    expect(h.ready[0]?.instances).toEqual(both)
     await h.clock.advance(2 * INTERVAL)
     expect(h.chameleon.status().lastGoodRefreshAt).toBe(at(2 * INTERVAL))
   })
@@ -121,10 +127,10 @@ describe('ready says that the server has been of use', () => {
   }
 
   it('is false when the store lists documents and every read is denied', async () => {
-    const h = await startHarness(async (a) => {
+    const h = await backgroundHarness(async (a) => {
       await PAIR(a)
       a.readFault = 'accessDenied'
-    }, SERVE_DEFAULTS)
+    })
     expect(h.chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
     h.adapter.readFault = undefined
     await h.clock.advance(INTERVAL)
@@ -132,10 +138,10 @@ describe('ready says that the server has been of use', () => {
   })
 
   it('is false when every document is refused', async () => {
-    const h = await startHarness(async (a) => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', bytesOf('nonsense'))
       await a.put('onboarding', bytesOf('nonsense'))
-    }, SERVE_DEFAULTS)
+    })
     expect(h.chameleon.status()).toEqual({ ready: false, lastGoodRefreshAt: null, instances: [] })
   })
 
@@ -162,10 +168,10 @@ describe('ready says that the server has been of use', () => {
   })
 
   it('is false at a start whose only listed name is a link or a folder', async () => {
-    const h = await startHarness(async (a) => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', first)
       skipping({ adapter: a }, 'paywall')
-    }, SERVE_DEFAULTS)
+    })
     expect(h.chameleon.status()).toMatchObject({ ready: false, instances: [] })
   })
 
@@ -178,14 +184,17 @@ describe('ready says that the server has been of use', () => {
     expect(h.chameleon.status()).toMatchObject({ ready: true, instances: both })
   })
 
-  it('comes with a refresh, not with a write made by this process', async () => {
-    const h = await startHarness(async (a) => {
+  it('comes with a refresh that loads everything, not with a write made by this process', async () => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', bytesOf('nonsense'))
-    }, SERVE_DEFAULTS)
+    })
     await h.chameleon
       .manage('checkout')
       .createExperiment({ name: 'c' }, control, [slideshow], [50, 50])
     expect(h.chameleon.status().ready).toBe(false)
+    await h.clock.advance(INTERVAL)
+    expect(h.chameleon.status().ready).toBe(false)
+    await h.adapter.put('paywall', first)
     await h.clock.advance(INTERVAL)
     expect(h.chameleon.status().ready).toBe(true)
   })
@@ -193,10 +202,10 @@ describe('ready says that the server has been of use', () => {
 
 describe('ready and a write made while the first listing is read', () => {
   it('stays false when no listed document could be loaded', async () => {
-    const h = await startHarness(async (a) => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', bytesOf('nonsense'))
       a.listFault = 'unreachable'
-    }, SERVE_DEFAULTS)
+    })
     h.adapter.listFault = undefined
     let release: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (release = resolve))
@@ -221,26 +230,26 @@ describe('ready and a write made while the first listing is read', () => {
 })
 
 describe('status never makes the data look fresher than it is', () => {
-  it('a start that could not read a document is ready, has no refresh time and leaves it out', async () => {
-    const h = await startHarness(async (a) => {
+  it('a start that could not read a document is not ready, has no refresh time and leaves it out', async () => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', first)
       await a.put('onboarding', other)
       a.readFaultFor = { name: 'onboarding', fault: 'unreachable' }
-    }, SERVE_DEFAULTS)
+    })
     expect(h.chameleon.status()).toEqual({
-      ready: true,
+      ready: false,
       lastGoodRefreshAt: null,
       instances: [held('paywall')],
     })
   })
 
-  it('a start that refused a document is ready, has no refresh time and leaves it out', async () => {
-    const h = await startHarness(async (a) => {
+  it('a start that refused a document is not ready, has no refresh time and leaves it out', async () => {
+    const h = await backgroundHarness(async (a) => {
       await a.put('paywall', first)
       await a.put('onboarding', bytesOf('nonsense'))
-    }, SERVE_DEFAULTS)
+    })
     expect(h.chameleon.status()).toEqual({
-      ready: true,
+      ready: false,
       lastGoodRefreshAt: null,
       instances: [held('paywall')],
     })
