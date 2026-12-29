@@ -22,7 +22,7 @@
 ## Table of contents
 
 - [The one-day move](#the-one-day-move): [before](#before-the-day), [the day](#the-day),
-  [rolling back](#rolling-back), [old names](#keep-the-old-names-in-events-and-comparisons),
+  [rolling back](#rolling-back), [an emergency stop](#stopping-an-experiment-during-the-freeze), [old names](#keep-the-old-names-in-events-and-comparisons),
   [what can go wrong](#what-can-go-wrong)
 - [What changes at a glance](#what-changes-at-a-glance)
 - [1. Install and setup](#1-install-and-setup)
@@ -73,7 +73,9 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
    ([section 1](#1-install-and-setup), [section 13](#13-operations)), and `openchameleon.config.json` for the command
    ([configuration](../packages/cli/README.md#configuration)). **Choose the day's prefix now**, such as `live-2026-01-15/`: give both roles that prefix and a spare
    one for a second attempt, and the management role the rehearsal's too, and write the day's prefix in the config file; `--prefix` overrides it for the rehearsal. Keep the old bucket, its
-   permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them.
+   permissions and the `CHAMELEON_*` variables until after step 7: the previous release needs them. **If production runs a Node.js
+   older than 22, upgrade it first, in a release of its own,** so that the day changes one thing. List everything else that
+   reads or writes the old bucket (workers, scheduled jobs, admin tools, other repositories): what is left behind stops seeing edits after step 7.
 2. **Port the code** on a branch and do not deploy it: install and startup
    ([sections 1](#1-install-and-setup) and [2](#2-handles-created-at-module-load-in-commonjs)), each instance's
    default ([sections 1](#1-install-and-setup) and [6](#6-defaults-computed-per-request)), result fields
@@ -114,6 +116,11 @@ and split ([section 12](#12-keeping-users-in-their-arm)).
    }
    fs.appendFileSync('old-answers-paywall.jsonl', `${JSON.stringify(answer)}\n`)
    ```
+
+   **If you may not store real ids,** or your containers have no disk to keep, use made-up ones: ask the old library, in the old release's
+   environment, for a few thousand random texts of the same form, and save those answers. The arm depends only on the text, so this proves the same
+   thing, and `--check-ids` takes the same made-up ids. Then check separately, as counts only, which types of id and which locales
+   really arrive.
 
 6. **Rehearse** steps 2 and 3 with a throwaway prefix, such as `rehearsal-2026-01-08/`, and its own map name,
    `--map rehearsal`: the map file never overwrites, and the release must not ship the rehearsal's (for step 3 of the rehearsal,
@@ -268,8 +275,8 @@ Imported experiments of one instance share a seed until they end.
 
 ### Rolling back
 
-While edits are frozen, redeploy the previous release. The import only read the old bucket, so the previous
-release finds it as it was, and users with text ids keep their arms. Exposures your analytics received from the new release
+While edits are frozen, redeploy the previous release. The import only read the old bucket (the old library itself saves its index
+files there whenever a server starts, with the same experiments in them), so the previous release finds its experiments as they were, and users with text ids keep their arms. Exposures your analytics received from the new release
 stay. If you wrote new names into your own data ([section 5](#5-ids-stored-outside-the-library)), the old release
 needs the old ones again.
 
@@ -281,6 +288,19 @@ Nothing carries a change from the new store back to the old bucket. If someone c
 | an imported one was activated | the old library does not run it                             | activate it                                                     |
 | a new experiment was started  | the old library does not know it                            | create it again; it draws users afresh, so do not pool the data |
 | payloads or splits changed    | users see the old ones, and a changed split moves them back | make the same change                                            |
+
+### Stopping an experiment during the freeze
+
+An emergency does not wait for step 7. Stop the experiment in **both** stores, whichever library is serving, so that a rollback keeps it stopped too:
+
+1. In the old library, as you do today.
+2. In the new store, if the import has run: `npx openchameleon deactivate <instance> <experiment> --env production`, with the experiment's
+   new name from the map (and `--yes` where nobody can answer the question).
+3. Add `--skip '<old instance>/<old name-id>'` to every later import that checks for `0 experiments`. Without it the run exits 1 and lists the experiment as
+   left out.
+
+After step 1 alone the import stops with `ANOTHER_EXPERIMENT_LIVE` and writes nothing, which is right. Do not start the experiment again before
+the unfreeze: its history is then no longer the imported one, and later imports say `EXPERIMENT_EXISTS`.
 
 ### Keep the old names in events and comparisons
 
@@ -351,7 +371,8 @@ export function withOldNames(event: ExposureEvent) {
   const old = oldNames(event.instance, event.experiment, event.variation)
   return {
     ...event,
-    userId: event.unitId, // the field your analytics counts users by
+    // The id getVariation got. If your reports count users by another one, send that (section 11).
+    userId: event.unitId,
     instance: old.instance,
     experiment: old.experiment_name,
     experimentId: old.experiment_id,
@@ -371,7 +392,7 @@ export function withOldNames(event: ExposureEvent) {
 So `onExposure: (event) => analytics.track('exposure', withOldNames(event))`, and a comparison such as
 `r.variation_name === 'Big Button'` becomes
 `v.variation !== null && oldNames(paywall.name, v.experiment, v.variation).variation_name === 'Big Button'`.
-The old ids are text in the map: convert them if your analytics holds numbers.
+The old ids are text in the map: convert them if your analytics or your tables hold numbers.
 
 An experiment created after the move, one with `continueFrom` included, reports its new names, and its name as its id. Change the comparisons and
 any numeric id column before you create the first one. The mapping can go when the last imported experiment has ended.
@@ -384,6 +405,7 @@ any numeric id column before you create the first one. The mapping can go when t
 | the import exits 1 with a `WARNING` about the folder | with `--from-dir`, an experiment folder that no index lists, or a symbolic link, was not read; the rest is written                      | do what the `do:` line says, or `--skip` its path                       |
 | the import exits 1 and lists blockers                | a live experiment cannot be carried exactly; nothing was written                                                                        | do what each `do:` line says; you are still on the old library          |
 | `EXPERIMENT_EXISTS` or `ANOTHER_EXPERIMENT_LIVE`     | the prefix holds an earlier run                                                                                                         | take a new prefix                                                       |
+| the import exits 1 with `NO_DEFAULT`                 | `defaults.json` has no row for an instance, often one that no code asks for any more                                                    | add a row, such as its control payload, or `--skip` the instance        |
 | an instance is missing from `openchameleon list`     | the old store no longer lists it, it has no default, or it never had an experiment                                                      | find its files or its default, then run again before deploying          |
 | step 3 prints an arm that differs                    | numeric ids, a wrong prefix, an edit since you saved the answers, a `--skip`, or your `validate` refusing a payload (`INVALID_PAYLOAD`) | do not deploy until you know which                                      |
 | everyone gets the default after the deploy           | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
@@ -574,6 +596,8 @@ main().catch((error) => {
 ```
 
 Do not leave the wait out: a request that comes earlier gets the default, as with the old library, and the log says `NOT_READY`.
+With the store down this start fails after `timeoutMs`, not at once, so give a new container longer than that before your platform gives up on it (on Amazon ECS, the
+health check grace period).
 
 **Bootstrap: create once at startup, hand out the instance.** Start the library in your entry point, before the
 server listens, and let the rest of the code ask for the instance:
@@ -929,7 +953,7 @@ stored twice.
 | `id`                                                                                                                                          | gone: the name is the id                                                                                                                                                                                                |
 | `control`, `variations[]`: `{ name, id, data, url }`                                                                                          | `control`, `variations[]`: `{ name, data, locales }`; `url` is gone (payloads are stored once, inside the instance's document)                                                                                          |
 | `variationsMap`                                                                                                                               | gone: derived on demand; find an arm by name                                                                                                                                                                            |
-| `splits` (percentages; `[]` or invalid meant equal)                                                                                           | `splits` (whole-number percentages, control first, always valid and explicit)                                                                                                                                           |
+| `splits` (percentages; `[]` or invalid meant equal)                                                                                           | `splits` (percentages, control first, always valid and explicit; whole numbers, but an imported 50/50 reads 50.01 and 49.99)                                                                                            |
 | `translationsMap`, `translatedVariationsMap`                                                                                                  | each arm's `locales`: locale tag to overlay, in the payload's own shape ([section 9](#9-translations))                                                                                                                  |
 | `createdAt` (milliseconds since the epoch)                                                                                                    | `createdAt`, an ISO 8601 UTC string with milliseconds, computed from the history                                                                                                                                        |
 | `activatedAt` (milliseconds, last activation)                                                                                                 | `activatedAt` (ISO string, last activation; a swap that made it live counts), or `null`                                                                                                                                 |
@@ -951,6 +975,9 @@ was never recorded.
 If the consumers of the old shape cannot change yet, serve it from the new state with a function of your own, using
 the table. One trap: a `swap` entry in an experiment's history either made it live or stopped it, depending on whether
 it was live before it.
+
+Read with `readExperiments()` on a page that must show the latest state: it asks the store. `getAllExperiments()` and the other listings answer from memory, as of
+the last refresh.
 
 New things an admin screen can show that the old one could not: the history with who did what
 (`operator` is recorded as given and not verified), the revision a user was served (it is on every exposure), and
@@ -1056,19 +1083,21 @@ import { s3 } from '@openchameleon/s3'
 declare const analytics: { track(event: string, properties: object): void }
 declare function handle(): void
 
-const request = new AsyncLocalStorage<{ analyticsAllowed: boolean }>()
+const request = new AsyncLocalStorage<{ analyticsAllowed: boolean; userKey: string }>()
 
 export const chameleon = await OpenChameleon.create({
   storage: s3({ bucket: 'example-experiments', prefix: 'prod/' }),
   onExposure: (event) => {
     // The old rule: record only when the request allowed it.
-    if (request.getStore()?.analyticsAllowed === false) return
-    analytics.track('exposure', event) // during the move: withOldNames(event)
+    // No request around the call, as in a worker, is not a yes.
+    if (request.getStore()?.analyticsAllowed !== true) return
+    // userKey: only if your reports count users by another id than the one getVariation gets.
+    analytics.track('exposure', { ...event, userId: request.getStore()?.userKey }) // during the move: ...withOldNames(event)
   },
 })
 
 // In the request middleware, around the code that calls getVariation:
-request.run({ analyticsAllowed: true }, () => handle())
+request.run({ analyticsAllowed: true, userKey: '42' }, () => handle())
 ```
 
 Call `getVariation` where the result is used, not early for every request: an exposure is recorded each time it
@@ -1268,4 +1297,7 @@ with `aws-chameleon` 2.0.4 itself as the old side and folders in place of both b
 The commands of the day were also run once **over S3**, against a MinIO server: `init`, the dry run,
 the import, `list` and the first `import` again. Of 4,000 saved answers of the old library none was in another arm, the old bucket was unchanged, and
 a change made with the command line reached a running library within its one-second refresh interval.
+On 2026-12-28 somebody who knew only this guide and [start and deploy](start-and-deploy.md) moved a second made-up application, CommonJS with a worker and admin pages, to the published
+0.3.0, against a local stand-in for S3: 3,000 saved answers of the old library, no difference in arm or payload; the server ended with an error when the store was
+down or a document was broken; and [an emergency stop](#stopping-an-experiment-during-the-freeze) was tried with each command shown.
 **Not run:** AWS S3 itself, and its permissions.
