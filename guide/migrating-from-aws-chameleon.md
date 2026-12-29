@@ -1297,7 +1297,7 @@ with `aws-chameleon` 2.0.4 itself as the old side and folders in place of both b
 The commands of the day were also run once **over S3**, against a MinIO server: `init`, the dry run,
 the import, `list` and the first `import` again. Of 4,000 saved answers of the old library none was in another arm, the old bucket was unchanged, and
 a change made with the command line reached a running library within its one-second refresh interval.
-On 2026-12-28 somebody who knew only this guide and [start and deploy](start-and-deploy.md) moved a second made-up application, CommonJS with a worker and admin pages, to the published
-0.3.0, against a local stand-in for S3: 3,000 saved answers of the old library, no difference in arm or payload; the server ended with an error when the store was
-down or a document was broken; and [an emergency stop](#stopping-an-experiment-during-the-freeze) was tried with each command shown.
+On 2026-12-28 a first-time reader of this guide moved a second made-up application, CommonJS with a worker and admin pages, to the published 0.3.0, against a
+local stand-in for S3: 3,000 saved answers of the old library, no difference in arm or payload. The server ended with an error when the store was down or a document
+was broken, and [an emergency stop](#stopping-an-experiment-during-the-freeze) was tried in both orders.
 **Not run:** AWS S3 itself, and its permissions.
