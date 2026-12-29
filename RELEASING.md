@@ -53,7 +53,8 @@ the tag goes on the commit that pull request makes on `main`.
 4. **Open the pull request, wait for green, and squash-merge it.**
 5. **Tag the merge commit by SHA and push the tag**, once its CI run on `main` is green. A SHA, so that a pull request
    which lands after it cannot take the tag instead: `gh pr view <number> --json mergeCommit -q .mergeCommit.oid` prints
-   it, then `git fetch origin && git tag v<version> <sha> && git push origin v<version>`.
+   it, then `git fetch origin && git tag v<version> <sha> && git push origin v<version>`. Pull `main` and run `pnpm install` first in the
+   checkout you push from: the pre-push hook runs the whole gate there, and pnpm refuses to run on an install from before the version bump.
 6. **Wait for `verify`, then approve `release`.** The first job checks the tag against the tree, re-runs the gate and the
    audit, packs the three tarballs and leak-scans them. It needs no approval. The `publish` job then waits on the `release`
    environment: open the run, choose _Review deployments_, and approve `release`. What you approve is a build that has
