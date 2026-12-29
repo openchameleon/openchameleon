@@ -352,8 +352,8 @@ Example: `python3 scripts/checks/leaks.py ./release` over the three tarballs pri
 
 An example that does not compile is worse than none. The check takes every fenced `ts`, `tsx`,
 `mts`, `cts` or `typescript` block from the documents listed at the top of the script (today the
-root `README.md`, each `packages/<pkg>/README.md`, and the six entries of `EXTRA_DOCS`:
-`guide/usage.md`, `guide/start-and-deploy.md`, `guide/trustworthy-results.md`, `guide/migrating-from-aws-chameleon.md`, `packages/openchameleon/src/storage/README.md` and
+root `README.md`, each `packages/<pkg>/README.md`, and the seven entries of `EXTRA_DOCS`:
+`guide/usage.md`, `guide/start-and-deploy.md`, `guide/send-exposures.md`, `guide/trustworthy-results.md`, `guide/migrating-from-aws-chameleon.md`, `packages/openchameleon/src/storage/README.md` and
 `packages/s3/src/README.md`) and type-checks each as a consumer would. The other `src/**` READMEs are outside its list. The storage
 README's `ts` blocks are type-checked here, and its two adapter sketches are also run against the
 conformance suite by a vitest test (`packages/openchameleon/tests/storage/readme-sketches.test.ts`),

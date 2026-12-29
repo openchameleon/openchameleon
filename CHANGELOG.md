@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- A guide to [sending exposures](https://github.com/openchameleon/openchameleon/blob/main/guide/send-exposures.md): code to copy that sends them in batches, tries again, says what it dropped and finishes at shutdown, for an HTTP address and for a table. The tests run it from the page.
+
 ## [0.3.0] — 2026-12-28
 
 ### Changed

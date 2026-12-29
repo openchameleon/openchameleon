@@ -70,9 +70,9 @@ experiment's seed and stored split. It is a breaking release: see the changelog.
 
 After 0.3.0, in the order the work is expected to come:
 
-- **Reference sinks for `onExposure`** (planned). The library calls `onExposure` when a user is put in a variation and shown it, so
-  the team can send it to its analytics, and sends nothing itself. Reference sinks would be small, tested examples of
-  sending exposures to common destinations, so a team does not write the same adapter again.
+- **Examples for `onExposure`** (built on `main`). The library calls `onExposure` when a user is put in a variation and shown it, so
+  the team can send it to its analytics, and sends nothing itself. [Send exposures](guide/send-exposures.md) holds small, tested
+  examples to copy: a sender with batches and retries, an HTTP address and a table. One becomes a package when two teams ask for the same code.
 - **An analysis package** (later, separate from the library). The library records who was put in which variation and never owns
   results. A separate package would read the exposures and compute them; it is not started, and the library stays free of it.
 

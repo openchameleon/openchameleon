@@ -279,6 +279,8 @@ process.once('SIGTERM', () => {
     await chameleon.close()
     process.exit(0)
   })
+  // A client that keeps its connection busy, or a stream, would hold the server open for ever.
+  setTimeout(() => server.closeAllConnections(), 10_000).unref()
 })
 ```
 

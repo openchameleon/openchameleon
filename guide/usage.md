@@ -394,35 +394,11 @@ What to know about it:
   exposure share an `exposureKey`.
 - It runs inside the request, so it must only hand the event over and do no slow or blocking work. The
   request does not wait for a promise it returns, but an `async` function runs up to its first `await`
-  inside the request. Queue the event and send it elsewhere:
+  inside the request. So put the event in a list and send it from there.
 
-```ts
-import { OpenChameleon, type ExposureEvent } from 'openchameleon'
-import { s3 } from '@openchameleon/s3'
-
-declare const analytics: { sendBatch(events: readonly ExposureEvent[]): Promise<void> }
-
-const queue: ExposureEvent[] = []
-const MAX_QUEUED = 10_000 // bound it: a slow analytics service must not fill the memory
-
-setInterval(() => {
-  const batch = queue.splice(0, 500)
-  if (batch.length > 0) {
-    analytics.sendBatch(batch).catch(() => console.warn('exposures were not sent'))
-  }
-}, 1_000).unref()
-
-export const chameleon = await OpenChameleon.create({
-  storage: s3({ bucket: 'acme-experiments', prefix: 'prod/', region: 'eu-west-1' }),
-  onExposure: (event) => {
-    if (queue.length < MAX_QUEUED) queue.push(event)
-  },
-})
-```
-
-This sketch sends at most 500 events a second. Above that the queue fills and new events are dropped with no
-line, as is whatever is queued at shutdown; a batch that fails is dropped with one warning. Use your analytics
-client's own queue if it has one.
+**[Send exposures](send-exposures.md)** has that code, ready to copy and run by this repository's tests: a sender that works in batches, tries again,
+says what it dropped and finishes at shutdown; how to send to an HTTP address; and a table that drops repeats by itself. If your analytics client has a
+queue of its own, the example above is all you need.
 
 The event fields are `schemaVersion`, `instance`, `experiment`, `variation`, `unit`, `unitId`,
 `revision`, `configVersion`, `algorithmVersion`, `timestamp` and `exposureKey`; the S3 and package
@@ -727,8 +703,8 @@ with a send that then fails, is never sent again. Marked after, the next request
 two requests that arrive while the first send is under way both send, which counting unique users absorbs.
 The request does not wait for the returned promise.
 
-`send` must resolve only when the analytics service has the event. If you queue events, as
-[step 6](#6-send-exposures-to-your-analytics) advises, mark the keys of a batch after its `sendBatch` resolves: an event whose key is marked
+`send` must resolve only when the analytics service has the event. If you queue events, as in
+[Send exposures](send-exposures.md), mark the keys of a batch after its `send` resolves: an event whose key is marked
 when it is queued is lost if the batch fails. Each send in progress is held in memory, so limit how many run at once. To tell users of a fixed payload from the others, put
 `event.revision` in the key too.
 
