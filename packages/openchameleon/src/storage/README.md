@@ -381,8 +381,10 @@ A lock whose file is older than 10 seconds was left by a writer that crashed, so
 instead of blocking writes for ever. Every writer that arrives after the crash judges the same stale lock, so only one
 of them may break it: a plain remove would let the second one remove the fresh lock of the first, and two writers would
 be inside. A writer therefore first **claims** that very lock, by an exclusive create of
-`.<key>.lock.stale-<device>-<inode>-<modified>.0`, and then looks at the lock's path again. A lock that is gone never comes
-back, so a claim that comes too late finds another lock, or none, and touches nothing.
+`.<key>.lock.stale-<time the lock was made>.0`, and then looks at the lock's path again. A lock that is gone never comes
+back, so a claim that comes too late finds another lock, or none, and touches nothing. The time alone names the lock: a newer
+one differs by about 10 seconds or more, while some Node versions on Windows report another device number for the same path, which
+would split the claim.
 
 ```
  B judged stale lock S            A                                 B, continuing
@@ -399,10 +401,14 @@ back, so a claim that comes too late finds another lock, or none, and touches no
 - The claim is there and young: another writer is breaking the lock, and this write answers `conflict`.
 - The claim is 10 seconds old: that writer died while breaking the lock. The claim is not removed, which would be the same
   race again; the next number (`.1`) is claimed instead. The next write to the same key sweeps old claims, as it does temporary files.
-- Measured with a crashed lock and six processes arriving within 15 ms: exactly one got in, in each of 1,169 rounds.
+- The age counts in both directions: a lock or a claim dated 10 seconds or more ahead, which a clock that was set back leaves
+  behind, is a leftover too. It would hold writers up until the clock has caught up.
+- Measured with a crashed lock and six processes arriving together: exactly one got in, in each of 2,029 rounds, and in each of
+  3,191 rounds with half of the processes seeing another device number.
 
 What it counts on, as the lock itself does: a writer does not stop for 10 seconds in the middle of a write and then go on, as
-a suspended laptop or a paused process would. Such a writer is taken for dead, and both it and the next one can write.
+a suspended laptop or a paused process would, and the clock does not jump that far during a write. Such a writer is taken for
+dead: both it and the next one can write, and when it goes on it removes the lock it finds, which may be somebody else's.
 
 A writer killed mid-write (SIGKILL, power loss) cannot run its cleanup, so its temporary file stays.
 Listings ignore it, and the next write to the same key removes it once it is older than 10 seconds.

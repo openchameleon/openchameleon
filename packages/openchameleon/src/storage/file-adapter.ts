@@ -223,6 +223,14 @@ async function createLock(lockPath: string): Promise<boolean> {
 }
 
 /**
+ * How long ago a file was made. Counted in both directions: once a clock was set back, a file looks
+ * newer than now, and a writer's leftovers must not hold others up until the clock has caught up.
+ */
+function ageMs({ mtimeMs }: Stats): number {
+  return Math.abs(Date.now() - mtimeMs)
+}
+
+/**
  * Take the lock: a lock that exists and is younger than the stale limit means another writer is
  * mid-write (`false`); an older one is broken, which is `breakStaleLock`'s job.
  */
@@ -235,13 +243,8 @@ async function acquireLock(lockPath: string): Promise<boolean> {
     if (errorCode(error) !== 'ENOENT') throw error
     return createLock(lockPath)
   }
-  if (Date.now() - judged.mtimeMs < STALE_LOCK_MS) return false
+  if (ageMs(judged) < STALE_LOCK_MS) return false
   return breakStaleLock(lockPath, judged)
-}
-
-/** Whether two looks at a lock's path saw the same lock. */
-function sameLock(a: Stats, b: Stats): boolean {
-  return a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs
 }
 
 /**
@@ -250,9 +253,13 @@ function sameLock(a: Stats, b: Stats): boolean {
  *
  * Every writer that comes after a crash judges the same stale lock S. Removing whatever is at the
  * path would let two in: the first removes S and makes its own lock F, the second removes F. So a
- * writer first claims S, by an exclusive create of a file whose name is S's identity (device, inode
- * and modification time), and then looks at the path again. S cannot come back once it is gone, so
- * a claim made too late finds another lock, or none, and leaves it alone.
+ * writer first claims S, by an exclusive create of a file whose name holds the time S was made, and
+ * then looks at the path again. S cannot come back once it is gone, so a claim made too late finds
+ * another lock, or none, and leaves it alone.
+ *
+ * The time alone names S: a lock made later differs by about the stale limit or more. A device or
+ * inode number would add nothing and could split the claim: some Node versions on Windows report
+ * another device for the same path, and a file system may use a freed inode again.
  *
  *   B stats S ....... A claims S, sees S, removes it, creates F, drops the claim
  *   B claims S -> looks again: F, not S -> busy                     F was never touched
@@ -261,16 +268,16 @@ function sameLock(a: Stats, b: Stats): boolean {
  * removed here, which would be the same race again: the next number is claimed. Once S is gone the
  * claims on it mean nothing, and the next write sweeps them.
  *
- * Like the lock itself, this counts on no writer pausing for the stale limit and then going on.
+ * Like the lock itself, this counts on no writer pausing for the stale limit and then going on, and
+ * on the clock not jumping that far during a write.
  */
 async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean> {
-  const name = `.${basename(lockPath)}${STALE_MARK}${judged.dev}-${judged.ino}-${judged.mtimeMs}`
+  const name = `.${basename(lockPath)}${STALE_MARK}${judged.mtimeMs}`
   const beside = (suffix: number | string): string => join(dirname(lockPath), `${name}.${suffix}`)
   let claim = 0
   while (!(await createLock(beside(claim)))) {
     try {
-      const claimed = await stat(beside(claim))
-      if (Date.now() - claimed.mtimeMs < STALE_LOCK_MS) return false
+      if (ageMs(await stat(beside(claim))) < STALE_LOCK_MS) return false
     } catch (error) {
       // The writer that held the claim is done with it: the lock is broken, and may be taken.
       if (errorCode(error) !== 'ENOENT') throw error
@@ -280,15 +287,16 @@ async function breakStaleLock(lockPath: string, judged: Stats): Promise<boolean>
   }
   try {
     try {
-      if (!sameLock(await stat(lockPath), judged)) return false
+      if ((await stat(lockPath)).mtimeMs !== judged.mtimeMs) return false
       const removed = beside(randomUUID())
       // Moved first: on Windows a removed name stays taken while another process has the file open.
       // Asked once: a refusal there means that somebody is at the lock.
       await fs.rename(lockPath, removed)
-      await removeQuietly(removed)
+      // The path is free now. A file that cannot be deleted yet is left to a later write's sweep.
+      await removeQuietly(removed).catch(() => undefined)
     } catch (error) {
       const refused = process.platform === 'win32' && REFUSED.has(errorCode(error) ?? '')
-      if (refused && Date.now() - judged.mtimeMs < STUCK_LOCK_MS) return false
+      if (refused && ageMs(judged) < STUCK_LOCK_MS) return false
       // Gone: its writer was slow, not dead, and has released it. The create decides.
       if (errorCode(error) !== 'ENOENT') throw error
     }
@@ -325,7 +333,7 @@ async function sweepStaleTemps(dir: string, key: string): Promise<void> {
     try {
       // Asked once each: waiting for every one of them could outlast the lock.
       const info = await fs.lstat(join(dir, name))
-      if (Date.now() - info.mtimeMs >= STALE_TEMP_MS) await fs.unlink(join(dir, name))
+      if (ageMs(info) >= STALE_TEMP_MS) await fs.unlink(join(dir, name))
     } catch {
       // Gone already, or not ours to remove: the sweep is best effort.
     }
