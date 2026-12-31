@@ -1485,7 +1485,7 @@ Figure: one send, from start to the last record (expected)
   { configVersion } next 1,000 people ──────────► refreshInstance(name, version)
                                                   peekVariation for each
                                                   queue: mail + exposure ────────► send ─► record the exposure
-                    next 1,000 …                  (idle for an hour:
+                    next 1,000 …                  (with instances, idle for an hour:
                                                    releaseInstance)
 ```
 

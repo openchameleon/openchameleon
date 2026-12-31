@@ -150,9 +150,10 @@ For servers that run today without the option, and need a few of many instances.
    live experiment and users.
 3. **Change the code.** Pass `instances` to `create()`. For names that come and go, call `refreshInstance` before the
    first use and `releaseInstance` after a time without use
-   ([one instance for each campaign](usage.md#one-instance-for-each-campaign)). Three things behave differently:
+   ([one instance for each campaign](usage.md#one-instance-for-each-campaign)). Four things behave differently:
    - A name you leave out gets the default and records nothing, also when its experiment is live.
    - A new instance in the store is no longer picked up by itself.
+   - A broken document that this server does not hold is no longer reported.
    - `getAllInstances()`, `getActiveInstances()`, `status()` and the listings of `chameleon.manage` speak only about the
      instances held. An admin page that lists everything needs the command line or `OpenChameleon.manage` per name.
 
@@ -162,19 +163,20 @@ For servers that run today without the option, and need a few of many instances.
 
 4. **Release to one server first** and leave it through a full cycle of your traffic, rare pages and jobs included:
 
-   | Look at                        | What it tells you                                                                                                          |
-   | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-   | `INSTANCE_NOT_LOADED` (warn)   | a name is used and not held: add it. Said when a default is served for it, once per instance, so a quiet path says nothing |
-   | `INSTANCE_NOT_FOUND` (info)    | a name has no document: expected before its first experiment, otherwise a typo                                             |
-   | `STORE_EMPTY` (warn)           | none of the names has a document: typos, or the wrong bucket or prefix. Never said for `instances: []`                     |
-   | `chameleon.status().instances` | what is held. Each `configVersion` equals that of a server that holds everything                                           |
-   | exposures, per instance        | they arrive as before                                                                                                      |
+   | Look at                        | What it tells you                                                                                                                                                                                                   |
+   | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `INSTANCE_NOT_LOADED` (warn)   | a name is used and not held: add it. Said when a default is served for it, once per instance, so a quiet path says nothing                                                                                          |
+   | `INSTANCE_NOT_FOUND` (info)    | a name has no document: expected before its first experiment, otherwise a typo                                                                                                                                      |
+   | `STORE_EMPTY` (warn)           | none of the names has a document: typos, or the wrong bucket or prefix. With `instances: []` it is not said at the start. Later, at level error: every document held is gone, and the last good copies keep serving |
+   | `chameleon.status().instances` | what is held. Each `configVersion` equals that of a server that holds everything                                                                                                                                    |
+   | exposures, per instance        | they arrive as before                                                                                                                                                                                               |
 
 5. **Release to the rest.** What `ready` and a health check mean now is in
    [start and deploy](start-and-deploy.md#when-a-server-holds-only-some-instances).
 
 **To go back,** release without the `instances` option and, in the same release, without every `releaseInstance` call:
-without the option it throws a `TypeError`. `refreshInstance` may stay. Nothing in the store changed.
+without the option it throws a `TypeError`. First run `npx openchameleon list`: without the option every document is
+read again, and one broken document that no server held makes `create()` reject. `refreshInstance` may stay. Nothing in the store changed.
 
 ## Limits
 

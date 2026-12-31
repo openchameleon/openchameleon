@@ -168,13 +168,15 @@ bucket, and 403 to one that may not
 ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)). The library needs the 404: the first
 experiment of a new instance, an import and a [named instance](#servers-that-hold-only-some-instances) all read a
 document that may not be there yet. AWS does not document how it counts a permission to list that has an `s3:prefix`
-condition, so ask your own bucket, once, with each role:
+condition, so ask your own bucket, once, with each role. The first command asks for a file that is there (`openchameleon
+init` writes it): it must succeed, since a mistyped bucket can answer `404` too. The second asks for one that is not:
 
 ```sh
+aws s3api head-object --bucket BUCKET --key PREFIX/.openchameleon-init
 aws s3api head-object --bucket BUCKET --key PREFIX/no-such-document.json
 ```
 
-`404` (`Not Found`) is right. With `403` (`Forbidden`), check `s3:ListBucket` first; if it is granted with the
+`404` (`Not Found`) from the second is right. With `403` (`Forbidden`), check `s3:ListBucket` first; if it is granted with the
 condition, grant it on the bucket without one. That role can then list every key of the bucket, so give the documents
 a bucket of their own.
 

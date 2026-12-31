@@ -345,7 +345,7 @@ rejects, so handle it where you call it ([send something once](usage.md#send-som
 
 1. **Servers.** Install `openchameleon@0.4.0` and, on S3, `@openchameleon/s3@0.4.0`, and release as
    [usual](#a-release-or-a-restart). Use nothing new yet. A test fake of your own that is typed as `Instance<T>` now needs
-   `peekVariation` too. Check that each server is ready, that no `DOCUMENT_REFUSED` or `INVALID_PAYLOAD` appears, that
+   `peekVariation` too, and one typed as `Chameleon` needs `refreshInstance` and `releaseInstance`. Check that each server is ready, that no `DOCUMENT_REFUSED` or `INVALID_PAYLOAD` appears, that
    `status().instances` shows the same `configVersion` as before (no document changed) and that exposures arrive.
 2. **Tools.** Upgrade `@openchameleon/cli` and every admin script or service that writes to the store. Check with
    `npx openchameleon --version` and `npx openchameleon list --env production`. A tool left on 0.3.x drops the notes of
@@ -365,19 +365,27 @@ rejects, so handle it where you call it ([send something once](usage.md#send-som
 ```sh
 for name in $(npx openchameleon list --env production --json | jq -r '.instances[].name'); do
   npx openchameleon show "$name" --env production --json |
-    jq -r --arg i "$name" '.experiments[] | select(any(.history[]; .change == "notes")) | "\($i)/\(.name)"'
+    jq -r --arg i "$name" '.experiments[] | select(any(.history[]; .change == "notes")) | "\($i)/\(.name): note changed"' &&
+    echo "$name: checked"
 done
 ```
 
-3. **It prints nothing** (and no command failed): downgrade the packages and release. Notes given when an experiment was
+For a `file()` folder, which the command line cannot open, ask the files themselves:
+`jq -r '.experiments[] | select(any(.history[]; .change == "notes")) | "\(input_filename)/\(.name): note changed"' experiments/*.json && echo checked`
+
+3. **Every instance says `checked`, and none says `note changed`:** change no more notes, downgrade the packages and
+   release. An instance that is missing, or no line at all, was not checked: `npx openchameleon list --env production`
+   says why. Notes given when an experiment was
    created stay until 0.3.x changes that document, and then are gone.
-4. **It prints `instance/experiment`:** 0.3.x refuses that whole document (`INVALID_DOCUMENT`), and `create()` then fails
+4. **An experiment says `note changed`:** 0.3.x refuses that whole document (`INVALID_DOCUMENT`), and `create()` then fails
    for the whole process. Clearing the notes does not help. Choose one:
    - **Stay on 0.4.0.**
    - **Delete that experiment,** which loses its history and seed. With the 0.4.0 command line: `deactivate` it if it is
      live (its users get the default), `archive` it, then `delete` it. Run step 2 again.
    - **Put back the file as it was before the first change of a note**
      ([undo a change](usage.md#undo-a-change-or-restore-a-deleted-file)). This also undoes every change made since.
+     Then run step 2 again: the check in that runbook uses the installed 0.4.0, which also accepts a file that 0.3.x
+     refuses.
 
 ## Your event loop
 

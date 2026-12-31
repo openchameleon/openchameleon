@@ -102,7 +102,8 @@ Figure: one instance at a refresh, with the instances option (expected)
  read('paywall.json', { ifNoneMatch: "v7", maxBytes })
    ├─ unchanged            nothing to do, no bytes sent
    ├─ found "v8" + bytes   the new document is served
-   ├─ notFound             the instance is dropped (INSTANCE_REMOVED)
+   ├─ notFound             the instance is dropped (INSTANCE_REMOVED), unless every one held
+  │                       is gone: then all are kept (STORE_EMPTY)
    └─ any other failure    the last good copy keeps serving
 ```
 
