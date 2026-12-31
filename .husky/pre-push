@@ -8,4 +8,10 @@ done
 if [ "$only_deletes" = 1 ]; then
   exit 0
 fi
+# GitHub also compares a pull request with its base. Do the same here first, against main: it takes a second.
+if [ "$(git symbolic-ref -q --short HEAD)" != main ] && git rev-parse -q --verify origin/main >/dev/null; then
+  export CHANGESET_BASE="${CHANGESET_BASE:-origin/main}"
+  pnpm run --silent check:changeset
+  node scripts/api-surface.cjs --against "$CHANGESET_BASE"
+fi
 pnpm run --silent check

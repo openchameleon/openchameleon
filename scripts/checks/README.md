@@ -284,6 +284,7 @@ Where it runs:
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `CHANGESET_BASE=<ref>` is set                  | compares against that ref: `CHANGESET_BASE=origin/main pnpm check:changeset`                               |
 | CI, a `pull_request` event                     | compares against `origin/$GITHUB_BASE_REF` (CI fetches full history); a missing base ref or base **fails** |
+| the push hook, on any branch but `main`        | compares against `origin/main`                                                                             |
 | a push to `main`, or `pnpm check` with no base | prints `changeset check skipped: no base (set CHANGESET_BASE=<ref> to run it)` and passes                  |
 
 Only committed work counts (`git diff` between the merge base and `HEAD`), so commit your note before
