@@ -14,6 +14,10 @@ export interface Flags {
   readonly prefix?: string
   readonly operator?: string
   readonly label?: string
+  /** `create` and `update`: the notes the `--note key=value` flags give. */
+  readonly notes?: { readonly [key: string]: string }
+  /** `update` only: remove every note. */
+  readonly clearNotes?: true
   /** `show` only: keep the experiments in this state. */
   readonly state?: string
   /** `show` only: keep the experiments whose name or label contains this text. */
@@ -56,6 +60,8 @@ const OPTIONS = {
   prefix: { type: 'string' },
   operator: { type: 'string' },
   label: { type: 'string' },
+  note: { type: 'string', multiple: true },
+  'clear-notes': { type: 'boolean' },
   state: { type: 'string' },
   search: { type: 'string' },
   default: { type: 'string' },
@@ -91,6 +97,20 @@ const NEEDS_VALUE = [
   'check-ids',
 ] as const
 
+/** The notes of the `--note` flags, each split at its first '='. A refusal never shows what was typed. */
+function notesOf(given: readonly string[]): { readonly [key: string]: string } {
+  const notes = new Map<string, string>()
+  for (const word of given) {
+    const at = word.indexOf('=')
+    if (at === -1) throw new UsageError("option '--note' takes key=value")
+    const key = word.slice(0, at)
+    if (notes.has(key)) throw new UsageError("option '--note' gives one key twice")
+    notes.set(key, word.slice(at + 1))
+  }
+  // fromEntries, so that a key such as __proto__ is an own key for the library to refuse.
+  return Object.fromEntries(notes)
+}
+
 /** The command word of a line the strict parser refused. */
 function commandOf(argv: readonly string[]): string | undefined {
   return parseArgs({ args: [...argv], options: OPTIONS, strict: false }).positionals[0]
@@ -124,7 +144,7 @@ export function parseArguments(argv: readonly string[]): Parsed {
   for (const name of NEEDS_VALUE) {
     if (values[name] === '') throw new UsageError(`option '--${name}' needs a value`)
   }
-  for (const name of ['skip', 'custom-validate'] as const) {
+  for (const name of ['note', 'skip', 'custom-validate'] as const) {
     if (values[name]?.some((value) => value === '') === true) {
       throw new UsageError(`option '--${name}' needs a value`)
     }
@@ -142,6 +162,8 @@ export function parseArguments(argv: readonly string[]): Parsed {
     ...(values.prefix === undefined ? {} : { prefix: values.prefix }),
     ...(values.operator === undefined ? {} : { operator: values.operator }),
     ...(values.label === undefined ? {} : { label: values.label }),
+    ...(values.note === undefined ? {} : { notes: notesOf(values.note) }),
+    ...(values['clear-notes'] === true ? { clearNotes: true as const } : {}),
     ...(values.state === undefined ? {} : { state: values.state }),
     ...(values.search === undefined ? {} : { search: values.search }),
     ...(values.default === undefined ? {} : { default: values.default }),

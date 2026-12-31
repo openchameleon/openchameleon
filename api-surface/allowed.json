@@ -26,5 +26,21 @@
   {
     "entry": "openchameleon OpenChameleon",
     "reason": "The static manage is typed by the default or validate it is given; calls without them are as before."
+  },
+  {
+    "entry": "openchameleon ExperimentSpec.notes",
+    "reason": "An experiment can be created with notes."
+  },
+  {
+    "entry": "openchameleon ExperimentChanges.notes",
+    "reason": "Notes can be replaced or removed."
+  },
+  {
+    "entry": "openchameleon Experiment.notes",
+    "reason": "Management results carry the notes. The library makes these objects, so no caller has to add it."
+  },
+  {
+    "entry": "openchameleon (referenced) HISTORY_CHANGES",
+    "reason": "A new kind of history entry, notes. HistoryEntry.change can now hold it."
   }
 ]

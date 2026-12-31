@@ -13,6 +13,8 @@ const PARALLEL_READS = 8
 export interface Live {
   readonly name: string
   readonly label?: string
+  /** In `--json` only: the table has no room for them. */
+  readonly notes?: Experiment<JsonValue>['notes']
   /** Each arm with its share in percent, control first. */
   readonly arms: readonly Arm[]
   /** When it last became live (ISO 8601, UTC). */
@@ -37,6 +39,7 @@ function liveOf(experiment: Experiment<JsonValue>): Live {
   return {
     name: experiment.name,
     ...(experiment.label === undefined ? {} : { label: experiment.label }),
+    ...(experiment.notes === undefined ? {} : { notes: experiment.notes }),
     arms: armsOf(experiment),
     activatedAt: experiment.activatedAt as string,
     ...(by === undefined ? {} : { activatedBy: by }),

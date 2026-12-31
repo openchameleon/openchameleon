@@ -3,7 +3,15 @@ import { InvalidSplitTableError, ValidationError } from './errors.js'
 import type { ValidationErrorCode } from './errors.js'
 import { countValues, freezeJson, stringifyJson } from './json.js'
 import type { JsonValue } from './json.js'
-import { canonicalLocale, isNonEmptyText, isTextWithoutControls, isValidName } from './names.js'
+import {
+  canonicalLocale,
+  isNonEmptyText,
+  isNoteText,
+  isTextWithoutControls,
+  isValidName,
+  MAX_NOTE_LENGTH,
+  MAX_NOTES,
+} from './names.js'
 import { replayDocument } from './history.js'
 import { isEmptyOverlay } from './overlay.js'
 import type { HistoryChange, HistoryEntry } from './history.js'
@@ -34,10 +42,15 @@ export interface StoredArm {
   readonly locales?: { readonly [tag: string]: JsonValue }
 }
 
+/** Short texts about an experiment, for people and tools: never read when serving. */
+export type Notes = { readonly [key: string]: string }
+
 /** One experiment as stored. State and revision are not here: they come from the history. */
 export interface StoredExperiment {
   readonly name: string
   readonly label?: string
+  /** Absent when there are none. */
+  readonly notes?: Notes
   readonly unit: string
   /** A whole number from 0 to 4,294,967,295: the hash seed of every assignment. */
   readonly seed: number
@@ -66,6 +79,7 @@ export type DocumentRule =
   | 'structure'
   | 'name'
   | 'label'
+  | 'notes'
   | 'unit'
   | 'operator'
   | 'locale'
@@ -270,6 +284,20 @@ function checkArm(raw: JsonValue | undefined, path: string): StoredArm {
   return Object.freeze(out)
 }
 
+/** The notes, or `undefined` for none: an empty object is stored as no field. */
+function checkNotes(raw: JsonValue | undefined, path: string): Notes | undefined {
+  if (raw === undefined) return undefined
+  const rule = `must be at most ${MAX_NOTES} notes, each a name with 1 to ${MAX_NOTE_LENGTH} characters of text and no control character but line breaks`
+  if (!isObj(raw)) refuse('notes', path, rule)
+  const entries = Object.entries(raw)
+  if (entries.length === 0) return undefined
+  if (entries.length > MAX_NOTES) refuse('notes', path, rule)
+  if (!entries.every(([key, value]) => isValidName(key) && isNoteText(value))) {
+    refuse('notes', path, rule)
+  }
+  return raw as Notes
+}
+
 function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperiment {
   const exp = object(raw, path)
   if (!isValidName(exp.name)) {
@@ -278,6 +306,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
   if (exp.label !== undefined && !isTextWithoutControls(exp.label)) {
     refuse('label', `${path}.label`, 'must be text with no control characters')
   }
+  const notes = checkNotes(exp.notes, `${path}.notes`)
   if (!isNonEmptyText(exp.unit)) {
     refuse('unit', `${path}.unit`, 'must be non-empty text with no control characters')
   }
@@ -321,6 +350,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
   const out: {
     name: string
     label?: string
+    notes?: Notes
     unit: string
     seed: number
     algorithmVersion: number
@@ -340,6 +370,7 @@ function checkExperiment(raw: JsonValue | undefined, path: string): StoredExperi
     history: Object.freeze(history),
   }
   if (exp.label !== undefined) out.label = exp.label
+  if (notes !== undefined) out.notes = notes
   if (exp.continueFrom !== undefined) out.continueFrom = exp.continueFrom
   return Object.freeze(out)
 }
@@ -508,6 +539,7 @@ const REFUSAL_CODES: Partial<Record<DocumentRule, ValidationErrorCode>> = {
   json: 'INVALID_PAYLOAD',
   name: 'INVALID_NAME',
   label: 'INVALID_NAME',
+  notes: 'INVALID_NAME',
   unit: 'INVALID_NAME',
   operator: 'INVALID_NAME',
   locale: 'INVALID_NAME',
@@ -589,6 +621,7 @@ function orderedDocument(document: StoredDocument): JsonValue {
     experiments: document.experiments.map((exp) => {
       const out: { [key: string]: JsonValue } = { name: exp.name }
       if (exp.label !== undefined) out.label = exp.label
+      if (exp.notes !== undefined) out.notes = exp.notes
       out.unit = exp.unit
       out.seed = exp.seed
       out.algorithmVersion = exp.algorithmVersion

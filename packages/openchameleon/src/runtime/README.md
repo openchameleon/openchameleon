@@ -536,6 +536,9 @@ what each call may do; this class only moves documents between the store and tho
   `activateExperiment` and `swapExperiment` write none and check none, so a payload stored without a check can
   be activated; a server then serves its default and logs `INVALID_PAYLOAD`. A
   label can be replaced, even by an empty string, but not removed.
+- **Notes** (`updateExperiment`'s `notes`) replace all the notes, `{}` removes them, and a change is a `notes`
+  history entry with no new revision. They are in the management results only: the request path never reads them,
+  and no exposure, event or log line holds one. The rules are in the [core README](../core/README.md).
 - **No deadline.** Unlike a refresh pass, a call waits for the adapter: a store that never answers leaves the
   promise pending, because a timer would break "starts no timer".
 - **`readExperiments` is one read** of the store, so its version belongs to exactly the experiments returned; a

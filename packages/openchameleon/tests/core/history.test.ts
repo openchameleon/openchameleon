@@ -53,6 +53,7 @@ describe('the transition table: every (state, change) pair', () => {
       swap: 'live',
       update: 'draft',
       label: 'draft',
+      notes: 'draft',
       archive: 'archived',
       unarchive: 'INVALID_STATE',
       delete: 'NOT_ARCHIVED',
@@ -63,6 +64,7 @@ describe('the transition table: every (state, change) pair', () => {
       swap: 'stopped',
       update: 'live',
       label: 'live',
+      notes: 'live',
       archive: 'EXPERIMENT_IS_LIVE',
       unarchive: 'INVALID_STATE',
       delete: 'NOT_ARCHIVED',
@@ -73,6 +75,7 @@ describe('the transition table: every (state, change) pair', () => {
       swap: 'live',
       update: 'stopped',
       label: 'stopped',
+      notes: 'stopped',
       archive: 'archived',
       unarchive: 'INVALID_STATE',
       delete: 'NOT_ARCHIVED',
@@ -83,6 +86,7 @@ describe('the transition table: every (state, change) pair', () => {
       swap: 'INVALID_STATE',
       update: 'INVALID_STATE',
       label: 'archived',
+      notes: 'archived',
       archive: 'INVALID_STATE',
       unarchive: 'stopped',
       delete: 'gone',
@@ -92,7 +96,7 @@ describe('the transition table: every (state, change) pair', () => {
   const pairs = STATES.flatMap((state) => CHANGES.map((change) => [state, change] as const))
 
   it('covers every pair exactly once', () => {
-    expect(pairs).toHaveLength(32)
+    expect(pairs).toHaveLength(36)
     expect(Object.keys(TRANSITIONS)).toEqual([...STATES])
     for (const state of STATES) expect(Object.keys(TRANSITIONS[state])).toEqual([...CHANGES])
   })
@@ -146,7 +150,7 @@ describe('the transition table: every (state, change) pair', () => {
 })
 
 describe('replay: one test per entry kind', () => {
-  it('there are eight kinds of entry, and every one but create is a change the table knows', () => {
+  it('there are nine kinds of entry, and every one but create is a change the table knows', () => {
     expect([...HISTORY_CHANGES]).toEqual([
       'create',
       'activate',
@@ -154,6 +158,7 @@ describe('replay: one test per entry kind', () => {
       'swap',
       'update',
       'label',
+      'notes',
       'archive',
       'unarchive',
     ])

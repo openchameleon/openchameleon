@@ -81,26 +81,27 @@ lives:
 
 ## Commands
 
-| Command                                               | Does                                                                                                                 |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                      |
-| `openchameleon list`                                  | the instances in the store, each with its live experiment, split, since when, who by and label                       |
-| `openchameleon show <instance> [experiment]`          | the experiments of one instance, live first and archived last, or one by name; `--state` and `--search` filter       |
-| `openchameleon explain <instance> <id>`               | which arm an id gets, recording nothing                                                                              |
-| `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                 |
-| `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                   |
-| `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label alone (`--label <text>`, no file) |
-| `openchameleon activate <instance> <experiment>`      | makes a draft or stopped experiment live                                                                             |
-| `openchameleon deactivate <instance> <experiment>`    | stops the live experiment; users get the default                                                                     |
-| `openchameleon archive <instance> <experiment>`       | archives a draft or stopped experiment                                                                               |
-| `openchameleon unarchive <instance> <experiment>`     | brings an archived experiment back as stopped                                                                        |
-| `openchameleon delete <instance> <experiment>`        | removes an archived experiment, its history included, from the instance's document (the file stays)                  |
-| `openchameleon swap <instance> <from> <to>`           | stops the live experiment and makes another live in one write, so there is no moment with no experiment              |
-| `openchameleon import --from-bucket <old>`            | moves an `aws-chameleon` bucket over: a dry run that reports what would be created, or with `--apply` creates it     |
+| Command                                               | Does                                                                                                                                               |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openchameleon init`                                  | run once at setup: checks the store is reachable and honours conditional writes                                                                    |
+| `openchameleon list`                                  | the instances in the store, each with its live experiment, split, since when, who by and label                                                     |
+| `openchameleon show <instance> [experiment]`          | the experiments of one instance, live first and archived last, or one by name; `--state` and `--search` filter                                     |
+| `openchameleon explain <instance> <id>`               | which arm an id gets, recording nothing                                                                                                            |
+| `openchameleon validate <file>`                       | the checks `create` makes on an experiment file, writing nothing (needs no config file and no store)                                               |
+| `openchameleon create <instance> <file>`              | creates a draft experiment from an experiment file                                                                                                 |
+| `openchameleon update <instance> <experiment> [file]` | fixes payloads or locale overlays as a new revision (a file), or changes the label and notes alone (`--label`, `--note`, `--clear-notes`, no file) |
+| `openchameleon activate <instance> <experiment>`      | makes a draft or stopped experiment live                                                                                                           |
+| `openchameleon deactivate <instance> <experiment>`    | stops the live experiment; users get the default                                                                                                   |
+| `openchameleon archive <instance> <experiment>`       | archives a draft or stopped experiment                                                                                                             |
+| `openchameleon unarchive <instance> <experiment>`     | brings an archived experiment back as stopped                                                                                                      |
+| `openchameleon delete <instance> <experiment>`        | removes an archived experiment, its history included, from the instance's document (the file stays)                                                |
+| `openchameleon swap <instance> <from> <to>`           | stops the live experiment and makes another live in one write, so there is no moment with no experiment                                            |
+| `openchameleon import --from-bucket <old>`            | moves an `aws-chameleon` bucket over: a dry run that reports what would be created, or with `--apply` creates it                                   |
 
 Global options: `--config <path>`, `--env <name>`, `--bucket <name>`, `--endpoint <url>`,
 `--prefix <path>`, `--operator <name>`, `--yes`, `--json`, `-h`/`--help` and `-v`/`--version`; and
-`--label <text>`, which only `update` takes, `--state <state>` and `--search <text>`, which only `show` takes
+`--label <text>` and `--clear-notes`, which only `update` takes, `--note <key=value>`, which `create` and `update` take
+([below](#notes)), `--state <state>` and `--search <text>`, which only `show` takes
 ([below](#show)), `--default <file.json>`, which `validate`, `create`, `update` and `explain` take
 ([below](#checking-against-your-codes-default)), and the flags only `import` takes
 ([below](#importing-an-aws-chameleon-bucket)). `--operator` is the name recorded in an experiment's
@@ -223,7 +224,7 @@ experiment only (archived ones included); a name the instance does not hold exit
 instance's experiment names (the first 20, then how many more). A name cannot be combined with `--state` or `--search` (exit 64).
 
 Each experiment shows its name, state (`draft`, `live`, `stopped` or `archived`), label, revision,
-unit, splits per arm, times and full history. The live experiment comes first; archived ones come
+unit, splits per arm, times, notes and full history. The live experiment comes first; archived ones come
 last and carry the `[archived]` mark. `openchameleon show paywall --json` prints the stored
 document itself, formatted over several lines (documents are stored compact). With an experiment
 name, `--state` or `--search`, `--json` prints the same document with only its `experiments` list
@@ -384,7 +385,7 @@ memory, so it applies exactly the rules `create` applies and writes nothing anyw
 }
 ```
 
-`name`, `control` and `variations` are required; `label`, `unit` and `continueFrom` are optional. Each
+`name`, `control` and `variations` are required; `label`, [`notes`](#notes), `unit` and `continueFrom` are optional. Each
 arm is `{ "name", "data", "locales"? }`. `splits` are whole-number percentages, control first, adding
 up to 100, and are required unless the file has `continueFrom`. A file with `continueFrom` leaves them
 out: the split is copied from the earlier experiment, and giving both is refused
@@ -470,8 +471,30 @@ name, and only those named change). Splits change only for a draft that was neve
 experiment a file change asks for a yes first (the example above skips it with `--yes`; see
 [Confirmations](#confirmations)). With
 `--label <text>` and no file, only the label changes: there is no new revision and no confirmation.
-Give a file or `--label`, not both. A change that leaves the experiment as it is says
+Give a file or the flags (`--label`, `--note`, `--clear-notes`), not both. A change that leaves the experiment as it is says
 `nothing to change` and writes nothing.
+
+### Notes
+
+Short texts about an experiment, for people and admin tools. They are never used when serving.
+
+```sh
+$ openchameleon update paywall paywall-2026 --note goal="More trials started" --note owner=growth --env production
+update 'paywall-2026' in 'paywall': done
+  notes: null -> {"goal":"More trials started","owner":"growth"}
+```
+
+`--note key=value` is split at the first `=` and may be repeated; a key given twice is refused (exit 64). On `update`
+the notes given **replace all** of them, and `update --clear-notes` removes them. On `create` give them with `--note`
+or as `"notes": { "key": "text" }` in the experiment file, not both (exit 64). Neither adds a revision nor asks for a
+yes. The limits are the library's ([Notes on an experiment](../openchameleon/README.md#notes-on-an-experiment)): a
+refused note exits 1 with `INVALID_NAME`, and the message does not show it. `show` prints them under the experiment,
+with unsafe characters as `?` and further lines indented; `show --json` and `list --json` have them as text.
+
+**Move every server and every tool to 0.4.0 before writing the first note.** A server or tool on 0.3.x reads an
+experiment that has notes, but any change it makes drops them. And once a change of notes is in an experiment's
+history, 0.3.x refuses the whole document: `create()` rejects with `INVALID_DOCUMENT`, and a running server keeps its
+last good copy and gets no newer change.
 
 ### activate, deactivate, archive, unarchive and delete
 

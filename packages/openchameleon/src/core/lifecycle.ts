@@ -1,10 +1,17 @@
 import { ALGORITHM_VERSION } from './bucket.js'
 import { assertValidDocument, armsCoverSameLocales, FORMAT_VERSION } from './document.js'
-import type { DocumentOptions, StoredArm, StoredDocument, StoredExperiment } from './document.js'
+import type {
+  DocumentOptions,
+  Notes,
+  StoredArm,
+  StoredDocument,
+  StoredExperiment,
+} from './document.js'
 import { isNonEmptyText } from './names.js'
 import { NotFoundError, ValidationError } from './errors.js'
 import { applyChange, replayHistory } from './history.js'
 import type { ExperimentState, ExperimentView, HistoryEntry } from './history.js'
+import { isPlainObject } from './json.js'
 import type { JsonValue } from './json.js'
 import { countsToPercentages, percentagesToCounts } from './splits.js'
 
@@ -24,6 +31,7 @@ export const EMPTY_DOCUMENT: StoredDocument = Object.freeze({
 export interface CreateInput {
   readonly name: string
   readonly label?: string
+  readonly notes?: Notes
   /** What the ids identify; `user` when absent. */
   readonly unit?: string
   /**
@@ -46,6 +54,8 @@ export interface UpdateInput {
   readonly control?: StoredArm
   readonly variations?: readonly StoredArm[]
   readonly label?: string
+  /** Replaces all the notes; `{}` removes them. */
+  readonly notes?: Notes
   /** Whole-number percentages, control first; or exactly the stored split, which changes nothing. */
   readonly splits?: readonly number[]
 }
@@ -175,6 +185,7 @@ export function createExperiment(
   const created: StoredExperiment = {
     name: input.name,
     ...(input.label === undefined ? {} : { label: input.label }),
+    ...(input.notes === undefined ? {} : { notes: input.notes }),
     unit: input.unit ?? 'user',
     seed,
     algorithmVersion: ALGORITHM_VERSION,
@@ -330,6 +341,11 @@ function sameArms(a: readonly StoredArm[], b: readonly StoredArm[], withName: bo
   return a.length === b.length && a.every((arm, i) => sameArm(arm, b[i] as StoredArm, withName))
 }
 
+/** Whether `given` holds the notes already there, key order ignored. Anything odd counts as a change, so that it is refused. */
+function sameNotes(held: Notes | undefined, given: Notes): boolean {
+  return given !== null && isPlainObject(given) && jsonEqual(held ?? {}, given)
+}
+
 function refusedLive(): ValidationError {
   return new ValidationError(
     'LIVE_CHANGE_REFUSED',
@@ -345,8 +361,8 @@ function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
  * Change an experiment. `control` and `variations` fix payloads and overlays (variations matched by
  * name) and raise the revision. A draft that has never been live, and was not created with
  * `continueFrom`, may also change its split table and arms: when it gives `splits`, `variations`
- * is the whole new list. A change of the label alone is allowed in every state and keeps the
- * revision. A change that leaves every value as stored returns the same document.
+ * is the whole new list. A change of the label or the notes alone is allowed in every state and
+ * keeps the revision. A change that leaves every value as stored returns the same document.
  */
 export function updateExperiment(
   document: StoredDocument,
@@ -407,15 +423,18 @@ export function updateExperiment(
     ? !sameArms(stored, proposed, true) || !sameNumbers(splits, experiment.splits)
     : !sameArms(stored, proposed, false)
   const labelChanged = changes.label !== undefined && changes.label !== experiment.label
-  if (!contentChanged && !labelChanged) return document
+  const notesChanged = changes.notes !== undefined && !sameNotes(experiment.notes, changes.notes)
+  if (!contentChanged && !labelChanged && !notesChanged) return document
 
   const entries: HistoryEntry[] = []
   const revision = contentChanged ? view.revision + 1 : view.revision
   if (contentChanged) entries.push(entry('update', revision, meta))
   if (labelChanged) entries.push(entry('label', revision, meta))
+  if (notesChanged) entries.push(entry('notes', revision, meta))
   const next: StoredExperiment = {
     ...experiment,
     ...(labelChanged ? { label: changes.label as string } : {}),
+    ...(notesChanged ? { notes: changes.notes as Notes } : {}),
     control,
     variations,
     splits,

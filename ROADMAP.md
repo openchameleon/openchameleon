@@ -85,6 +85,8 @@ A small release: nothing in it breaks, and no document changes.
   once](guide/usage.md#send-something-once) shows it.
 - **Check a payload when managing.** `manage` takes your `default` or `validate`, so a script or admin tool is refused a payload
   the application could not show, without serving anything.
+- **Notes on an experiment.** A few short texts (a goal, an owner, a link) travel with an experiment, for people and admin tools,
+  never for serving. Move every server and tool to 0.4.0 before writing the first one.
 
 ## What is next
 

@@ -229,10 +229,12 @@ export interface Experiment<T> {
   readonly name: string
   /** Free text for people; absent when the experiment has none. */
   readonly label?: string
+  /** Short texts for people and admin tools, never used when serving; absent when there are none. */
+  readonly notes?: { readonly [key: string]: string }
   /** What the experiment's ids identify: `user` by default. */
   readonly unit: string
   readonly state: ExperimentState
-  /** Starts at 1; every payload or overlay change adds one. A label change does not. */
+  /** Starts at 1; every payload or overlay change adds one. A label or notes change does not. */
   readonly revision: number
   /** The earlier experiment this one continues, when it was created with `continueFrom`. */
   readonly continueFrom?: string
@@ -273,6 +275,11 @@ export interface ExperimentRef {
 export interface ExperimentSpec extends ExperimentRef {
   /** Free text for people: spaces, capitals, any language; it may repeat. */
   readonly label?: string
+  /**
+   * Short texts such as a goal, an owner or a link: at most 20, each key a name like an
+   * experiment's, each value 1 to 1,000 characters, line breaks allowed. Never used when serving.
+   */
+  readonly notes?: { readonly [key: string]: string }
   /** What the ids identify; `user` when absent. */
   readonly unit?: string
 }
@@ -296,7 +303,7 @@ export interface CreateExperimentOptions extends WriteOptions {
   readonly continueFrom?: string
 }
 
-/** What `updateExperiment` may change. A `label` alone moves nobody and adds no revision. */
+/** What `updateExperiment` may change. A `label` or `notes` alone move nobody and add no revision. */
 export interface ExperimentChanges<T> {
   /** Fix the control's payload or overlays. */
   readonly control?: ArmInput<T>
@@ -304,6 +311,8 @@ export interface ExperimentChanges<T> {
   readonly variations?: readonly ArmInput<T>[]
   /** Replace the label; allowed in every state. */
   readonly label?: string
+  /** Replace the notes; `{}` removes them. Allowed in every state; adds no revision and moves nobody. */
+  readonly notes?: { readonly [key: string]: string }
   /**
    * Whole-number percentages, control first; only a never-live draft may change them. The `splits` of
    * a result, handed back exactly, change nothing in any state.
@@ -350,7 +359,7 @@ export interface ManagementHandle<T = JsonValue> {
     splits: readonly number[] | undefined,
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>>
-  /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label alone. */
+  /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label and notes. */
   updateExperiment(
     ref: ExperimentRef,
     changes: ExperimentChanges<T>,

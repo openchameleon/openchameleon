@@ -37,7 +37,7 @@ src/core/
 ├── hash.ts     murmur3_32 over bytes, murmur3_32Ascii over an ASCII string
 ├── bucket.ts   normalizeId, bucketFor, placeId: from an id and a seed to a bucket
 ├── exposure-key.ts  exposureKeyPrefix, exposureKey: the text that is the same for every repeat
-├── names.ts    the name grammar, label and locale-tag checks
+├── names.ts    the name grammar, the label, note and locale-tag checks
 ├── json.ts     freezeJson and stringifyJson: iterative checked copy and compact writer for JSON
 ├── document.ts document format 2: parseDocument, serializeDocument, the document types
 ├── history.ts  the history entries, the transition table, replayHistory, replayDocument
@@ -242,27 +242,28 @@ and to a refresh log line after that.
 
 ### The rules this layer checks, and what the caller sees
 
-| Rule (`problem.rule`) | Refused when                                                                                                                                                                                                                                                                                                            | On write                  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `size`                | the bytes exceed `maxDocumentBytes` (default 1,048,576); checked first                                                                                                                                                                                                                                                  | `DOCUMENT_TOO_LARGE`      |
-| `encoding`            | the bytes are not valid UTF-8                                                                                                                                                                                                                                                                                           | not reachable             |
-| `json`                | the text is not JSON (a byte order mark and trailing text included), or a value is not plain JSON data                                                                                                                                                                                                                  | `INVALID_PAYLOAD`         |
-| `forbiddenKey`        | `__proto__`, `constructor` or `prototype` is a key anywhere: documents, payloads, overlays, unknown fields, JSON-escaped spellings included                                                                                                                                                                             | `INVALID_PAYLOAD`         |
-| `formatVersion`       | `formatVersion` is not 2: newer, or written by an earlier release                                                                                                                                                                                                                                                       | not reachable             |
-| `structure`           | an object, array or required field has the wrong type or is missing; `formatVersion` is not a positive integer                                                                                                                                                                                                          | `RangeError`              |
-| `name`                | an experiment name, a variation name (control included) or `continueFrom` does not match `^[a-z0-9][a-z0-9_-]{0,63}$`                                                                                                                                                                                                   | `INVALID_NAME`            |
-| `label`               | a label has a control character (U+0000 to U+001F, U+007F, U+0080 to U+009F); the empty label is allowed                                                                                                                                                                                                                | `INVALID_NAME`            |
-| `unit`, `operator`    | not a non-empty string without control characters                                                                                                                                                                                                                                                                       | `INVALID_NAME`            |
-| `locale`              | a locale tag has more than 35 characters or is not well-formed (with `_` read as `-`, `Intl.getCanonicalLocales` throws or does not return exactly one tag), or two tags of one arm are the same tag canonically (`es-mx`, `es_MX` and `es-MX`)                                                                         | `INVALID_NAME`            |
-| `duplicateExperiment` | two experiments share a name                                                                                                                                                                                                                                                                                            | `EXPERIMENT_EXISTS`       |
-| `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                              | `INVALID_NAME`            |
-| `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                               | `RangeError`              |
-| `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                   | `RangeError`              |
-| `mergedSize`          | more than `maxLocaleValues` (500,000 by default) payload values across the locales (below)                                                                                                                                                                                                                              | `DOCUMENT_TOO_LARGE`      |
-| `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                   | `INVALID_SPLIT_TABLE`     |
-| `history`             | an entry is not an object; `change` is not one of the eight kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) | `RangeError`              |
-| `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                          | `ANOTHER_EXPERIMENT_LIVE` |
-| `liveLocales`         | an experiment that is live has arms that do not cover the same locales (compared by canonical tag)                                                                                                                                                                                                                      | `LOCALES_INCOMPLETE`      |
+| Rule (`problem.rule`) | Refused when                                                                                                                                                                                                                                                                                                           | On write                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `size`                | the bytes exceed `maxDocumentBytes` (default 1,048,576); checked first                                                                                                                                                                                                                                                 | `DOCUMENT_TOO_LARGE`      |
+| `encoding`            | the bytes are not valid UTF-8                                                                                                                                                                                                                                                                                          | not reachable             |
+| `json`                | the text is not JSON (a byte order mark and trailing text included), or a value is not plain JSON data                                                                                                                                                                                                                 | `INVALID_PAYLOAD`         |
+| `forbiddenKey`        | `__proto__`, `constructor` or `prototype` is a key anywhere: documents, payloads, overlays, unknown fields, JSON-escaped spellings included                                                                                                                                                                            | `INVALID_PAYLOAD`         |
+| `formatVersion`       | `formatVersion` is not 2: newer, or written by an earlier release                                                                                                                                                                                                                                                      | not reachable             |
+| `structure`           | an object, array or required field has the wrong type or is missing; `formatVersion` is not a positive integer                                                                                                                                                                                                         | `RangeError`              |
+| `name`                | an experiment name, a variation name (control included) or `continueFrom` does not match `^[a-z0-9][a-z0-9_-]{0,63}$`                                                                                                                                                                                                  | `INVALID_NAME`            |
+| `label`               | a label has a control character (U+0000 to U+001F, U+007F, U+0080 to U+009F); the empty label is allowed                                                                                                                                                                                                               | `INVALID_NAME`            |
+| `notes`               | not an object of at most 20 entries, each a key that follows the name rule and a value of 1 to 1,000 characters (a string's length) with no control character other than a line feed or carriage return; an empty object is accepted and dropped                                                                       | `INVALID_NAME`            |
+| `unit`, `operator`    | not a non-empty string without control characters                                                                                                                                                                                                                                                                      | `INVALID_NAME`            |
+| `locale`              | a locale tag has more than 35 characters or is not well-formed (with `_` read as `-`, `Intl.getCanonicalLocales` throws or does not return exactly one tag), or two tags of one arm are the same tag canonically (`es-mx`, `es_MX` and `es-MX`)                                                                        | `INVALID_NAME`            |
+| `duplicateExperiment` | two experiments share a name                                                                                                                                                                                                                                                                                           | `EXPERIMENT_EXISTS`       |
+| `duplicateArm`        | two arms of one experiment share a name (control included)                                                                                                                                                                                                                                                             | `INVALID_NAME`            |
+| `seed`                | not a whole number from 0 to 4,294,967,295; nothing is coerced or wrapped                                                                                                                                                                                                                                              | `RangeError`              |
+| `algorithmVersion`    | not 2                                                                                                                                                                                                                                                                                                                  | `RangeError`              |
+| `mergedSize`          | more than `maxLocaleValues` (500,000 by default) payload values across the locales (below)                                                                                                                                                                                                                             | `DOCUMENT_TOO_LARGE`      |
+| `splits`              | not an array of one non-negative integer per arm (control first) summing to exactly 10,000, using `assertValidCounts`                                                                                                                                                                                                  | `INVALID_SPLIT_TABLE`     |
+| `history`             | an entry is not an object; `change` is not one of the nine kinds; `at` is not `YYYY-MM-DDTHH:mm:ss.sssZ` naming a real time; `revision` is not a positive safe integer; `with` is missing or invalid on a `swap`, or present on any other change; or the history does not replay (see [The lifecycle](#the-lifecycle)) | `RangeError`              |
+| `liveExperiments`     | more than one experiment is live after replaying every history                                                                                                                                                                                                                                                         | `ANOTHER_EXPERIMENT_LIVE` |
+| `liveLocales`         | an experiment that is live has arms that do not cover the same locales (compared by canonical tag)                                                                                                                                                                                                                     | `LOCALES_INCOMPLETE`      |
 
 A caller's mistake on write throws a `ValidationError` with the code above, and the message names the
 rule, never the value. The rules shown as `RangeError` can only be broken by a defect in the
@@ -310,7 +311,7 @@ document with a newer library's extra fields loses them.
 
 `names.ts` exports the checks the rest of the library reuses: `isValidName` and `assertValidName`
 (throws `INVALID_NAME` without the value), `isTextWithoutControls`, `isNonEmptyText` and
-`canonicalLocale`, which reads an underscore as a hyphen, so `en_US` is the tag `en-US`. Instance names are not in the document; adapters use `isValidName` for them.
+`isNoteText` (with `MAX_NOTES`, 20, and `MAX_NOTE_LENGTH`, 1,000), `canonicalLocale`, which reads an underscore as a hyphen, so `en_US` is the tag `en-US`. Instance names are not in the document; adapters use `isValidName` for them.
 
 ## The lifecycle
 
@@ -323,7 +324,8 @@ stored experiment, `replayHistory` and `replayDocument` the same from a bare his
 ```
  history entries (stored)                         the derived view (never stored)
  create · activate · deactivate · swap ·   ──►    state · revision · createdAt · updatedAt ·
- update · label · archive · unarchive      replay activatedAt · deactivatedAt · archivedAt
+ update · label · notes · archive ·        replay activatedAt · deactivatedAt · archivedAt
+ unarchive
 
  changes (lifecycle.ts)                           one table, read by both
  createExperiment ... deleteExperiment  ──► TRANSITIONS[state][change] ◄── replayHistory
@@ -341,20 +343,20 @@ stored experiment, `replayHistory` and `replayDocument` the same from a bare his
                         └── archive ──► archived ◄── archive ───────┘
                                           │ unarchive ──► stopped
                                           │ delete ──► gone
- swap: the live one goes to stopped, a draft or stopped one goes to live (`swapExperiment`). update and label never change the state.
+ swap: the live one goes to stopped, a draft or stopped one goes to live (`swapExperiment`). update, label and notes never change the state.
 ```
 
 ### The transition table
 
 One cell for each (state, change): the next state, or the code the refusal carries. This is
-`TRANSITIONS`; replay and every change function read it, and a test walks all 32 pairs.
+`TRANSITIONS`; replay and every change function read it, and a test walks all 36 pairs.
 
-| from \ change | activate        | deactivate      | swap            | update          | label    | archive              | unarchive       | delete         |
-| ------------- | --------------- | --------------- | --------------- | --------------- | -------- | -------------------- | --------------- | -------------- |
-| `draft`       | live            | `INVALID_STATE` | live            | draft           | draft    | archived             | `INVALID_STATE` | `NOT_ARCHIVED` |
-| `live`        | `INVALID_STATE` | stopped         | stopped         | live            | live     | `EXPERIMENT_IS_LIVE` | `INVALID_STATE` | `NOT_ARCHIVED` |
-| `stopped`     | live            | `INVALID_STATE` | live            | stopped         | stopped  | archived             | `INVALID_STATE` | `NOT_ARCHIVED` |
-| `archived`    | `INVALID_STATE` | `INVALID_STATE` | `INVALID_STATE` | `INVALID_STATE` | archived | `INVALID_STATE`      | stopped         | gone           |
+| from \ change | activate        | deactivate      | swap            | update          | label    | notes    | archive              | unarchive       | delete         |
+| ------------- | --------------- | --------------- | --------------- | --------------- | -------- | -------- | -------------------- | --------------- | -------------- |
+| `draft`       | live            | `INVALID_STATE` | live            | draft           | draft    | draft    | archived             | `INVALID_STATE` | `NOT_ARCHIVED` |
+| `live`        | `INVALID_STATE` | stopped         | stopped         | live            | live     | live     | `EXPERIMENT_IS_LIVE` | `INVALID_STATE` | `NOT_ARCHIVED` |
+| `stopped`     | live            | `INVALID_STATE` | live            | stopped         | stopped  | stopped  | archived             | `INVALID_STATE` | `NOT_ARCHIVED` |
+| `archived`    | `INVALID_STATE` | `INVALID_STATE` | `INVALID_STATE` | `INVALID_STATE` | archived | archived | `INVALID_STATE`      | stopped         | gone           |
 
 The table does not know the document, so three more refusals are checked by the callers: a name that
 is not in the document (`NOT_FOUND`, a `NotFoundError`), another experiment already live when one
@@ -363,25 +365,25 @@ is activated (`ANOTHER_EXPERIMENT_LIVE`), and arms that do not cover the same lo
 
 ### What each change does
 
-| Function                                     | From                                            | Result                                                                                                                                                                                                             |
-| -------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `createExperiment(doc, input, meta)`         | no experiment of that name, in any state        | a draft at revision 1 with one `create` entry, unit `user` unless given, splits from whole-number percentages; with `continueFrom`, the earlier experiment's seed and counts (see below)                           |
-| `activateExperiment(doc, name, meta)`        | draft, stopped                                  | live, when no other experiment is live and the arms cover the same locales                                                                                                                                         |
-| `swapExperiment(doc, from, to, meta)`        | `from` live, `to` draft or stopped              | one new document: `from` stopped and `to` live, each with a `swap` entry naming the other (same time, same operator), no revision change                                                                           |
-| `deactivateExperiment`                       | live                                            | stopped                                                                                                                                                                                                            |
-| `archiveExperiment`                          | draft, stopped                                  | archived                                                                                                                                                                                                           |
-| `unarchiveExperiment`                        | archived                                        | stopped                                                                                                                                                                                                            |
-| `deleteExperiment(doc, name)`                | archived                                        | the experiment and its history are removed; the name can be used again                                                                                                                                             |
-| `updateExperiment(doc, name, changes, meta)` | draft, live, stopped (a label alone: any state) | payloads and overlays (`control`, `variations` matched by name): an `update` entry, revision plus one; a label change: a `label` entry, same revision; no change of value: the same document back, nothing written |
+| Function                                     | From                                                     | Result                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createExperiment(doc, input, meta)`         | no experiment of that name, in any state                 | a draft at revision 1 with one `create` entry, unit `user` unless given, splits from whole-number percentages; with `continueFrom`, the earlier experiment's seed and counts (see below)                                                                                                                                                      |
+| `activateExperiment(doc, name, meta)`        | draft, stopped                                           | live, when no other experiment is live and the arms cover the same locales                                                                                                                                                                                                                                                                    |
+| `swapExperiment(doc, from, to, meta)`        | `from` live, `to` draft or stopped                       | one new document: `from` stopped and `to` live, each with a `swap` entry naming the other (same time, same operator), no revision change                                                                                                                                                                                                      |
+| `deactivateExperiment`                       | live                                                     | stopped                                                                                                                                                                                                                                                                                                                                       |
+| `archiveExperiment`                          | draft, stopped                                           | archived                                                                                                                                                                                                                                                                                                                                      |
+| `unarchiveExperiment`                        | archived                                                 | stopped                                                                                                                                                                                                                                                                                                                                       |
+| `deleteExperiment(doc, name)`                | archived                                                 | the experiment and its history are removed; the name can be used again                                                                                                                                                                                                                                                                        |
+| `updateExperiment(doc, name, changes, meta)` | draft, live, stopped (a label or notes alone: any state) | payloads and overlays (`control`, `variations` matched by name): an `update` entry, revision plus one; a label change: a `label` entry, same revision; a notes change (all notes replaced, `{}` removes them): a `notes` entry, same revision, in that order when several change; no change of value: the same document back, nothing written |
 
 What a revision may change, by state:
 
-| State, and how it was made          | Payloads and overlays | Split table | Arm set and arm names | Label |
-| ----------------------------------- | --------------------- | ----------- | --------------------- | ----- |
-| draft never live, no `continueFrom` | yes                   | yes         | yes                   | yes   |
-| draft made with `continueFrom`      | yes                   | refused     | refused               | yes   |
-| live or stopped                     | yes                   | refused     | refused               | yes   |
-| archived                            | refused               | refused     | refused               | yes   |
+| State, and how it was made          | Payloads and overlays | Split table | Arm set and arm names | Label | Notes |
+| ----------------------------------- | --------------------- | ----------- | --------------------- | ----- | ----- |
+| draft never live, no `continueFrom` | yes                   | yes         | yes                   | yes   | yes   |
+| draft made with `continueFrom`      | yes                   | refused     | refused               | yes   | yes   |
+| live or stopped                     | yes                   | refused     | refused               | yes   | yes   |
+| archived                            | refused               | refused     | refused               | yes   | yes   |
 
 Refused means `LIVE_CHANGE_REFUSED` for a live or stopped experiment and for a draft made with
 `continueFrom`, and `INVALID_STATE` for an archived one. On a draft that has never been live, giving
@@ -393,7 +395,7 @@ has no share). A split table the same as the stored one is not a change.
 
 The first entry is a `create` at revision 1. Every other entry must be allowed by the table from the
 state so far and carry the revision that follows: an
-`update` adds one, no other entry changes the revision (so a `label` that does is a problem).
+`update` adds one, no other entry changes the revision (so a `label` or `notes` entry that does is a problem).
 `replayDocument` replays each experiment on its own and refuses a `swap` that names its own
 experiment. It does not check a swap against the other experiment: a swap writes an entry to both in
 one document, but the partner may since have been deleted or its name reused, so a read never asks
@@ -410,6 +412,7 @@ operators whose clocks differ by a few seconds never have a change refused for i
 | 03-02 09:00 | live        | 1        | `activate`   |
 | 03-03 09:00 | live        | 2        | `update`     |
 | 03-04 09:00 | live        | 2        | `label`      |
+| 03-04 10:00 | live        | 2        | `notes`      |
 | 03-05 09:00 | stopped     | 2        | `deactivate` |
 
 That history replays to state stopped, revision 2, `createdAt` 03-01, `updatedAt` 03-05,

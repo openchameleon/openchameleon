@@ -62,7 +62,8 @@ function describePath(frames: readonly Frame[], leaf: string | number | null): s
   return labels.length > MAX_PATH_SEGMENTS ? `${path}…` : path
 }
 
-function isPlainObject(value: object): boolean {
+/** True for an object made by a literal, `JSON.parse` or `Object.create(null)`, not a class instance. */
+export function isPlainObject(value: object): boolean {
   const proto: unknown = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
 }
