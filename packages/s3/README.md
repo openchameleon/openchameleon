@@ -163,6 +163,21 @@ Servers only read and list; they never write. Nothing in OpenChameleon needs `s3
 not grant it. Creating the bucket is a separate, one-time setup role; create it private, versioned
 and encrypted.
 
+**Check what a missing document answers.** S3 says 404 for an object that does not exist to a role that may list the
+bucket, and 403 to one that may not
+([AWS](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)). The library needs the 404: the first
+experiment of a new instance, an import and a [named instance](#servers-that-hold-only-some-instances) all read a
+document that may not be there yet. AWS does not document how it counts a permission to list that has an `s3:prefix`
+condition, so ask your own bucket, once, with each role:
+
+```sh
+aws s3api head-object --bucket BUCKET --key PREFIX/no-such-document.json
+```
+
+`404` (`Not Found`) is right. With `403` (`Forbidden`), check `s3:ListBucket` first; if it is granted with the
+condition, grant it on the bucket without one. That role can then list every key of the bucket, so give the documents
+a bucket of their own.
+
 ## Servers that hold only some instances
 
 With the library's [`instances` option](../openchameleon/README.md#hold-only-some-instances) a server never lists
@@ -177,7 +192,7 @@ Figure: the requests of one refresh (expected)
 ```
 
 The permissions are the same, `s3:ListBucket` included, although nothing is listed. Without it S3 answers 403,
-not 404, for an object that does not exist. The adapter reports that as `accessDenied`: `create()` rejects with
+not 404, for an object that does not exist ([check yours](#permissions)). The adapter reports that as `accessDenied`: `create()` rejects with
 `STORE_ACCESS_DENIED` for a named instance that has no document yet, and `refreshInstance` rejects with
 `STORAGE_FAILED` instead of resolving to `null`.
 
