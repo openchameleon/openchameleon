@@ -8,10 +8,12 @@ done
 if [ "$only_deletes" = 1 ]; then
   exit 0
 fi
-# GitHub also compares a pull request with its base. Do the same here first, against main: it takes a second.
-if [ "$(git symbolic-ref -q --short HEAD)" != main ] && git rev-parse -q --verify origin/main >/dev/null; then
-  export CHANGESET_BASE="${CHANGESET_BASE:-origin/main}"
+# GitHub also compares a pull request with its base. Do the same here first, with what the branch changed
+# since it left main: it takes a second. Without a common commit (no origin/main, a shallow clone) it is skipped.
+base="${CHANGESET_BASE:-origin/main}"
+if [ "$(git symbolic-ref -q --short HEAD)" != main ] && left=$(git merge-base "$base" HEAD 2>/dev/null); then
+  export CHANGESET_BASE="$base"
   pnpm run --silent check:changeset
-  node scripts/api-surface.cjs --against "$CHANGESET_BASE"
+  node scripts/api-surface.cjs --against "$left"
 fi
 pnpm run --silent check

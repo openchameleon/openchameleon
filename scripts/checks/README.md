@@ -44,7 +44,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
                     && python3 scripts/checks/gates.py && python3 scripts/checks/codemap.py
                     && python3 scripts/checks/apireference.py
                     && node scripts/bench.mjs --check   (the speed tables; see scripts/README.md)
-  pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests only; see below)
+  pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests, and before a push; see below)
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
   pnpm test:release = node --test tests/scripts/*.test.mjs   (the release scripts' tests; see scripts/README.md)
   after pnpm build (they read the built packages):
@@ -284,7 +284,7 @@ Where it runs:
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `CHANGESET_BASE=<ref>` is set                  | compares against that ref: `CHANGESET_BASE=origin/main pnpm check:changeset`                               |
 | CI, a `pull_request` event                     | compares against `origin/$GITHUB_BASE_REF` (CI fetches full history); a missing base ref or base **fails** |
-| the push hook, on any branch but `main`        | compares against `origin/main`                                                                             |
+| the push hook, on any branch but `main`        | compares with where the branch left `origin/main`                                                          |
 | a push to `main`, or `pnpm check` with no base | prints `changeset check skipped: no base (set CHANGESET_BASE=<ref> to run it)` and passes                  |
 
 Only committed work counts (`git diff` between the merge base and `HEAD`), so commit your note before

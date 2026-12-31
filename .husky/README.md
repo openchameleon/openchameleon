@@ -26,8 +26,8 @@ Figure — the hooks (from the files in this folder and package.json)
   git push ────► pre-push ───► only branch or tag deletions? ── yes ──► nothing to check, push goes on
                                         │ no
                                         ▼
-                               not on main: against origin/main, a changeset note for what ships and a reason for each
-                               change of the public interface, as GitHub asks of a pull request
+                               not on main: for what changed since the branch left origin/main, a changeset note for
+                               what ships and a reason for each change of the public interface, as GitHub asks
                                         ▼
                                pnpm check: lint, lint:arch, format:check, check:docs, check:vectors, check:changeset, check:release,
                                typecheck, test, test:release, build, api:surface:check, smoke, check:tarballs, check:leaks, check:examples — in that order, the list CI runs
@@ -49,10 +49,12 @@ Figure — the hooks (from the files in this folder and package.json)
 2. Reads the refs being pushed from standard input. When every one is a deletion (its local commit id
    is all zeros) or there is nothing to push, it exits at once: deleting a merged branch must never be
    blocked by the state of the working tree.
-3. On any branch but `main`, first makes the two comparisons that GitHub makes between a pull request and its base,
-   against `origin/main`: `check:changeset` (does a change that ships carry a note?) and
+3. On any branch but `main`, first makes the two comparisons that GitHub makes between a pull request and its base, for
+   what changed since the branch left `origin/main`: `check:changeset` (does a change that ships carry a note?) and
    `node scripts/api-surface.cjs --against` (does each change of the public interface have a reason?). Set
-   `CHANGESET_BASE` to compare with another branch. A branch stacked on another one is compared with `main` too, so a note
+   `CHANGESET_BASE` to compare with another branch: in a fork whose `main` is old, `CHANGESET_BASE=upstream/main git push`.
+   The step is skipped when there is no common commit, as without `origin/main` or in a shallow clone, and it looks at the
+   branch that is checked out, not at another one named in the push. A branch stacked on another one is compared with `main` too, so a note
    missing there is not seen when the branch below has one.
 4. Then runs `pnpm check`. It checks the **working tree**, not the commits being pushed, so commit
    or stash your edits before pushing if you want the two to agree.
