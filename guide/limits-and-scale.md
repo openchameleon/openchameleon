@@ -14,6 +14,7 @@ stated input) or **priced** (a published price, with its date).
 - [Measured](#measured)
 - [Derived](#derived)
 - [What the bucket requests cost](#what-the-bucket-requests-cost)
+- [All instances, or only some](#all-instances-or-only-some)
 - [Limits](#limits)
 
 ## What grows with what
@@ -98,6 +99,31 @@ Worked example (derived): 100 servers, 250 instances, ten document changes a mon
 
 Storage and data transfer are not counted. A longer `refreshIntervalMs` lowers the listings in
 proportion and delays a change by as much.
+
+## All instances, or only some
+
+By default a server holds every instance in its store. With the [`instances` option](../packages/openchameleon/README.md#hold-only-some-instances) it holds the ones it
+names, reads each at every refresh (an unchanged one sends no bytes) and never lists the store.
+
+```text
+Figure: one server, a 30-day month, a refresh every 30 s = 86,400 refreshes (derived, at the prices above)
+
+                                     at each refresh          requests a month      cost       read at a start
+ everything, 250 instances           1 listing                   86,400 listings    $0.43            250
+ everything, 6,000 instances         6 listings, 1,000 each     518,400 listings    $2.59          6,000
+ 3 of 6,000                          3 reads                    259,200 reads       $0.10              3
+ 15 of 6,000                         15 reads                 1,296,000 reads       $0.52             15
+ 250 of 6,000                        250 reads               21,600,000 reads       $8.64            250
+```
+
+A listing of up to 1,000 keys costs as much as 12.5 reads. So:
+
+- **Hold everything** when a server needs more than about a dozen instances for each 1,000 in the store.
+- **Name them** when it needs fewer.
+- **When some servers need many and some a few**, do not mix the two in one place: give the instances that come and go, such as campaigns, a prefix of their own. The servers
+  of the product hold everything under theirs, and whatever sends the campaigns holds only the ones being sent.
+
+Memory follows what is held, in both cases. On the file adapter nothing is priced, and an unchanged file is still read from the disk to compare it.
 
 ## Limits
 

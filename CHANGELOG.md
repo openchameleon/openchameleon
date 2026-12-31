@@ -12,12 +12,19 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Added
 
+- **Read one instance now.** `await chameleon.refreshInstance(name)` reads that instance's document from the store at once and serves it from then on, for something that cannot wait for the next refresh, such as an email that is sent once. With `{ configVersion }` it asks the store only when another version is held. See [Send something once](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#send-something-once).
+- **Hold only some instances.** `create({ instances: ['checkout', 'search'] })` reads, keeps and refreshes only those, with one conditional read for each and no listing; `[]` holds none until `refreshInstance` asks for one, and `releaseInstance(name)` lets one go. For a store with many instances of which each server needs a few. An instance that a server serves but does not hold gets its default, and the log says `INSTANCE_NOT_LOADED` once. See [One instance for each campaign](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#one-instance-for-each-campaign).
+- **`configVersion` on every management result.** `readExperiments()`, every experiment and every write now say which version of the document they belong to: the same hash as in `status()` and in the exposure event, so a writer can tell the servers which one to use.
 - `instance.peekVariation(id, options)` answers as `getVariation` does and records nothing. It returns `{ view, exposure, record }`: call `record()` when the user has been shown the variation, or keep `exposure`, which is plain data, and send it from another server. For a help text, a screen that may still decide against showing it, or an email that another server sends. See [Look now, record later](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#look-now-record-later). The new type is `PeekedVariation`. An object you write yourself and type as `Instance<T>`, a test fake for instance, now needs `peekVariation` too.
 - `openchameleon import --only <old instance>` (repeatable) moves some instances of an `aws-chameleon` store and leaves the others for later. The instances named get everything a full import promises, and the same new names; the others are only counted. With `--only`, `--map` adds to the map that is there, and blocks a run that would write one instance into another's document (`NAME_IN_MAP`). A `--from-dir` run may add to a map made from a bucket, so that old data can be repaired in a copy. With `--only`, the advice starts by leaving alone an instance your application already serves from the new store. The migration guide has a section on [moving one instance at a time](https://github.com/openchameleon/openchameleon/blob/main/guide/migrating-from-aws-chameleon.md#moving-one-instance-at-a-time).
 
 ### Changed
 
 - The JSON map that `import --map` writes now starts with a `source` field (the old bucket and prefix, or the folder, it was made from) and a `target` field (the store the documents went to).
+
+### Fixed
+
+- When the store answered a server late, an older document could replace a newer one in that server's memory until the next refresh: its own write over a later one of another writer, for example. A server now takes an answer only when it asked for it after the last thing it had learned about the instance. The store was never affected.
 
 ## [0.3.1] — 2026-12-28
 

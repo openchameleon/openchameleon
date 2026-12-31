@@ -1358,7 +1358,8 @@ asks for; the old library loaded only the instances the code had registered. A r
 reads only the documents whose version changed, so a refresh where nothing changed is one listing call and no
 reads (verified in code; the S3 adapter's `ETag` is the version). [Limits and scale](limits-and-scale.md#what-the-bucket-requests-cost) has the arithmetic. Startup is measured only over a local folder: with many
 instances, measure `create()` against your own bucket before the day. Give the documents a dedicated prefix or bucket, because the listing walks every
-key under the prefix.
+key under the prefix. A server that needs a few of many instances can name them (`create({ instances: [...] })`), and then reads only those:
+[All instances, or only some](limits-and-scale.md#all-instances-or-only-some) says when that is cheaper.
 
 **IAM.** The library never creates a bucket.
 

@@ -124,7 +124,7 @@ describe.each(HANDLE_KINDS)('expectedVersion on $label', ({ make }) => {
     const h = await startHarness()
     const handle = await make(h)
     const none = await handle.readExperiments()
-    expect(none).toEqual({ version: null, experiments: [] })
+    expect(none).toEqual({ version: null, configVersion: null, experiments: [] })
     await rivalWrite(h)
     await expect(
       handle.createExperiment({ name: 'mine' }, control, [slideshow], [50, 50], {
@@ -170,7 +170,11 @@ describe.each(HANDLE_KINDS)('readExperiments on $label', ({ make }) => {
 
   it('answers with a version for an instance that has no document: null', async () => {
     const h = await startHarness()
-    expect(await (await make(h)).readExperiments()).toEqual({ version: null, experiments: [] })
+    expect(await (await make(h)).readExperiments()).toEqual({
+      version: null,
+      configVersion: null,
+      experiments: [],
+    })
   })
 })
 

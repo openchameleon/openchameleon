@@ -44,6 +44,8 @@
   - [Undo a change or restore a deleted file](#undo-a-change-or-restore-a-deleted-file)
   - [Start and stop at a set time](#start-and-stop-at-a-set-time)
   - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
+  - [Send something once](#send-something-once)
+  - [One instance for each campaign](#one-instance-for-each-campaign)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -615,14 +617,14 @@ chameleon.on('error', ({ code, instance }) => {
 
 Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
 `REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
-`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED` and `NOT_READY` (a request got the default before everything
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED`, `INSTANCE_NOT_LOADED` (an instance is used that the `instances` option leaves out) and `NOT_READY` (a request got the default before everything
 was loaded: [start and deploy](start-and-deploy.md)).
 
 | Code                 | What it means                                                                                                                                             | What to do                                                                                  |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `DOCUMENT_REFUSED`   | a stored instance file is invalid and is not served; users get the last good copy, or the default where there is none                                     | read the message, fix the file or the change                                                |
 | `CONFIG_STALE`       | no refresh has fully succeeded for 10 intervals (5 minutes by default; a refresh that refused a document counts); servers keep serving the last good copy | `instances` names the ones at fault when only some are; else check the store and its access |
-| `STORE_EMPTY`        | the store lists no file although this server holds some (error), or it became ready with none (warn)                                                      | check the bucket, prefix or folder, and restore deleted files                               |
+| `STORE_EMPTY`        | no file was found in the store though this server holds some (error), or it became ready with none (warn)                                                 | check the bucket, prefix or folder, and restore deleted files                               |
 | `INSTANCE_REMOVED`   | one instance's file is gone; it serves its default                                                                                                        | restore the file, unless you removed it                                                     |
 | `INSTANCE_NOT_FOUND` | your code asked for an instance with no file (info)                                                                                                       | expected before its first experiment; otherwise check the name                              |
 
@@ -1456,6 +1458,104 @@ hundreds of ids. The answer is for the document as it is now, not as it was on a
 For many ids, or outside Node, compute the assignment yourself from the experiment's seed and split
 (`show paywall --json`) with the [assignment specification](assignment.md), and check your code against its
 vectors. In Node, `getVariation` on a handle created without `onExposure` records nothing either.
+
+### Send something once
+
+A page can show the default for half a minute after a test starts. An email, a push message or a letter cannot be shown again, so whoever sends it must know that
+it answers from the right document. Two calls do that: the one that starts the test says which version of the document has it, and each server makes sure it holds that version.
+
+```text
+Figure: a send that is answered by many servers (expected)
+
+ admin                     the sender                          any server
+ activateExperiment ─────► keeps configVersion "9f1c…" ──────► refreshInstance(name, { configVersion })
+   { configVersion }       asks for the next 1,000 people         held already: no request
+                                                                  not held: one read
+                                                               getVariation for each of the 1,000
+```
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+/** The subject line for each user, from exactly the test this send was started with. */
+export async function subjects(campaign: string, configVersion: string, userIds: string[]) {
+  const held = await chameleon.refreshInstance(campaign, { configVersion })
+  if (held.configVersion !== configVersion) {
+    throw new Error('the campaign changed after the send began: stop, and look at it')
+  }
+  const instance = chameleon.getInstance(campaign, { default: { subject: 'News for you' } })
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    // The right document, and still the default: the test was stopped, or its payload does not fit this code.
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
+}
+```
+
+- Whoever starts the send can also read the version later: `(await admin.readExperiments()).configVersion`.
+- Calling it for every group of people costs nothing: once a server holds the version, no request is made.
+- Any change to the instance makes a new version, a label included. Make them before the send or after it.
+- When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
+- `getVariation` records the exposure when the subject is chosen. To record it when the email is sent, on whichever server sends it, use
+  [`peekVariation`](#look-now-record-later).
+
+### One instance for each campaign
+
+Each campaign that has a test gets an instance of its own, so their results never mix. After a year there are thousands, and a server needs only the ones being sent. Keep them apart from
+the instances of the product, under a prefix (or in a folder) of their own, and let the servers that send hold only what they are sending:
+
+```text
+Figure: two places, two ways to load (expected)
+
+ experiments/            checkout.json  search.json  …          the product's servers: create({ storage })
+ experiments-campaigns/  campaign-1.json … campaign-6000.json   the ones that send:    create({ storage, instances: [] })
+                                                                  refreshInstance ─► send ─► releaseInstance
+```
+
+```ts
+import { file, OpenChameleon } from 'openchameleon'
+
+const campaigns = await OpenChameleon.create({
+  storage: file({ dir: './experiments-campaigns' }),
+  instances: [],
+  onExposure: (event) => console.log(event),
+})
+
+/** When each campaign was last used on this server. */
+const lastUsed = new Map<string, number>()
+
+/** For each group of people, on whichever server gets it. */
+export async function subjectsFor(campaign: string, configVersion: string, userIds: string[]) {
+  lastUsed.set(campaign, Date.now())
+  const held = await campaigns.refreshInstance(campaign, { configVersion })
+  if (held.configVersion !== configVersion) throw new Error('the campaign changed: stop')
+  const instance = campaigns.getInstance(campaign, { default: { subject: 'News for you' } })
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
+}
+
+/** Every minute: let go of the campaigns that nobody has asked for in an hour. */
+setInterval(() => {
+  for (const [campaign, at] of lastUsed) {
+    if (Date.now() - at < 3_600_000) continue
+    campaigns.releaseInstance(campaign)
+    lastUsed.delete(campaign)
+  }
+}, 60_000).unref()
+```
+
+- **Each server lets go by itself**, after a time without work. A message "this campaign is finished" would reach one server behind a load balancer, not all of them. A group that comes later takes the campaign on again.
+- Do not call `releaseInstance` after each group: another group may be in the middle of using the campaign.
+- What is never let go is read at every refresh until the server restarts. A thousand forgotten campaigns cost each server about $35 a month in requests on Amazon S3
+  ([derived](limits-and-scale.md#all-instances-or-only-some): 1,000 reads × 86,400 refreshes).
+- Do not delete the documents of finished campaigns: they are the record of what was sent, and they cost nothing while nobody holds them.
+- With thousands of names, `openchameleon list` still reads them all: it is meant for people.
 
 ## When something goes wrong
 

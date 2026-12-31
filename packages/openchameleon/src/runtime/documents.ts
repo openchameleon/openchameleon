@@ -13,6 +13,22 @@ export type StoreFailure = 'accessDenied' | 'unreachable' | 'failed'
 export const UNREACHABLE_MESSAGE =
   'the store could not be reached or read: check the bucket name and region, or that the folder exists (the file adapter never creates its folder)'
 
+/**
+ * When the store was asked about an instance and when it answered, as order numbers. What one answer
+ * says is surely newer than another only when it was asked for after the other had come: two
+ * versions are hashes, and do not say which came first.
+ */
+export interface Seen {
+  readonly asked: number
+  readonly answered: number
+}
+
+/** When a write of this process was asked for and answered, and what it replaced. */
+export interface Wrote extends Seen {
+  /** The version of the document it replaced; `undefined` when there was none. */
+  readonly replaced: string | undefined
+}
+
 /** What reading one instance's document came to. */
 export type Loaded =
   | { readonly kind: 'ok'; readonly entry: SnapshotEntry }
@@ -28,36 +44,30 @@ export type Loaded =
     }
   | { readonly kind: 'failed'; readonly failure: StoreFailure; readonly cause?: unknown }
 
+/** A document as the store holds it: what a call read or wrote. */
+export interface StoredCopy {
+  readonly document: StoredDocument
+  /** The store's own version token. */
+  readonly version: string
+  /** The SHA-256 of the document's bytes. */
+  readonly configVersion: string
+}
+
 /** What reading and parsing one instance's document came to: `Loaded` with the document itself. */
 export type Fetched =
-  | {
-      readonly kind: 'found'
-      readonly document: StoredDocument
-      readonly version: string
-      readonly bytes: Uint8Array
-    }
-  | Exclude<Loaded, { readonly kind: 'ok' }>
+  ({ readonly kind: 'found' } & StoredCopy) | Exclude<Loaded, { readonly kind: 'ok' }>
 
 /** The experiments a server holds for a document: every one that is not archived, with its replayed view. */
-export function heldExperiments(document: StoredDocument): readonly HeldExperiment[] {
+function heldExperiments(document: StoredDocument): readonly HeldExperiment[] {
   return document.experiments
     .map((experiment) => ({ experiment, view: viewOf(experiment) }))
     .filter((held) => held.view.state !== 'archived')
 }
 
-/** The snapshot entry for a document read or written at `version`. */
-export function entryOf(
-  name: string,
-  document: StoredDocument,
-  version: string,
-  bytes: Uint8Array,
-): SnapshotEntry {
-  return {
-    name,
-    version,
-    configVersion: configVersion(bytes),
-    experiments: heldExperiments(document),
-  }
+/** The snapshot entry for a document that was read or written. */
+export function entryOf(name: string, copy: StoredCopy): SnapshotEntry {
+  const { document, version, configVersion } = copy
+  return { name, version, configVersion, experiments: heldExperiments(document) }
 }
 
 /**
@@ -101,8 +111,10 @@ export async function loadDocument(
 ): Promise<Loaded> {
   const fetched = await readDocument(adapter, name, known, limits)
   if (fetched.kind !== 'found') return fetched
+  // An adapter that sends the bytes all the same: nothing has changed.
+  if (fetched.version === known) return { kind: 'unchanged' }
   try {
-    return { kind: 'ok', entry: entryOf(name, fetched.document, fetched.version, fetched.bytes) }
+    return { kind: 'ok', entry: entryOf(name, fetched) }
   } catch (cause) {
     return { kind: 'failed', failure: 'failed', cause }
   }
@@ -137,7 +149,12 @@ function interpret(result: ReadResult, limits: DocumentLimits): Fetched {
       ...(parsed.problem.rule === 'size' ? { sizeBytes: result.bytes.byteLength } : {}),
     }
   }
-  return { kind: 'found', document: parsed.document, version: result.version, bytes: result.bytes }
+  return {
+    kind: 'found',
+    document: parsed.document,
+    version: result.version,
+    configVersion: configVersion(result.bytes),
+  }
 }
 
 /**

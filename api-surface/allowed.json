@@ -1,5 +1,29 @@
 [
   {
+    "entry": "openchameleon (referenced) LOG_LEVELS",
+    "reason": "A new log code, INSTANCE_NOT_LOADED: a default was served for an instance this server does not hold."
+  },
+  {
+    "entry": "openchameleon CreateOptions.instances",
+    "reason": "A new option: the instances a server holds, when it does not need them all."
+  },
+  {
+    "entry": "openchameleon Chameleon.releaseInstance",
+    "reason": "A new call: stop holding one instance, with the instances option."
+  },
+  {
+    "entry": "openchameleon Chameleon.refreshInstance",
+    "reason": "A new call: read one instance's document from the store now."
+  },
+  {
+    "entry": "openchameleon Experiment.configVersion",
+    "reason": "Every management result says which version of the document it belongs to. The library makes these objects, so no caller has to add it."
+  },
+  {
+    "entry": "openchameleon ExperimentsRead.configVersion",
+    "reason": "The version of the document readExperiments read, comparable with status() and the exposure event."
+  },
+  {
     "entry": "openchameleon Instance.peekVariation",
     "reason": "A new call: the answer of getVariation with the exposure held back until the caller records it."
   },
