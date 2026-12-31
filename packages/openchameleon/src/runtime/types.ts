@@ -20,6 +20,7 @@ export const LOG_LEVELS = {
   ON_EXPOSURE_FAILED: 'error',
   LISTENER_FAILED: 'error',
   NOT_READY: 'warn',
+  INSTANCE_NOT_LOADED: 'warn',
 } as const satisfies Record<string, LogLevel>
 
 /** The stable code on every log line. */
@@ -66,8 +67,8 @@ export interface ChameleonEvents {
    */
   readonly ready: ReadyInfo
   /**
-   * Once ready, after a refresh that changed what is served from the store. Not for the load that made
-   * it ready, and not for a write this process made itself.
+   * Once ready, after a refresh that changed what is served from the store, a `refreshInstance`
+   * included. Not for the load that made it ready, and not for a write this process made itself.
    */
   readonly change: RefreshInfo
   /**
@@ -130,6 +131,12 @@ export interface CreateOptions {
   readonly onExposure?: (event: ExposureEvent) => unknown
   /** Where warnings and errors go; the console when absent. */
   readonly logger?: Logger
+  /**
+   * The instances this server holds, by name. Only their documents are read, at the start and at each
+   * refresh, with one conditional read for each and no listing of the store. `[]` holds none until
+   * `refreshInstance` asks for one. Absent: every instance the store has.
+   */
+  readonly instances?: readonly string[]
   /** How often the store is re-read, in milliseconds. Default 30,000; at most 715,827,882 (about 8 days). */
   readonly refreshIntervalMs?: number
   /** The largest document read, in bytes. Default 1,048,576. */
@@ -152,6 +159,18 @@ export interface InstanceOptions<T> {
    * Your own check, which replaces the shape check: it must return exactly `true` for a payload
    * that is acceptable, and the default must pass it. Throwing counts as failing.
    */
+  readonly validate?: (payload: unknown) => payload is T
+}
+
+/**
+ * What a management handle checks written payloads with: a `default`, a `validate` or both, meaning
+ * what they mean to `getInstance`. Nothing is served from such a handle, so `validate` may stand
+ * alone. A `default` that is given is judged, `undefined` included, which is refused.
+ */
+export interface PayloadCheckOptions<T> {
+  /** Written payloads must have its shape, unless there is a `validate`. */
+  readonly default?: T
+  /** Your own check, which replaces the shape check; a `default`, if given, must pass it. */
   readonly validate?: (payload: unknown) => payload is T
 }
 
@@ -188,6 +207,22 @@ export interface Variation<T> {
   readonly forced?: true
 }
 
+/** What `peekVariation` returns. */
+export interface PeekedVariation<T> {
+  /** What `getVariation` would have returned. */
+  readonly view: Variation<T>
+  /**
+   * The exposure as plain data, to send from anywhere later; `null` for the default, a forced view
+   * or an invalid id.
+   */
+  readonly exposure: ExposureEvent | null
+  /**
+   * Records the exposure now, on this server: call it when the user has been shown the variation.
+   * It calls `onExposure` once at most, stamped with the time of this call, and never throws.
+   */
+  readonly record: () => void
+}
+
 // `ExperimentState` is where an experiment is in its life: draft, live, stopped or archived.
 // `HistoryEntry` is one recorded change: what, when, at which revision and, when given, by whom.
 export type { ExperimentState, HistoryEntry }
@@ -217,10 +252,12 @@ export interface Experiment<T> {
   readonly name: string
   /** Free text for people; absent when the experiment has none. */
   readonly label?: string
+  /** Short texts for people and admin tools, never used when serving; absent when there are none. */
+  readonly notes?: { readonly [key: string]: string }
   /** What the experiment's ids identify: `user` by default. */
   readonly unit: string
   readonly state: ExperimentState
-  /** Starts at 1; every payload or overlay change adds one. A label change does not. */
+  /** Starts at 1; every payload or overlay change adds one. A label or notes change does not. */
   readonly revision: number
   /** The earlier experiment this one continues, when it was created with `continueFrom`. */
   readonly continueFrom?: string
@@ -243,6 +280,13 @@ export interface Experiment<T> {
   readonly archivedAt: string | null
   /** Every change, oldest first. */
   readonly history: readonly HistoryEntry[]
+  /**
+   * The SHA-256 of the instance document this result was read from or, after a write, of the one the
+   * write left in the store: the `configVersion` of `status()` and of the exposure event once a server
+   * has loaded it. Every change of the document makes a new one, to a label or to another experiment
+   * of the instance too.
+   */
+  readonly configVersion: string
 }
 
 /** Names an experiment on the instance. */
@@ -250,10 +294,16 @@ export interface ExperimentRef {
   readonly name: string
 }
 
-/** What `createExperiment` takes first: the experiment's name, and optionally its label and unit. */
+/** What `createExperiment` takes first: the experiment's name, and optionally its label, notes and unit. */
 export interface ExperimentSpec extends ExperimentRef {
   /** Free text for people: spaces, capitals, any language; it may repeat. */
   readonly label?: string
+  /**
+   * Short texts such as a goal, an owner or a link: at most 20, each key a name like an
+   * experiment's (but not `constructor` or `prototype`, which are `INVALID_PAYLOAD`), each value 1 to
+   * 1,000 characters, line breaks allowed. Never used when serving.
+   */
+  readonly notes?: { readonly [key: string]: string }
   /** What the ids identify; `user` when absent. */
   readonly unit?: string
 }
@@ -263,10 +313,10 @@ export interface WriteOptions {
   /** Who made the change: recorded in the history as given, unverified. */
   readonly operator?: string
   /**
-   * The version of the document the caller worked from, as `readExperiments` returned it: `null`
-   * for an instance that had no document. The call is refused as `CONFLICT`, and writes nothing,
-   * when the stored document is no longer that version. Absent: the call applies to whatever the
-   * store holds when it reads.
+   * The version of the document the caller worked from, as `readExperiments` returned it in
+   * `version` (not a `configVersion`): `null` for an instance that had no document. The call is
+   * refused as `CONFLICT`, and writes nothing, when the stored document is no longer that version.
+   * Absent: the call applies to whatever the store holds when it reads.
    */
   readonly expectedVersion?: string | null
 }
@@ -277,7 +327,7 @@ export interface CreateExperimentOptions extends WriteOptions {
   readonly continueFrom?: string
 }
 
-/** What `updateExperiment` may change. A `label` alone moves nobody and adds no revision. */
+/** What `updateExperiment` may change. A `label` or `notes` alone move nobody and add no revision. */
 export interface ExperimentChanges<T> {
   /** Fix the control's payload or overlays. */
   readonly control?: ArmInput<T>
@@ -285,6 +335,8 @@ export interface ExperimentChanges<T> {
   readonly variations?: readonly ArmInput<T>[]
   /** Replace the label; allowed in every state. */
   readonly label?: string
+  /** Replace the notes; `{}` removes them. Allowed in every state; adds no revision and moves nobody. */
+  readonly notes?: { readonly [key: string]: string }
   /**
    * Whole-number percentages, control first; only a never-live draft may change them. The `splits` of
    * a result, handed back exactly, change nothing in any state.
@@ -305,6 +357,11 @@ export interface ExperimentsRead<T> {
    * instance has no document yet.
    */
   readonly version: string | null
+  /**
+   * The SHA-256 of the document, as `status()` shows it on a server that has loaded this document;
+   * `null` when there is none. `version` is the store's own token, which only `expectedVersion` takes.
+   */
+  readonly configVersion: string | null
   /** Every experiment in every state, archived ones included. */
   readonly experiments: readonly Experiment<T>[]
 }
@@ -326,7 +383,7 @@ export interface ManagementHandle<T = JsonValue> {
     splits: readonly number[] | undefined,
     options?: CreateExperimentOptions,
   ): Promise<Experiment<T>>
-  /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label alone. */
+  /** Change payloads or overlays (a new revision), a draft's arms and splits, or the label and notes. */
   updateExperiment(
     ref: ExperimentRef,
     changes: ExperimentChanges<T>,
@@ -371,10 +428,16 @@ export interface Instance<T> extends ManagementHandle<T> {
    * for a `force` that names nothing that can be served (`FORCE_UNRESOLVED`).
    */
   getVariation(id: string | number, options?: GetVariationOptions): Variation<T>
+  /**
+   * As `getVariation`, but records nothing. Call `record` when the user has been shown it, and call
+   * it at the same moment in every arm, the control included: a user who is peeked and never
+   * recorded, by this or any other call, is left out of the result.
+   */
+  peekVariation(id: string | number, options?: GetVariationOptions): PeekedVariation<T>
 }
 
 /** What the static `OpenChameleon.manage` takes. */
-export interface ManageOptions {
+export interface ManageOptions<T = JsonValue> extends PayloadCheckOptions<T> {
   /** Where the documents live: any storage adapter. */
   readonly storage: IStorageAdapter
   /** The largest document read or written, in bytes. Default 1,048,576. */
@@ -392,7 +455,8 @@ export interface ManageOptions {
 /** What this server holds and how old it is, for a readiness probe or an alert. */
 export interface RuntimeStatus {
   /**
-   * True once every document the store lists was loaded, as `create` requires, or it lists none.
+   * True once every document the store lists was loaded, as `create` requires, or it lists none. With
+   * the `instances` option: once every document of the instances named was loaded or found missing.
    * From then on it stays true, since what is held keeps serving. It does not say that one
    * particular instance exists: look for that one in `instances`.
    */
@@ -411,19 +475,53 @@ export interface Chameleon {
   /** The instance called `name`; the same one every time for the same default. */
   getInstance<T>(name: string, options: InstanceOptions<T>): Instance<T>
   /**
-   * The management calls for the instance called `name`, with no default and no `getVariation`:
-   * for code that manages without serving. Payloads written through it are not shape-checked.
+   * The management calls for the instance called `name`, with no `getVariation`: for code that
+   * manages without serving. With a `default` or a `validate`, a payload that `createExperiment` or
+   * `updateExperiment` would write is checked as on an instance (`INVALID_PAYLOAD`); without either
+   * it is not checked, even when a type is named (`manage<Button>(name)`), and what is read back is
+   * never checked. It registers no instance and is not compared with `getInstance`'s default.
    */
-  manage(name: string): ManagementHandle
+  manage<T = JsonValue>(name: string, options?: PayloadCheckOptions<T>): ManagementHandle<T>
   /**
-   * The name of every instance that has a document, in alphabetical order; empty until the store
-   * has answered.
+   * The name of every instance whose document this server holds, in alphabetical order; empty until
+   * the store has answered. That is every instance in the store, unless the `instances` option names
+   * the ones to hold.
    */
   getAllInstances(): readonly string[]
-  /** The name of every instance whose document has a live experiment, in alphabetical order. */
+  /** The name of every instance held whose document has a live experiment, in alphabetical order. */
   getActiveInstances(): readonly string[]
   /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
   status(): RuntimeStatus
+  /**
+   * Read the document of the instance called `name` from the store now, with one request, and serve
+   * it from here on, for code that cannot wait for the next refresh. With the `instances` option it is
+   * also how a running server takes on an instance that was not named. Resolves to the version this
+   * server then holds, `null` when the store has no document for the name: the instance then serves
+   * its default.
+   *
+   * With `configVersion`, as a management call returned it, nothing is read when that is the version
+   * held. Otherwise the document is read, and what is held then can be another version: compare.
+   * Calls that wait at the same time share a read, but never one that began before the call, unless it
+   * brought the version asked for.
+   *
+   * Rejects with a `StorageError` (`STORAGE_FAILED`) when the store cannot be read or the document is
+   * refused, and what this server holds keeps serving; with a `StartupError` (`CLOSED`) after
+   * `close()`, unless the version asked for is held; with `INVALID_NAME` or a `TypeError` for an
+   * argument that cannot be right.
+   */
+  refreshInstance(
+    name: string,
+    options?: { readonly configVersion?: string },
+  ): Promise<{ readonly configVersion: string | null }>
+  /**
+   * Stop holding the instance called `name`, with the `instances` option: its memory is given back and
+   * refreshes no longer read it. The document stays in the store. What `getInstance` returned for it
+   * serves its default from then on; to use the instance again, call `refreshInstance` and
+   * `getInstance` again. A write made through this object holds its instance, also one that is still
+   * under way when it is let go. Does nothing for an instance that is not held. Throws a `TypeError` without
+   * the `instances` option, where a server holds everything the store has.
+   */
+  releaseInstance(name: string): void
   /**
    * Resolves when `status().ready` is true: everything the store lists is loaded. Without
    * `timeoutMs` it waits as long as it takes. With it, it rejects with a `StartupError`

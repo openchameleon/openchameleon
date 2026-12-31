@@ -7,6 +7,7 @@ import { RefusedError, UsageError } from './errors.js'
 export interface ExperimentFile {
   readonly name: string
   readonly label?: string
+  readonly notes?: { readonly [key: string]: string }
   readonly unit?: string
   readonly continueFrom?: string
   readonly control: ArmInput<JsonValue>
@@ -59,11 +60,17 @@ function arm(value: unknown, where: string): ArmInput<JsonValue> {
 /** Check the shape of a parsed experiment file; the library checks every rule after this. */
 export function checkExperimentFile(value: unknown): ExperimentFile {
   if (!isObject(value)) refuse('the file must hold a JSON object')
-  checkKeys(value, ['name', 'label', 'unit', 'control', 'variations', 'splits', 'continueFrom'], '')
+  checkKeys(
+    value,
+    ['name', 'label', 'notes', 'unit', 'control', 'variations', 'splits', 'continueFrom'],
+    '',
+  )
   const name = text(value, 'name', '')
   if (name === undefined) refuse("'name' is required")
   const label = text(value, 'label', '')
   const unit = text(value, 'unit', '')
+  const { notes } = value
+  if (notes !== undefined && !isObject(notes)) refuse("'notes' must be an object of names to texts")
   const continueFrom = text(value, 'continueFrom', '')
   if (continueFrom !== undefined && continueFrom === name) {
     refuse("'continueFrom' must name an earlier experiment, not the experiment itself")
@@ -82,6 +89,7 @@ export function checkExperimentFile(value: unknown): ExperimentFile {
   return {
     name,
     ...(label === undefined ? {} : { label }),
+    ...(notes === undefined ? {} : { notes: notes as Record<string, string> }),
     ...(unit === undefined ? {} : { unit }),
     ...(continueFrom === undefined ? {} : { continueFrom }),
     control: arm(value.control, 'control'),

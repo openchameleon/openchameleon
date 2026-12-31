@@ -1,7 +1,7 @@
 import { ValidationError } from './errors.js'
 import type { ValidationErrorCode } from './errors.js'
 
-/** The eight kinds of history entry. */
+/** The nine kinds of history entry. */
 export const HISTORY_CHANGES = [
   'create',
   'activate',
@@ -9,6 +9,7 @@ export const HISTORY_CHANGES = [
   'swap',
   'update',
   'label',
+  'notes',
   'archive',
   'unarchive',
 ] as const
@@ -39,6 +40,7 @@ export const CHANGES = [
   'swap',
   'update',
   'label',
+  'notes',
   'archive',
   'unarchive',
   'delete',
@@ -67,6 +69,7 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
       swap: to('live'),
       update: to('draft'),
       label: to('draft'),
+      notes: to('draft'),
       archive: to('archived'),
       unarchive: refuse('INVALID_STATE'),
       delete: refuse('NOT_ARCHIVED'),
@@ -77,6 +80,7 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
       swap: to('stopped'),
       update: to('live'),
       label: to('live'),
+      notes: to('live'),
       archive: refuse('EXPERIMENT_IS_LIVE'),
       unarchive: refuse('INVALID_STATE'),
       delete: refuse('NOT_ARCHIVED'),
@@ -87,6 +91,7 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
       swap: to('live'),
       update: to('stopped'),
       label: to('stopped'),
+      notes: to('stopped'),
       archive: to('archived'),
       unarchive: refuse('INVALID_STATE'),
       delete: refuse('NOT_ARCHIVED'),
@@ -97,6 +102,7 @@ export const TRANSITIONS: Readonly<Record<ExperimentState, Readonly<Record<Chang
       swap: refuse('INVALID_STATE'),
       update: refuse('INVALID_STATE'),
       label: to('archived'),
+      notes: to('archived'),
       archive: refuse('INVALID_STATE'),
       unarchive: to('stopped'),
       delete: to('gone'),

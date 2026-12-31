@@ -46,9 +46,42 @@ describe('the management calls are typed', () => {
   })
 
   it('chameleon.manage returns the handle and the static manage returns a promise of one', () => {
-    expectTypeOf<Chameleon['manage']>().returns.toEqualTypeOf<ManagementHandle>()
-    expectTypeOf(OpenChameleon.manage).parameter(1).toEqualTypeOf<ManageOptions>()
-    expectTypeOf(OpenChameleon.manage).returns.resolves.toEqualTypeOf<ManagementHandle>()
+    const call = (chameleon: Chameleon, options: ManageOptions): void => {
+      expectTypeOf(chameleon.manage('paywall')).toEqualTypeOf<ManagementHandle>()
+      expectTypeOf(OpenChameleon.manage('paywall', options)).resolves.toEqualTypeOf<
+        ManagementHandle<JsonValueOf>
+      >()
+      // @ts-expect-error the static manage needs a storage
+      void OpenChameleon.manage('paywall', {})
+    }
+    expectTypeOf(call).toBeFunction()
+  })
+
+  it('a management handle is typed by the default or the validate it is given', () => {
+    const call = (
+      chameleon: Chameleon,
+      storage: ManageOptions['storage'],
+      isPaywall: (payload: unknown) => payload is Paywall,
+    ): void => {
+      const paywall = { layout: 'classic', trialDays: 7 }
+      expectTypeOf(chameleon.manage('paywall', { default: paywall })).toEqualTypeOf<
+        ManagementHandle<Paywall>
+      >()
+      expectTypeOf(chameleon.manage('paywall', { validate: isPaywall })).toEqualTypeOf<
+        ManagementHandle<Paywall>
+      >()
+      expectTypeOf(
+        OpenChameleon.manage('paywall', { storage, default: paywall }),
+      ).resolves.toEqualTypeOf<ManagementHandle<Paywall>>()
+      expectTypeOf(
+        OpenChameleon.manage('paywall', { storage, validate: isPaywall }),
+      ).resolves.toEqualTypeOf<ManagementHandle<Paywall>>()
+      const admin = chameleon.manage('paywall', { default: paywall })
+      const wrong = { name: 'control', data: { layout: 1 } }
+      // @ts-expect-error a payload of the wrong type for the handle's default
+      void admin.createExperiment({ name: 'x' }, wrong, [], [100])
+    }
+    expectTypeOf(call).toBeFunction()
   })
 
   it('JsonValue is exported, so a caller can name what a locale overlay holds', () => {

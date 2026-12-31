@@ -13,6 +13,7 @@ expected to change. An item marked planned is intended, not promised.
 - [0.2.0](#020)
 - [0.3.0](#030)
 - [0.3.1](#031)
+- [0.4.0 (in progress)](#040-in-progress)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -76,6 +77,22 @@ A small release: nothing in it breaks, and no document changes.
 - **Examples for `onExposure`.** The library calls `onExposure` when a user is put in a variation and shown it, so
   the team can send it to its analytics, and sends nothing itself. [Send exposures](guide/send-exposures.md) holds small, tested
   examples to copy: a sender with batches and retries, an HTTP address and a table. One becomes a package when two teams ask for the same code.
+
+## 0.4.0 (in progress)
+
+- **Read one instance now.** `chameleon.refreshInstance(name)` brings one instance up to date at once, for something that is sent
+  only once, and every management result says which version of the document it belongs to (`configVersion`). [Send something
+  once](guide/usage.md#send-something-once) shows it.
+- **Check a payload when managing.** `manage` takes your `default` or `validate`, so a script or admin tool is refused a payload
+  the application could not show, without serving anything.
+- **Notes on an experiment.** A few short texts (a goal, an owner, a link) travel with an experiment, for people and admin tools,
+  never for serving. Once a note has been changed, 0.3.x refuses the document.
+- **Hold only some instances.** A server can name the instances it needs, take one on while it runs and let it go again. It then reads
+  only those, however many the store has. [What each choice costs](guide/limits-and-scale.md#all-instances-or-only-some) is worked out.
+- **Look now, record later.** `peekVariation` answers as `getVariation` does without recording an exposure; the exposure is
+  recorded by the function, or sent from the data, that comes with the answer.
+- **Moving from `aws-chameleon` one instance at a time.** `openchameleon import --only` moves the instances named,
+  and `--map` adds each to one map.
 
 ## What is next
 

@@ -1,5 +1,6 @@
 import { openManagement } from '../runtime/management.js'
 import { Runtime } from '../runtime/runtime.js'
+import type { JsonValue } from '../core/json.js'
 import type { Chameleon, CreateOptions, ManageOptions, ManagementHandle } from '../runtime/types.js'
 
 /**
@@ -30,12 +31,14 @@ export const OpenChameleon = {
   },
 
   /**
-   * The management calls for one instance, for code that has no default to give: the CLI, admin
+   * The management calls for one instance, for code that manages without serving: the CLI, admin
    * scripts and CI jobs. It reads only that instance's document, lists nothing, starts no timer and
    * warns about nothing. Rejects with a `StartupError` when the store cannot be read or the document
-   * is invalid. Payloads written through it are not shape-checked; every server checks them on load.
+   * is invalid. With a `default` or a `validate`, a payload that `createExperiment` or
+   * `updateExperiment` would write is checked as on an instance (`INVALID_PAYLOAD`); without either
+   * it is not checked, and every server checks it on load.
    */
-  manage(name: string, options: ManageOptions): Promise<ManagementHandle> {
+  manage<T = JsonValue>(name: string, options: ManageOptions<T>): Promise<ManagementHandle<T>> {
     return openManagement(name, options)
   },
 } as const

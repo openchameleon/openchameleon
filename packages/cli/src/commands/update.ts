@@ -58,23 +58,50 @@ function differencesOf(before: Listed, file: UpdateFile): Difference[] {
   return differences
 }
 
+/** What `--label`, `--note` and `--clear-notes` would change. */
+function aboutDifferences(
+  before: Listed,
+  label: string | undefined,
+  notes: Readonly<Record<string, string>> | undefined,
+): Difference[] {
+  const differences: Difference[] = []
+  if (label !== undefined && before.label !== label) {
+    differences.push({ field: 'label', before: before.label ?? null, after: label })
+  }
+  if (notes !== undefined && !same(before.notes ?? {}, notes)) {
+    const after = Object.keys(notes).length === 0 ? null : notes
+    differences.push({ field: 'notes', before: before.notes ?? null, after })
+  }
+  return differences
+}
+
 export const update: Command = {
   name: 'update',
   usage: '<instance> <experiment> [file]',
   summary:
-    'fix payloads, overlays or (for a never-live draft) splits from a file as a new revision, or change the label alone with --label <text>',
+    'fix payloads, overlays or (for a never-live draft) splits from a file as a new revision, or change the label (--label) or notes (--note, --clear-notes) alone',
   arguments: { min: 2, max: 3 },
   async run(context) {
     const [instance, name, path] = context.args as [string, string, string | undefined]
     const { label } = context
-    if (path !== undefined && label !== undefined) {
+    if (context.flags.notes !== undefined && context.flags.clearNotes) {
+      throw new UsageError('give --note or --clear-notes, not both')
+    }
+    const notes = context.flags.clearNotes ? {} : context.flags.notes
+    // What the flags change: the fields that move nobody.
+    const about = {
+      ...(label === undefined ? {} : { label }),
+      ...(notes === undefined ? {} : { notes }),
+    }
+    const flagged = label !== undefined || notes !== undefined
+    if (path !== undefined && flagged) {
       throw new UsageError(
-        'give a file or --label, not both: a label change adds no revision, a file change adds one',
+        'give a file or --label, --note and --clear-notes, not both: these add no revision, a file change adds one',
       )
     }
-    if (path === undefined && label === undefined) {
+    if (path === undefined && !flagged) {
       throw new UsageError(
-        'nothing to change: give a file of { "control"?, "variations"?, "splits"? } or --label <text>',
+        'nothing to change: give a file of { "control"?, "variations"?, "splits"? }, --label <text>, --note <key=value> or --clear-notes',
       )
     }
     const file = path === undefined ? undefined : await readUpdateFile(context.io.cwd, path)
@@ -90,12 +117,8 @@ export const update: Command = {
       plan: (experiments) => {
         const before = locate(experiments, instance, name)
         const differences: Difference[] =
-          file === undefined
-            ? before.label === label
-              ? []
-              : [{ field: 'label', before: before.label ?? null, after: label }]
-            : differencesOf(before, file)
-        // A label alone moves nobody, so only a content change to a live experiment asks for a yes.
+          file === undefined ? aboutDifferences(before, label, notes) : differencesOf(before, file)
+        // A label or notes alone moves nobody, so only a content change to a live experiment asks for a yes.
         return {
           summary: `update '${name}' in '${instance}'`,
           differences,
@@ -105,12 +128,7 @@ export const update: Command = {
               : null,
         }
       },
-      call: (handle, options) =>
-        handle.updateExperiment(
-          { name },
-          file === undefined ? { label: label as string } : file,
-          options,
-        ),
+      call: (handle, options) => handle.updateExperiment({ name }, file ?? about, options),
       ...(defaultValue === undefined ? {} : { check: { defaultValue, arms } }),
     })
     if (defaultValue === undefined && arms.length > 0 && plan.differences.length > 0) {

@@ -19,12 +19,15 @@ Where it sits: `src/core` (pure documents, history, shape check, overlay merge) 
 src/runtime/
 ├── runtime.ts     Runtime: start and startInBackground, refresh loop, waitUntilReady, on/off, getInstance, manage, getAllInstances, getActiveInstances, status, close
 ├── events.ts      the typed listeners behind on/off: order, late ready, held errors, failing listeners
-├── serve.ts       getVariation's request path: id, assignment, locale, force; the one point that records an exposure
+├── serve.ts       the request path of getVariation and peekVariation: id, assignment, locale, force; the one point an exposure comes from
 ├── exposure.ts    the onExposure sink: builds the event, calls the function, contains every failure
 ├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
+├── pass.ts        one refresh pass: list the store, or read the instances asked for; what it found, applied by runtime.ts
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
 ├── management.ts  Management: the management calls (read, apply, compare-and-set write); openManagement, the static manage
+├── payload-check.ts how a payload is judged (shape or validate): getInstance and the manage handles share it
 ├── experiment.ts  toExperiment: a stored experiment and its replayed view as the result a management call returns
+├── shared-reads.ts reads of one instance, shared by the callers that wait at the same time
 ├── staleness.ts   the streak of refreshes that did not fully succeed, and which line each earns
 ├── reporter.ts    the one place a line leaves: logger, the error event, the rate limit, LISTENER_FAILED
 ├── clock.ts       Clock and Random, and the real clock (timers hold the process open only when asked)
@@ -38,6 +41,8 @@ src/runtime/
 - [Events and waitUntilReady](#events-and-waituntilready)
 - [An emptied store, a missing document, a refused or unread one](#an-emptied-store-a-missing-document-a-refused-or-unread-one)
 - [One refresh](#one-refresh)
+- [One instance now](#one-instance-now)
+- [Only the instances asked for](#only-the-instances-asked-for)
 - [The last good copy](#the-last-good-copy)
 - [What `status()` answers](#what-status-answers)
 - [The snapshot and what `getVariation` reads](#the-snapshot-and-what-getvariation-reads)
@@ -138,12 +143,12 @@ Worked example, store down at 12:00:00 with a 30 s interval:
 `error` event nobody listens to. `on` and `off` return the object; an unknown event or a listener that
 is not a function is a `TypeError`.
 
-| Event     | Raised                                                                          | Payload                                    |
-| --------- | ------------------------------------------------------------------------------- | ------------------------------------------ |
-| `ready`   | once, when `status().ready` turns true; a later listener is told in a microtask | `{ instances: [{ name, configVersion }] }` |
-| `change`  | once ready, after a refresh that changed or removed something served            | `{ changed, removed }`                     |
-| `refresh` | after each pass that read what it had to, except the first listing that answers | `{ changed, removed }`                     |
-| `error`   | with each `warn` or `error` line, except `LISTENER_FAILED`                      | `{ code, level, instance?, message }`      |
+| Event     | Raised                                                                                    | Payload                                    |
+| --------- | ----------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `ready`   | once, when `status().ready` turns true; a later listener is told in a microtask           | `{ instances: [{ name, configVersion }] }` |
+| `change`  | once ready, after a refresh or `refreshInstance` that changed or removed something served | `{ changed, removed }`                     |
+| `refresh` | after each pass that read what it had to, except the first listing that answers           | `{ changed, removed }`                     |
+| `error`   | with each `warn` or `error` line, except `LISTENER_FAILED`                                | `{ code, level, instance?, message }`      |
 
 - When one refresh raises both, `change` comes before `refresh`. A pass with a failed read raises
   `change` for what it applied and no `refresh`. A write made by this process is in neither list.
@@ -295,6 +300,60 @@ started is new in the listing and is read at the next refresh. A document the li
 default again, unless the listing shows no document at all (see
 [An emptied store](#an-emptied-store-a-missing-document-a-refused-or-unread-one)).
 
+## One instance now
+
+`refreshInstance(name, { configVersion })` reads one document outside the timer.
+
+```
+ refreshInstance(name, { configVersion })
+   │  a bad name or a configVersion that is not text ──► INVALID_NAME, TypeError
+   │  that version is held ──► resolves, no request
+   │  closed ──► StartupError CLOSED, in a later turn of the event loop
+   ▼
+ a read of this instance is running?  ── no ──► start one
+   │ yes: wait for it; did it bring the version asked for? ──► resolves
+   │ no: one new read, shared by everybody who was waiting            (shared-reads.ts)
+   ▼
+ read <instance>.json with the held version as ifNoneMatch, given up after 30 seconds or at close()
+   │  a pass or a write taught this server something else meanwhile ──► read again
+   │  store failure, refused document ──► StorageError STORAGE_FAILED; what is held keeps serving; no log line
+   │  unchanged ──► resolves with the version held
+   │  not found ──► the instance is dropped: INSTANCE_REMOVED, change { removed }; resolves with null
+   ▼
+ the snapshot is replaced for this instance; change { changed } once ready; resolves with the new version
+```
+
+- Which answer is the newer one is decided by the rule [above](#management) (what can still be stale in memory). A pass that asked earlier and ends later changes nothing here, also when this read
+  only confirmed what was held, or found that there is no document.
+- A call that waited for another one's read and then needs one of its own can wait twice as long: up to a minute when the store does not answer.
+- Before the first listing has answered, a document read this way is served and shown by `status()`; one that was only written here is not.
+- The staleness streak, `lastGoodRefreshAt` and `refresh` are about whole passes, so it touches none of them.
+- The timer of the read is held: the caller waits, and a program may have nothing else running.
+
+## Only the instances asked for
+
+With the `instances` option the runtime keeps a set of names, and a pass reads each of them instead of listing the store (`readAsked` in `pass.ts`; `readListed` is the other way). Everything after that is the same: what
+came back is applied by the same code, with the same lines and events.
+
+```
+ the names given to create ─┐
+ refreshInstance found one ─┼──► the set ──► each pass: read every one of them, 8 at a time,
+ a write made here ─────────┘       ▲                   with the held version (or the refused one) as ifNoneMatch
+                                    │
+                    releaseInstance ┘ takes it out, with its document, its view and its registration
+```
+
+- **Unchanged** answers mean nothing changed, except for a document that was refused at that very version: it is refused still, and is not downloaded again.
+- **Missing** documents are dropped one by one with `INSTANCE_REMOVED`. When held documents are missing and none of the others is seen to be there, the pass keeps them all: as an emptied store (`STORE_EMPTY`), or, when another one could not be read, as a failed read (`REFRESH_FAILED`), since that one may be there.
+- **A pass and a change of the set** can overlap. What `refreshInstance` took on meanwhile stays, and what was let go is not brought back by the pass. A `refreshInstance` that is running when its instance is let
+  go wins: its caller is about to use what it resolved to. So does a write that is still under way.
+- **`getInstance` for a name that is not in the set** works, since the document may come later. Its first default logs `INSTANCE_NOT_LOADED`. The check sits on the path an instance with no live experiment takes, so a request for a live one pays
+  nothing for it.
+- **An instance that was let go** keeps answering through the object the application still has: always its own default, never the document of a later instance with the same name, whose default may have another shape. That is logged as
+  `INSTANCE_NOT_LOADED` too, once, with the advice to call `getInstance` again.
+- **One document that never answers** holds up a pass until its deadline, and with it the next refresh of the others, as in a pass that lists.
+- With an empty set a pass asks the store for nothing and succeeds, so `create({ instances: [] })` says nothing about whether the store can be reached.
+
 ## The last good copy
 
 ```
@@ -395,6 +454,11 @@ on the instance (`instance.default`, deep-frozen).
 - **`validate`**: it alone decides, and must return exactly `true` (a throw, or any other value, is a
   failure); the default must pass it, or `getInstance` throws `INVALID_PAYLOAD` and registers nothing.
 
+`chameleon.manage(name, options)` and the static `manage` build the same check (`payload-check.ts`) from
+an optional `default` and `validate`, either of which may be given alone, and refuse the same bad ones
+with the same errors, a `default` that is given as `undefined` included. Such a handle registers no instance, so nothing compares its default with
+`getInstance`'s, and it checks only the payloads its own `createExperiment` and `updateExperiment` write.
+
 Every payload of every experiment that is not archived is checked when `getInstance` first supplies
 the default and whenever that instance's document is loaded. An experiment with a failing base payload
 is not servable on that server (everyone gets the default, `variation: null`) and `INVALID_PAYLOAD`
@@ -444,7 +508,7 @@ what each call may do; this class only moves documents between the store and tho
    │  becomes ConflictError CONFLICT, as does a change that would write nothing
    ▼
  apply the change (pure)                        refusals: ValidationError / NotFoundError, store untouched
-   │  payloads written are checked on a getInstance handle (INVALID_PAYLOAD); not on a manage handle
+   │  payloads written are checked on an instance, and on a manage handle given a default or validate (INVALID_PAYLOAD)
    │  nothing changed (an update with equal values) ──► resolve now, no write
    ▼
  serialize (the same checks a read makes; DOCUMENT_TOO_LARGE past maxDocumentBytes)
@@ -464,43 +528,52 @@ what each call may do; this class only moves documents between the store and tho
   below). The static handle has no refresh: it holds the document it read when it opened and
   replaces it with every document it later reads or writes. The archived experiments are never in
   memory: `getAllArchivedExperiments()` reads the store.
-- **What can still be stale in memory.** A refresh pass takes the entries when it starts, before it
-  lists the store, and installs what it read when it finishes. A write that lands in between
-  replaces an entry the pass started from, so the finish keeps that entry and drops the pass's
-  reading of it, for every instance the write touched (an instance the write created included);
-  instances the write did not touch are updated as usual. Two writes to one instance made by this
-  process are ordered by the order their reads came back: each later write read the document its
-  predecessor wrote, so its read came back after the predecessor's, and a result that arrives after
-  a later write's result is dropped. What can still be behind: a write made by another process lands
-  in the store after this process's pass has read that instance, and this process serves the older
-  document until the next refresh, at most one interval plus the time a pass takes; and if
-  installing a landed write in memory ever throws, the call still resolves (its write landed) and
-  the next refresh installs the document, at most one interval later. One narrow case can also put
-  an older document back in memory: a write lands but its call then fails, so nothing is remembered;
-  a refresh installs the newer document; then an earlier write's late result arrives and replaces
-  it, until the next refresh. The refresh keeps no read order of what it installs, so it cannot tell
-  that result is older. The store is never affected by any of this: it is only ever written by a
-  call's own compare-and-set. The static handle replaces its copy with every document it reads and
-  with each write in the same read order, so an older write result never replaces a newer one; a
-  read is a point-in-time view and replaces the copy as it arrives.
+- **What can still be stale in memory.** The store is asked and answers at different moments, and a version is a hash, which does not say
+  which of two documents came first. So the runtime numbers the moments: each time it asks the store, and each time an answer comes. One rule
+  decides everywhere (`#knownAfter`): an answer is taken only when it was **asked for after** the last thing this server learned about that
+  instance had come. Then it is surely newer.
+
+```
+ held:     asked 3 ├──────┤ answered 6
+ answer:                     asked 7 ├───┤       asked later: newer, taken
+ answer:        asked 4 ├────────┤               overlaps: it cannot be told which is newer
+                                                   a refresh pass      keeps what is held; the next pass settles it
+                                                   refreshInstance     asks the store again
+                                                   a write made here   asks the store again, before the call resolves,
+                                                                       unless what is held is what it replaced
+```
+
+A write knows one thing more: which version it replaced. When that is the version held, the write is the newer one, whatever overlapped, and nothing is asked. (A write that created the document replaced none, which says nothing: it may have been deleted again.) The one
+order this gets wrong, until the next refresh, is the replaced bytes coming back while the write is under way: somebody copies the old file back, or the write only added a draft that another
+process archives and deletes at once.
+
+Otherwise an older document never replaces a newer one. What can be behind is a change of another process that landed after this server last asked: it is served from
+the next refresh. When a write's document cannot be installed in memory the call still resolves, since the write has landed, and the next refresh installs it. The static handle keeps the document
+it last read or wrote, and drops the late answer of a write that a later one has followed.
+
 - **The static `manage` reads one document.** Opening reads `<name>.json` and nothing else: no listing,
   no other instance, no timer (it uses the clock only for `now`), no log line and no exposure warning,
   so a refused document elsewhere cannot stop it. It rejects with `StartupError` when that document
   cannot be read, with the codes `create` uses. It accepts `maxDocumentBytes` and
   `maxLocaleValues` as `create` does.
 - **Results.** Each write resolves to an `Experiment` built by `toExperiment`: the stored fields, the
-  state and the five times found by replaying the history, the splits as the stored counts divided by 100, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
-  `deleteExperiment` resolves to the experiment as it was.
+  state and the five times found by replaying the history, the splits as the stored counts divided by 100, the overlays as stored, and the `configVersion` of the document read or written. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
+  `deleteExperiment` resolves to the experiment as it was, with the `configVersion` of the document without it.
 - **The time of a change** is the clock's `now` when the call starts applying, as ISO 8601 in UTC; the
   operator is recorded as given.
 - **One write per call.** A swap changes two experiments in one document and one write; archive,
   unarchive and delete are one write each.
-- **Payloads are checked** only for the arms a call writes, so a label change never fails on an old payload. A
+- **Payloads are checked** only for the arms a call writes, so a label change never fails on an old payload.
+  `activateExperiment` and `swapExperiment` write none and check none, so a payload stored without a check can
+  be activated; a server then serves its default and logs `INVALID_PAYLOAD`. A
   label can be replaced, even by an empty string, but not removed.
+- **Notes** (`updateExperiment`'s `notes`) replace all the notes, `{}` removes them, and a change is a `notes`
+  history entry with no new revision. They are in the management results only: the request path never reads them,
+  and no exposure, event or log line holds one. The rules are in the [core README](../core/README.md).
 - **No deadline.** Unlike a refresh pass, a call waits for the adapter: a store that never answers leaves the
   promise pending, because a timer would break "starts no timer".
 - **`readExperiments` is one read** of the store, so its version belongs to exactly the experiments returned; a
-  missing document reads as `{ version: null, experiments: [] }`.
+  missing document reads as `{ version: null, configVersion: null, experiments: [] }`.
 - **An adapter that answers `unchanged` to a read that sent no version** breaks the adapter rules: opening
   rejects with `STORE_UNREACHABLE` and a later call with `STORAGE_FAILED`, never treating it as an empty document.
 
@@ -538,7 +611,7 @@ does not resolve.
    ├─ placeId(seed, id): the id rule and the bucket, once
    │     invalid ─► log INVALID_ID ─► default, nulls
    │     assigned to the first arm whose end is above the bucket ─► the one place an assignment is made
-   │                           ─► the arm's prepared result for the locale ─► exposure ─► return it
+   │                           ─► the arm's prepared result for the locale ─► context.expose ─► return it
    ▼
  pick by locale: canonical request tag exact ─► language alone ─► the arm's base
 ```
@@ -630,6 +703,9 @@ case: canonicalizing the requested tag costs more than the rest of the call (lik
 `onExposure` is the function a team passes to `create`. **Called when a user is put in a variation and
 shown it. Send it to your analytics.** The library sends nothing anywhere itself.
 
+An id put in an arm records one exposure, unless the code asked to look first; then the exposure is
+recorded by the function, or sent from the data, that came with the answer.
+
 ```
  getVariation(id, options)
    ├─ force given ───────────────────────────────────────► forced view         no exposure
@@ -643,6 +719,31 @@ shown it. Send it to your analytics.** The library sends nothing anywhere itself
         ▼
       return the result            (the library never awaits onExposure and keeps no queue)
 ```
+
+### Look now, record later
+
+`peekVariation(id, options)` is the same `serve`, called with a context whose `expose` holds the facts of the
+assignment instead of recording them. So the view, the log lines and `FORCE_UNRESOLVED` cannot differ from
+`getVariation`'s, and `getVariation` pays nothing for it.
+
+```
+Figure: one request path, two endings (expected)
+
+ getVariation(id)  ─► serve ─► serveAssigned ─► context.expose = record now ─► onExposure
+ peekVariation(id) ─► serve ─► serveAssigned ─► context.expose = hold ─► build the event, freeze it
+                                                        └─► { view, exposure, record }
+                                                 later: record() ─► onExposure(copy, stamped now)
+```
+
+- `exposure` is built at the peek, with the time of the peek, and is there also without an `onExposure`. It is
+  frozen, plain JSON data, and `null` for the default, a forced view and an invalid id.
+- `record()` hands `onExposure` a fresh copy of it, stamped with the time of the recording. So it records the
+  experiment, arm, revision and `configVersion` of the peek, whatever happened to the experiment since. It works
+  once for each peek, does nothing without an exposure or an `onExposure`, and never throws.
+- The result object is new for each call and frozen.
+- A clock that cannot make a timestamp at the peek gives `exposure: null` and an `ON_EXPOSURE_FAILED` line; the
+  view is unaffected.
+- A user who is peeked and never recorded, by this or any other call, is not in the result, and recording must not depend on the arm.
 
 The event has eleven fields and nothing else (never the payload, the locale or anything about the user):
 
@@ -680,7 +781,8 @@ instance per minute, shared with the `error` event) and both run in a microtask 
 string one (cut at 64 characters), never its message (which can hold the event). The name is the thrown
 value's type when it has no string `name`. Nothing reaches the caller of `getVariation`.
 
-**Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm,
+**Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm, and
+once for each `record()` of a peek that did,
 so a user gives one call per request; every repeat of one exposure has the same `exposureKey`. A call
 that fails is logged and not made again. The library does not
 de-duplicate, so its memory never grows with the number of users; the usage guide's recipe
@@ -720,21 +822,22 @@ A plain-object memo and a growing string, each planted in the sink once, both fa
 The level of each code is in `LOG_LEVELS` (`types.ts`). Every line is `logger.<level>(message,
 { code, ... })`; a `warn` or `error` line also raises the `error` event with the same code and message.
 
-| Code                     | Level | Written when                                                      | Fields beside `code`                                                                                                                                                              |
-| ------------------------ | ----- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EXPOSURES_NOT_RECORDED` | warn  | the first pass, `onExposure` missing                              | none                                                                                                                                                                              |
-| `REFRESH_FAILED`         | warn  | first store failure of a streak                                   | `error` (the failure kind)                                                                                                                                                        |
-| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour                      | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
-| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store            | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
-| `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one          | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
-| `STORE_EMPTY`            | error | no document listed while some are held; warn when ready with none | none                                                                                                                                                                              |
-| `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                         | `instance`                                                                                                                                                                        |
-| `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name           | `instance`                                                                                                                                                                        |
-| `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check               | `instance`, `experiment`, `variation`                                                                                                                                             |
-| `INVALID_ID`             | warn  | `getVariation` got an id it cannot bucket                         | `instance`, `idType`                                                                                                                                                              |
-| `ON_EXPOSURE_FAILED`     | error | `onExposure` threw or rejected                                    | `instance`, `errorName`, `errorCode` when it has one (never the error's message)                                                                                                  |
-| `LISTENER_FAILED`        | error | a listener of an event threw or rejected                          | `event`, `errorName`, and for `error` `forCode`                                                                                                                                   |
-| `NOT_READY`              | warn  | a default served before ready (`createInBackground`)              | none                                                                                                                                                                              |
+| Code                     | Level | Written when                                                                            | Fields beside `code`                                                                                                                                                              |
+| ------------------------ | ----- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXPOSURES_NOT_RECORDED` | warn  | the first pass, `onExposure` missing                                                    | none                                                                                                                                                                              |
+| `REFRESH_FAILED`         | warn  | first store failure of a streak                                                         | `error` (the failure kind)                                                                                                                                                        |
+| `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour                                            | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
+| `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store                                  | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
+| `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one                                | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
+| `STORE_EMPTY`            | error | no document found while some are held; warn when ready with none                        | none                                                                                                                                                                              |
+| `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                                               | `instance`                                                                                                                                                                        |
+| `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name                                 | `instance`                                                                                                                                                                        |
+| `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check                                     | `instance`, `experiment`, `variation`                                                                                                                                             |
+| `INVALID_ID`             | warn  | `getVariation` or `peekVariation` got an id it cannot bucket                            | `instance`, `idType`                                                                                                                                                              |
+| `ON_EXPOSURE_FAILED`     | error | `onExposure` threw or rejected                                                          | `instance`, `errorName`, `errorCode` when it has one (never the error's message)                                                                                                  |
+| `LISTENER_FAILED`        | error | a listener of an event threw or rejected                                                | `event`, `errorName`, and for `error` `forCode`                                                                                                                                   |
+| `NOT_READY`              | warn  | a default served before ready (`createInBackground`)                                    | none                                                                                                                                                                              |
+| `INSTANCE_NOT_LOADED`    | warn  | a default served for an instance not held (`instances` option), once until it is let go | `instance`                                                                                                                                                                        |
 
 `ON_EXPOSURE_FAILED` is written by the exposure path (see Exposure). Who is called with what is in
 [Events and waitUntilReady](#events-and-waituntilready). A logger that throws is ignored. No line and no
@@ -785,6 +888,9 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | `waitUntilReady`                               | the timeout passed; or `close()` before ready                                                                                                           | `StartupError` `NOT_READY`; or `CLOSED`                                                                                                                                                                                                |
 | `waitUntilReady`                               | a `timeoutMs` that is not an integer from 1 to 2^31 - 1                                                                                                 | a rejection with a `RangeError`                                                                                                                                                                                                        |
 | `on`, `off`                                    | an unknown event, or a listener that is not a function                                                                                                  | `TypeError`                                                                                                                                                                                                                            |
+| `refreshInstance`                              | a name that breaks the grammar; a `configVersion` that is not a string                                                                                  | `ValidationError` `INVALID_NAME`; `TypeError`                                                                                                                                                                                          |
+| `refreshInstance`                              | the store fails or does not answer in time, or the document is refused                                                                                  | `StorageError` `STORAGE_FAILED`; what is held keeps serving                                                                                                                                                                            |
+| `refreshInstance`                              | `close()` was called                                                                                                                                    | `StartupError` `CLOSED`                                                                                                                                                                                                                |
 | `getInstance`                                  | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
 | `getInstance`                                  | a default that is not plain JSON data (undefined, a function, a class instance)                                                                         | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | `getInstance`                                  | the same name with a different default                                                                                                                  | `ValidationError` `DEFAULT_MISMATCH`                                                                                                                                                                                                   |
@@ -795,18 +901,20 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | `manage` (static)                              | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`, before anything is read                                                                                                                                                                              |
 | `manage` (static)                              | the store refuses or cannot be reached; an other-format or invalid document                                                                             | `StartupError` `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `UNKNOWN_FORMAT_VERSION`, `INVALID_DOCUMENT`                                                                                                                                |
 | `chameleon.manage`                             | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
+| `manage` (either)                              | a `default` that is not plain JSON data (`undefined` too) or fails its `validate`                                                                       | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
+| `manage` (either)                              | a `validate` that is not a function                                                                                                                     | `TypeError`                                                                                                                                                                                                                            |
 | a write                                        | the experiment name passed on its own instead of `{ name }`                                                                                             | `TypeError`                                                                                                                                                                                                                            |
 | a write                                        | the adapter declares no compare-and-set                                                                                                                 | `StorageError` `CONDITIONAL_WRITES_UNSUPPORTED`, nothing read or written                                                                                                                                                               |
 | a write                                        | another write landed since the read (a lost compare-and-set)                                                                                            | `ConflictError` `CONFLICT`: read again and retry                                                                                                                                                                                       |
 | a write                                        | the call named an `expectedVersion` and the stored document is no longer that version                                                                   | `ConflictError` `CONFLICT`, nothing written: read again with `readExperiments` and decide                                                                                                                                              |
 | a write                                        | the change breaks a lifecycle rule or a field rule                                                                                                      | `ValidationError`: `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE`, `INVALID_STATE`, `LIVE_CHANGE_REFUSED`, `EXPERIMENT_IS_LIVE`, `NOT_ARCHIVED`, `CONTINUE_FROM_MISMATCH`, `LOCALES_INCOMPLETE`, `INVALID_SPLIT_TABLE`, `INVALID_NAME` |
-| a write                                        | a payload fails the instance's shape or `validate` (a `getInstance` handle), or has a forbidden key or is not plain data                                | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
+| a write                                        | a payload fails the instance's shape or `validate` (an instance, or a `manage` handle given either), or has a forbidden key or is not plain data        | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | a write                                        | the document would pass `maxDocumentBytes`, or pass `maxLocaleValues` payload values across locales, or the store answers `tooLarge`                    | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
 | a write or a read                              | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                     | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
 | a write or a read                              | the store fails, the adapter throws, or the stored document is invalid or of another format                                                             | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
 | `getAllArchivedExperiments`, `readExperiments` | the same read failures as a write                                                                                                                       | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
-| `getVariation`                                 | a `force` that names no servable experiment or variation, or is not well formed                                                                         | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
-| `getVariation`                                 | a bad id, a bad locale, no live experiment                                                                                                              | nothing thrown: the default, and `INVALID_ID` for a bad id                                                                                                                                                                             |
+| `getVariation`, `peekVariation`                | a `force` that names no servable experiment or variation, or is not well formed                                                                         | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
+| `getVariation`, `peekVariation`                | a bad id, a bad locale, no live experiment                                                                                                              | nothing thrown: the default, and `INVALID_ID` for a bad id                                                                                                                                                                             |
 
 ## Worked examples
 

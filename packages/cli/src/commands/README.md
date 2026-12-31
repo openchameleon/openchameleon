@@ -50,7 +50,7 @@ src/
    ├─ parseArguments ───────────── bad flag ──► UsageError (64)
    ├─ --help / --version ───────── print (JSON with --json), exit 0
    ├─ findCommand(word) ────────── unknown (delete-instance too) ──► UsageError (64)
-   ├─ checkArguments ───────────── wrong count, --label on a command other than update, --state or --search on a command other than show, or a flag of import on any other command ──► UsageError (64)
+   ├─ checkArguments ───────────── wrong count, --label or --clear-notes on a command other than update, --note on one other than create and update, --state or --search on a command other than show, or a flag of import on any other command ──► UsageError (64)
    ├─ checkDefaultFlags ────────── --default on a command that checks nothing, --defaults on one that takes --default ──► UsageError (64)
    ├─ command.run(context) ─────► { json, text, exitCode? }
    │     context.storage() ─ once ─► resolveTarget ─► warnings to stderr ─► io.storage(target) or createStorage(target)
@@ -167,7 +167,7 @@ by `applyChange` and `create`): not for a change that wrote nothing, and not for
 history.
 
 `create` is a draft, so it asks nothing and reports the experiment it made. `update` with a file asks
-only for a live experiment whose content would change; `update --label` and a file that changes
+only for a live experiment whose content would change; `update --label`, `--note`, `--clear-notes` and a file that changes
 nothing ask nothing (a no-op says `nothing to change`). `activate`, `deactivate`, `swap` and
 `delete` always ask. `archive` and `unarchive` do not. The diff is for showing: the library alone
 decides what is allowed, and its refusal is reported before the question (the rehearsal), exit 1 with
@@ -213,8 +213,8 @@ wrong shape, `explain` for an id the library refuses or a payload its `--default
 `DECLINED`: the answer was not a yes), or an unexpected defect; 2 a `ConflictError` (only a write can
 produce it); 3 a `NotFoundError` (an instance or an experiment that is not there); 4 a `StartupError`
 or `StorageError`, including a failed `init` probe; 64 a `UsageError` (an unknown command or flag, a
-wrong argument count, `--label`, `--state`, `--search`, `--default` or a flag of `import` on a command other than the one that takes it, `--default` on an `update` that changes no payload, `update` with neither a file nor
-`--label` or with both, an unreadable file or config). In `--json` an error is
+wrong argument count, `--label`, `--note`, `--clear-notes`, `--state`, `--search`, `--default` or a flag of `import` on a command other than the one that takes it, `--default` on an `update` that changes no payload, `update` with neither a file nor
+one of `--label`, `--note` and `--clear-notes`, or with both, `--note` with `--clear-notes`, notes in the file and with `--note`, an unreadable file or config). In `--json` an error is
 `{ "error": { code, message, exitCode, change? } }`; `change` is present only for a refused
 confirmation.
 

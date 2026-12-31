@@ -14,6 +14,7 @@ stated input) or **priced** (a published price, with its date).
 - [Measured](#measured)
 - [Derived](#derived)
 - [What the bucket requests cost](#what-the-bucket-requests-cost)
+- [All instances, or only some](#all-instances-or-only-some)
 - [Limits](#limits)
 
 ## What grows with what
@@ -40,22 +41,23 @@ the row that is not ASCII are 46 characters (47 UTF-8 bytes).
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
-| `getVariation` calls per second | 1 instance | 250 instances |
+| Calls per second                | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,270,437 |     2,883,979 |
-| with a locale                   |    468,792 |       435,660 |
-| an id that is not ASCII         |  1,161,349 |       997,478 |
-| no `onExposure`                 |  6,537,977 |     4,280,552 |
-| no live experiment              |  2,578,565 |     2,326,812 |
-| an invalid id                   |  4,543,917 |     2,947,463 |
-| a forced view                   | 13,452,940 |     5,841,880 |
+| a live experiment               |  4,080,229 |     2,875,740 |
+| with a locale                   |    442,134 |       409,089 |
+| an id that is not ASCII         |  1,151,438 |     1,005,029 |
+| no `onExposure`                 |  6,149,384 |     4,391,229 |
+| no live experiment              |  2,609,044 |     2,386,515 |
+| an invalid id                   |  4,251,844 |     2,852,014 |
+| a forced view                   | 12,495,054 |     6,052,277 |
+| `peekVariation`, never recorded |  2,921,597 |     2,161,839 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    82 ms |
-| One refresh with nothing changed      |  36.3 ms |
+| Start: `create()` over a local folder |    73 ms |
+| One refresh with nothing changed      |  35.2 ms |
 | Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
@@ -63,7 +65,7 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 ## Derived
 
 - **CPU.** At the table's rates over 250 instances, a server that calls `getVariation` 1,000 times a
-  second for a live experiment spends about 0.03 % of one core in it, and about 0.23 % with a locale on
+  second for a live experiment spends about 0.03 % of one core in it, and about 0.24 % with a locale on
   every call.
 - **Exposures.** One event for a 36-character id is about 400 bytes as JSON, so a billion assigned
   calls is about 400 GB sent to your analytics, before any compression or your own dropping of
@@ -97,6 +99,31 @@ Worked example (derived): 100 servers, 250 instances, ten document changes a mon
 
 Storage and data transfer are not counted. A longer `refreshIntervalMs` lowers the listings in
 proportion and delays a change by as much.
+
+## All instances, or only some
+
+By default a server holds every instance in its store. With the [`instances` option](../packages/openchameleon/README.md#hold-only-some-instances) it holds the ones it
+names, reads each at every refresh (an unchanged one sends no bytes) and never lists the store.
+
+```text
+Figure: one server, a 30-day month, a refresh every 30 s = 86,400 refreshes (derived, at the prices above)
+
+                                     at each refresh          requests a month      cost       read at a start
+ everything, 250 instances           1 listing                   86,400 listings    $0.43            250
+ everything, 6,000 instances         6 listings, 1,000 each     518,400 listings    $2.59          6,000
+ 3 of 6,000                          3 reads                    259,200 reads       $0.10              3
+ 15 of 6,000                         15 reads                 1,296,000 reads       $0.52             15
+ 250 of 6,000                        250 reads               21,600,000 reads       $8.64            250
+```
+
+A listing of up to 1,000 keys costs as much as 12.5 reads. So:
+
+- **Hold everything** when a server needs more than about a dozen instances for each 1,000 in the store.
+- **Name them** when it needs fewer.
+- **When some servers need many and some a few**, do not mix the two in one place: give the instances that come and go, such as campaigns, a prefix of their own. The servers
+  of the product hold everything under theirs, and whatever sends the campaigns holds only the ones being sent.
+
+Memory follows what is held, in both cases. On the file adapter nothing is priced, and an unchanged file is still read from the disk to compare it.
 
 ## Limits
 

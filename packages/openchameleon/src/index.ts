@@ -3,7 +3,7 @@
  *
  * This entry exports the runtime (`OpenChameleon.create`, `OpenChameleon.createInBackground` and
  * the static `OpenChameleon.manage`, with
- * `getInstance`, `getVariation` and the management calls), the file storage adapter `file()`, the
+ * `getInstance`, `getVariation`, `peekVariation` and the management calls), the file storage adapter `file()`, the
  * typed errors and their codes, and the types of all of them. Storage adapter authors import
  * `openchameleon/adapter-kit`, and their tests `openchameleon/testing`.
  */
@@ -57,6 +57,8 @@ export type {
   Logger,
   ManageOptions,
   ManagementHandle,
+  PayloadCheckOptions,
+  PeekedVariation,
   ReadyInfo,
   RefreshInfo,
   RuntimeStatus,
