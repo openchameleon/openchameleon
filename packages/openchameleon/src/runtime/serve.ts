@@ -2,7 +2,8 @@ import { normalizeId, placeId } from '../core/bucket.js'
 import { ValidationError } from '../core/errors.js'
 import type { JsonValue } from '../core/json.js'
 import { canonicalLocale } from '../core/names.js'
-import type { Expose } from './exposure.js'
+import { NOTHING_HELD } from './exposure.js'
+import type { Expose, Exposures, HeldExposure } from './exposure.js'
 import type { Line } from './reporter.js'
 import type { InstanceView, Served, ServedArm, ServedExperiment } from './snapshot.js'
 import type { GetVariationOptions } from './types.js'
@@ -12,7 +13,7 @@ export interface ServeContext {
   readonly name: string
   readonly default: JsonValue
   readonly report: (line: Line) => void
-  /** Records an exposure; absent when the app gave no `onExposure`. */
+  /** Takes an assignment's exposure; absent when the app gave no `onExposure`. */
   readonly expose?: Expose
   /** Told when a default is served because no experiment is live here; absent when nothing can be missing. */
   readonly noneLive?: () => void
@@ -100,8 +101,8 @@ function serveForced(view: InstanceView, force: unknown, locale: unknown): Serve
 
 /**
  * The one place an id is put in an arm: the arm whose range holds its bucket. It is also the only
- * place an exposure is recorded, after the result is chosen, so the default, a forced view and an
- * invalid id can never produce one.
+ * place an exposure comes from, after the result is chosen, so the default, a forced view and an
+ * invalid id can never produce one. `context.expose` records it, or holds it for a peek.
  */
 function serveAssigned(
   context: ServeContext,
@@ -154,4 +155,20 @@ export function serve(
     }
   }
   return unassigned(context)
+}
+
+/** `serve`, with the exposure held back instead of recorded. */
+export function peek(
+  context: ServeContext,
+  hold: Exposures['hold'],
+  view: InstanceView,
+  id: unknown,
+  options: GetVariationOptions | undefined,
+): HeldExposure & { readonly view: Served } {
+  let held = NOTHING_HELD
+  const expose: Expose = (facts) => {
+    held = hold(facts)
+  }
+  const served = serve({ ...context, expose }, view, id, options)
+  return Object.freeze({ view: served, exposure: held.exposure, record: held.record })
 }

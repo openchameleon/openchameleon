@@ -1,47 +1,52 @@
 {
-  "date": "2026-12-25",
+  "date": "2026-12-30",
   "node": "24.22.3",
   "cpu": "Apple M3 Pro",
   "calls": [
     {
       "name": "a live experiment",
-      "one": 4270437,
-      "many": 2883979
+      "one": 4080229,
+      "many": 2875740
     },
     {
       "name": "with a locale",
-      "one": 468792,
-      "many": 435660
+      "one": 442134,
+      "many": 409089
     },
     {
       "name": "an id that is not ASCII",
-      "one": 1161349,
-      "many": 997478
+      "one": 1151438,
+      "many": 1005029
     },
     {
       "name": "no `onExposure`",
-      "one": 6537977,
-      "many": 4280552
+      "one": 6149384,
+      "many": 4391229
     },
     {
       "name": "no live experiment",
-      "one": 2578565,
-      "many": 2326812
+      "one": 2609044,
+      "many": 2386515
     },
     {
       "name": "an invalid id",
-      "one": 4543917,
-      "many": 2947463
+      "one": 4251844,
+      "many": 2852014
     },
     {
       "name": "a forced view",
-      "one": 13452940,
-      "many": 5841880
+      "one": 12495054,
+      "many": 6052277
+    },
+    {
+      "name": "`peekVariation`, never recorded",
+      "one": 2921597,
+      "many": 2161839
     }
   ],
   "instances": {
-    "startMs": 82,
-    "refreshMs": 36.3,
+    "startMs": 73,
+    "refreshMs": 35.2,
     "heapKb": 48
   }
 }

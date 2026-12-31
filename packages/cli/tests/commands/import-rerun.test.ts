@@ -7,6 +7,7 @@ import { storageFailure, type IStorageAdapter } from 'openchameleon/adapter-kit'
 import { actionOf, leftOutAction } from '@/import/advice.js'
 import { exitCodeOf } from '@/import/outcome.js'
 import { createStorage } from '@/storage.js'
+import { wordingFor } from '@/import/wording.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
 import { arm } from '../helpers/seed.js'
@@ -591,9 +592,11 @@ describe('import: the exit rule and the advice', () => {
 
   it('calls a failed proof a bug, and does not tell anyone to restart what nobody is in', () => {
     const facts = {
-      names: { folders: new Set(['a']), instances: [], paths: new Set<string>() },
+      names: { folders: new Set(['a']), instances: [], paths: new Map(), unchecked: [] },
       served: new Map(),
       theirs: new Map(),
+      documents: new Map(),
+      words: wordingFor(false),
     }
     for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN']) {
       expect(actionOf(code, 'a', facts)).toContain('This is a bug in the import')
@@ -628,7 +631,7 @@ describe('import: the map', () => {
     expect(outcome.code).toBe(1)
     expect(await files()).toEqual(['m.csv'])
     expect(await readFile(join(h.dir, 'm.csv'), 'utf8')).toBe('mine')
-    expect(outcome.stdout).toContain('the map could not be written')
+    expect(outcome.stdout).toContain('the map may be partly written: run the same command again')
     expect(outcome.stdout).toContain('\nexit: 1')
   })
 

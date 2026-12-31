@@ -2,7 +2,7 @@ import { exposureKey } from '../core/exposure-key.js'
 import type { Clock } from './clock.js'
 import type { Line } from './reporter.js'
 import type { ServedArm, ServedExperiment } from './snapshot.js'
-import type { ExposureEvent } from './types.js'
+import type { ExposureEvent, PeekedVariation } from './types.js'
 
 /** What serving knows when it puts an id in an arm: enough to build the event. */
 export interface ExposureFacts {
@@ -15,8 +15,26 @@ export interface ExposureFacts {
   readonly configVersion: string
 }
 
-/** Records one exposure. Never throws. */
+/** Takes one assignment's exposure. Never throws. */
 export type Expose = (facts: ExposureFacts) => void
+
+/** The exposure of one peek: the event, and the function that records it. */
+export type HeldExposure = Pick<PeekedVariation<unknown>, 'exposure' | 'record'>
+
+const nothingToRecord = (): void => undefined
+
+/** What a peek holds when there is no exposure. */
+export const NOTHING_HELD: HeldExposure = Object.freeze({
+  exposure: null,
+  record: nothingToRecord,
+})
+
+export interface Exposures {
+  /** Records one exposure now. Absent when the app gave no `onExposure`. */
+  readonly expose?: Expose
+  /** Makes the event and records nothing until its `record` is called. Never throws. */
+  readonly hold: (facts: ExposureFacts) => HeldExposure
+}
 
 function safeText(read: () => unknown): string | undefined {
   try {
@@ -39,19 +57,20 @@ function failureFields(error: unknown): Record<string, unknown> {
 }
 
 export interface ExposureDeps {
-  readonly onExposure: (event: ExposureEvent) => unknown
+  /** Absent when the app gave none: a peek still gets its event, and nothing is recorded. */
+  readonly onExposure?: (event: ExposureEvent) => unknown
   readonly clock: Clock
   /** Delivers a request-path line after the call returns, under the shared rate limit. */
   readonly reportDeferred: (line: Line) => void
 }
 
 /**
- * The sink behind `onExposure`: builds the event, calls the function once and contains every way
+ * Everything behind `onExposure`: builds the event, calls the function once and contains every way
  * it can fail. A throw, a rejection, a thenable whose `then` throws, and a clock that cannot make a
  * timestamp are all reported as `ON_EXPOSURE_FAILED` after the call returns; none reaches the
  * caller, and nothing is held once the call has been handed over.
  */
-export function exposureSink(deps: ExposureDeps): Expose {
+export function exposures(deps: ExposureDeps): Exposures {
   const failed = (instance: string, error: unknown): void => {
     try {
       deps.reportDeferred({
@@ -76,36 +95,80 @@ export function exposureSink(deps: ExposureDeps): Expose {
     }
     return lastIso
   }
-  return (facts) => {
+  const eventOf = (facts: ExposureFacts): ExposureEvent => {
     const { instance, experiment, arm, unitId } = facts
-    try {
-      const event: ExposureEvent = {
-        schemaVersion: 1,
-        instance,
-        experiment: experiment.experiment.name,
-        variation: arm.name,
-        unit: experiment.experiment.unit,
-        unitId,
-        revision: experiment.view.revision,
-        configVersion: facts.configVersion,
-        algorithmVersion: experiment.experiment.algorithmVersion,
-        timestamp: timestamp(),
-        exposureKey: exposureKey(arm.keyPrefix, unitId),
-      }
-      const returned = deps.onExposure(event)
-      if (returned !== null && (typeof returned === 'object' || typeof returned === 'function')) {
-        const onRejected = (error: unknown): void => failed(instance, error)
-        const then = (returned as { then?: unknown }).then
-        if (typeof then === 'function') {
-          const next: unknown = then.call(returned, undefined, onRejected)
-          // A thenable's own `then` may hand back a promise that rejects: that one is handled too.
-          if (next !== null && (typeof next === 'object' || typeof next === 'function')) {
-            Promise.resolve(next).then(undefined, onRejected)
-          }
-        }
-      }
-    } catch (error) {
-      failed(instance, error)
+    return {
+      schemaVersion: 1,
+      instance,
+      experiment: experiment.experiment.name,
+      variation: arm.name,
+      unit: experiment.experiment.unit,
+      unitId,
+      revision: experiment.view.revision,
+      configVersion: facts.configVersion,
+      algorithmVersion: experiment.experiment.algorithmVersion,
+      timestamp: timestamp(),
+      exposureKey: exposureKey(arm.keyPrefix, unitId),
     }
   }
+
+  const { onExposure } = deps
+  /** Calls `onExposure`. A rejection is reported here; a throw is left to the caller. */
+  const handOver =
+    onExposure === undefined
+      ? undefined
+      : (event: ExposureEvent): void => {
+          const { instance } = event
+          const returned = onExposure(event)
+          if (
+            returned !== null &&
+            (typeof returned === 'object' || typeof returned === 'function')
+          ) {
+            const onRejected = (error: unknown): void => failed(instance, error)
+            const then = (returned as { then?: unknown }).then
+            if (typeof then === 'function') {
+              const next: unknown = then.call(returned, undefined, onRejected)
+              // A thenable's own `then` may hand back a promise that rejects: that one is handled too.
+              if (next !== null && (typeof next === 'object' || typeof next === 'function')) {
+                Promise.resolve(next).then(undefined, onRejected)
+              }
+            }
+          }
+        }
+
+  const recorder = (exposure: ExposureEvent): (() => void) => {
+    if (handOver === undefined) return nothingToRecord
+    let recorded = false
+    return () => {
+      if (recorded) return
+      // Set first: `onExposure` may call this again.
+      recorded = true
+      try {
+        // A fresh object, which the function may add to, stamped with the time it is recorded.
+        handOver({ ...exposure, timestamp: timestamp() })
+      } catch (error) {
+        failed(exposure.instance, error)
+      }
+    }
+  }
+
+  const hold = (facts: ExposureFacts): HeldExposure => {
+    try {
+      const exposure = Object.freeze(eventOf(facts))
+      return { exposure, record: recorder(exposure) }
+    } catch (error) {
+      failed(facts.instance, error)
+      return NOTHING_HELD
+    }
+  }
+
+  if (handOver === undefined) return { hold }
+  const expose: Expose = (facts) => {
+    try {
+      handOver(eventOf(facts))
+    } catch (error) {
+      failed(facts.instance, error)
+    }
+  }
+  return { expose, hold }
 }

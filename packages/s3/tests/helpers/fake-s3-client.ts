@@ -40,6 +40,8 @@ export interface FakeS3 {
   seed(key: string, bytes: Uint8Array): string
   /** The stored bytes, or undefined. */
   stored(key: string): Uint8Array | undefined
+  /** Take an object out of the store without going through a command. */
+  remove(key: string): void
 }
 
 const BUCKET = 'the-bucket'
@@ -166,6 +168,9 @@ export function fakeS3(flaws: FakeS3Flaws = {}): FakeS3 {
       return etagOf(bytes)
     },
     stored: (key) => objects.get(key),
+    remove: (key) => {
+      objects.delete(key)
+    },
   }
 }
 

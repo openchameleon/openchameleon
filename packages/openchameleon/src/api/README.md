@@ -33,6 +33,8 @@ Status: built; living.
   payload types and the log codes) are defined in `runtime/types.ts` and exported from the package
   entry.
 - `getVariation(id, { locale, force })` is on every instance; how it works is in the runtime README.
+- `peekVariation(id, { locale, force })` is beside it: the same answer, with the exposure held back until the caller
+  records it.
 - `onExposure` is called when a user is put in a variation and shown it, so the team can send it to
   its analytics; the event and its rules are in the runtime README (Exposure).
 - The management calls (`createExperiment`, `updateExperiment`, `activateExperiment`,

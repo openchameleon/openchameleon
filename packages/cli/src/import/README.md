@@ -27,12 +27,13 @@ The library itself never reads old data, and nothing here is reachable from it.
 ## How the pieces connect
 
 ```text
- flags ─► checkFlags ─► reserveMap (--map) ─► --defaults file (readJson)
+ flags ─► checkFlags ─► reserveMap (--map; with --only, the map there) ─► --defaults file (readJson)
    │
    ├─ --from-bucket ─► sourceOfBucket ─► @openchameleon/s3 s3Reader (ListObjectsV2 + GetObject only) ─┐
    └─ --from-dir ───► sourceOfDirectory (regular files only, never a symlink) ───────────────────────┤  OldSource
                                                                                                       │  { list, read }  no write
  readOldStore(source) ◄───────────────────────────────────────────────────────────────────────────────┘
+   │  every name from the listing; with --only, files of the instances asked for (and named by --skip)
    │  <folder>/index.json (+ archive.json) ─► readOldInstance ─► OldInstance { seed, experiments, unreadable }
    ▼
  readOldLive(source) ─► the old side of the proof, read apart from the converter
@@ -50,7 +51,7 @@ The library itself never reads old data, and nothing here is reachable from it.
    └─ yes ─► target.write(key, bytes, version | create-only) per instance ─► conflict: plan again (3 tries in all)
              then, with --check-ids, check again against the stored documents
    ▼
- --map ─► writeMap (temporary name, then its own) ─► exitCodeOf + summaryOf ─► Report ─► reportText / --json
+ --map ─► writeMap (temporary name, then its own; --only merges first) ─► exitCodeOf + summaryOf ─► Report ─► reportText / --json
 ```
 
 ## How the old library assigned
@@ -97,6 +98,8 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 | `s3-source.ts`         | `sourceOfBucket`: the same over `s3Reader` from `@openchameleon/s3`, failures mapped to the CLI's store codes                                                    |
 | `old-json.ts`          | one old file as parsed JSON or why not (also when nested over 100 levels); the root index's `activeInstances`; `isTree`                                          |
 | `read-old.ts`          | `readOldStore`: every instance, every one that should be there and is not, and what a folder copy holds that is not read                                         |
+| `only.ts`              | `--only`: which instances are asked for and which are read, the part of the old store the run is about, and the flags that name instances                        |
+| `wording.ts`           | the advice that differs with `--only`, so that none of it leaves the prefix                                                                                      |
 | `old-format.ts`        | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked                                                      |
 | `keys.ts`              | `toKey`, `uniqueKey`, `uniqueKeys` and `sharedKeys`: the one key rule                                                                                            |
 | `locale-tag.ts`        | a tag in the form the library matches on (`_` read as `-`), none over 35 characters                                                                              |
@@ -118,7 +121,8 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 | `verify.ts`            | `prove` (every run) and `checkIds` (`--check-ids`): old against the real `getVariation`, on a copy                                                               |
 | `silent.ts`            | a logger that says nothing, for libraries opened on throwaway copies                                                                                             |
 | `report.ts`            | the report types, `summaryOf` and `reportText`                                                                                                                   |
-| `map.ts`               | `reserveMap` and `writeMap`: the map of old names to new, `.json` and `.csv`                                                                                     |
+| `map.ts`               | `reserveMap` and `writeMap`: the two map files, `.json` and `.csv`                                                                                               |
+| `map-model.ts`         | what the map holds, made from a report or read back from its JSON, and how one run's entries are added to it                                                     |
 
 ## The proof
 
@@ -225,6 +229,32 @@ prefix is wrong, or the copy is incomplete"); a `--check-ids` file that is UTF-1
 What the import cannot see: an instance that was never live and is missing whole from a copy, a change made to the old
 store after it was read, and an instance deleted from the old store after an import, which stays live in the new one.
 
+## One instance at a time (`--only`)
+
+The listing and the root index give the name of every old instance, so new names are made as in a full import while
+only the asked instances' files are read. `skipsOf` still sees every name: a `--skip` of `<instance>/<name-id>` makes
+that instance's files read so the value can be checked, then is ignored with a note when the instance is not asked for.
+In an unreadable instance that is not asked for, such a value cannot be checked and is ignored.
+
+The map gains the entries of each run (`addTo`), sorted as a full import lists them: folders that could not be read
+first, then by old name, so moving every instance one at a time gives the same bytes as one full import. It is merged
+per experiment: an imported row a run does not import is kept and named, so no entry vanishes without a word. The map
+names both stores, each prefix with its closing slash and a folder without `./` or a closing slash, and one of another
+source or target is refused. A run from a folder may add to a map made from a bucket, which keeps the bucket: an old
+store is repaired in a copy. The map is read before anything else is, and again when it is written.
+
+```text
+ held map: old instance ─► new name it is in the new store under
+                              │
+ planRun ── same name, another old instance? / same instance, another name? ──► NAME_IN_MAP, nothing written
+```
+
+After an instance moved, it is managed in the new store and the old one is out of date for it. So with `--only` every
+`do:` line starts by saying to do nothing if the application already serves the instance from the new store, no advice
+leads to another prefix, and a delete of a document is offered only where nothing says it may be correct, with `show`, a
+copy, and the warning that every experiment in it goes. All that differs is in `wording.ts`; a printed command carries
+the store flags of the run. Without `--map`, a note says that nothing protects the names.
+
 ## Key rules and conversion rules
 
 - **Key rule (`toKey`).** `normalize('NFKD')`, drop combining marks, lower-case, replace each run of anything outside
@@ -305,8 +335,10 @@ bytes, applying every rule again. No way to choose a seed was added to the libra
 Nothing on its own. It reads the old store, the `--defaults` file, the `--check-ids` file (streamed; no id is kept or
 printed) and the target's documents, writes `<prefix><instance>.json` to the target only with `--apply`, and
 `<path>.json` and `<path>.csv` to the local disk only with `--map`. Before anything is read it checks that neither file
-exists and the folder can be written to; once every instance has its outcome, and before the summary is made, each is written under a temporary name and then linked to its own,
-so no half file is left and an existing one is never overwritten. The old store is never changed: `OldSource` has no write and a test checks the calls the client saw.
+exists (with `--only`, that what is there is a map this run may add to) and the folder can be written to; once every
+instance has its outcome, and before the summary is made, each is written under a temporary name and then linked to its
+own, so no half file is left and an existing one is never overwritten; a map added to is renamed over instead. The old
+store is never changed: `OldSource` has no write and a test checks the calls the client saw.
 
 ## A worked example
 
@@ -330,10 +362,13 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
 | `--from-dir` with a bucket-only flag                                                                 | `USAGE`: --from-prefix, --from-region and --from-endpoint go with --from-bucket, not --from-dir                                                                                                                                   | 64                                   |
 | `--from-endpoint` unusable                                                                           | `USAGE`, from the config module's endpoint rules (no value repeated)                                                                                                                                                              | 64                                   |
 | a flag of `import` on another command                                                                | `USAGE`: --apply is only for import (and so on for each)                                                                                                                                                                          | 64                                   |
-| `--skip` or `--custom-validate` names nothing in the old store                                       | `USAGE`, quoting the value, before anything is planned or written                                                                                                                                                                 | 64                                   |
+| `--only`, `--skip` or `--custom-validate` names nothing in the old store                             | `USAGE`, quoting the value, before anything is planned or written                                                                                                                                                                 | 64                                   |
 | `--skip` names two experiments                                                                       | `USAGE`, naming both                                                                                                                                                                                                              | 64                                   |
 | a folder copy holds an unlisted experiment folder or a symbolic link                                 | a `WARNING` in `SUMMARY` with a `do:` line; the rest is written                                                                                                                                                                   | 1                                    |
 | `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                                                       | 64                                   |
+| with `--only`, what is at the map path is not a map of this old store                                | `USAGE`: cannot add to the map file, with why (not a map, another old store, another target, not the CSV of a map, not a file, a folder that cannot be written to)                                                                | 64                                   |
+| with `--only --map`, the map says the new name is another old instance's, or this one's is another   | a blocker `NAME_IN_MAP`; nothing written                                                                                                                                                                                          | 1                                    |
+| the map cannot be written completely after the import                                                | `the map may be partly written: run the same command again`, as a warning and a `SUMMARY` line                                                                                                                                    | 1, or the run's own if not 0         |
 | `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                                                     | 64                                   |
 | `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                                                    | 1                                    |
 | the old store refuses, cannot be reached or listed                                                   | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` or `STORAGE_FAILED`, the message saying "old store"                                                                                                                                    | 4                                    |
@@ -357,6 +392,9 @@ None. The command runs when a person or a job runs it. A script should treat exi
 
 ## Tests
 
+`tests/commands/import-only.test.ts` (`--only`: one at a time against a full import, what is not asked for, the
+flags, the map added to and refused), `tests/commands/import-only-advice.test.ts` (no advice leads to another
+prefix), `tests/import/map.test.ts` (a half-written map), `tests/commands/import-one-at-a-time-guide.test.ts` (the guide's section followed),
 `tests/commands/import-rerun.test.ts` (reruns after a change, the exit rule with the dry run against the real run,
 `--skip`, a name-id filed twice, the summary, the map,
 writes that fail), `tests/import/library-rules.test.ts` (the two library rules the import repeats, the
