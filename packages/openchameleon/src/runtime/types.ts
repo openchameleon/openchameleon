@@ -158,7 +158,7 @@ export interface InstanceOptions<T> {
 /**
  * What a management handle checks written payloads with: a `default`, a `validate` or both, meaning
  * what they mean to `getInstance`. Nothing is served from such a handle, so `validate` may stand
- * alone.
+ * alone. A `default` that is given is judged, `undefined` included, which is refused.
  */
 export interface PayloadCheckOptions<T> {
   /** Written payloads must have its shape, unless there is a `validate`. */
@@ -438,7 +438,8 @@ export interface Chameleon {
    * The management calls for the instance called `name`, with no `getVariation`: for code that
    * manages without serving. With a `default` or a `validate`, a payload that `createExperiment` or
    * `updateExperiment` would write is checked as on an instance (`INVALID_PAYLOAD`); without either
-   * it is not checked. It registers no instance and is not compared with `getInstance`'s default.
+   * it is not checked, even when a type is named (`manage<Button>(name)`), and what is read back is
+   * never checked. It registers no instance and is not compared with `getInstance`'s default.
    */
   manage<T = JsonValue>(name: string, options?: PayloadCheckOptions<T>): ManagementHandle<T>
   /**

@@ -49,10 +49,14 @@ export function payloadCheck(
   return check
 }
 
-/** The check of a handle that serves nothing: `undefined` when it was given nothing to check with. */
+/**
+ * The check of a handle that serves nothing: `undefined` when it was given nothing to check with. A
+ * `default` that is there at all is judged, so a lookup that found nothing does not turn the check off.
+ */
 export function writeCheck<T>(
   options: PayloadCheckOptions<T> | undefined,
 ): PayloadCheck | undefined {
-  const defaultValue = options?.default === undefined ? undefined : frozenDefault(options.default)
+  const given = options !== undefined && 'default' in options
+  const defaultValue = given ? frozenDefault(options.default) : undefined
   return payloadCheck(defaultValue, options?.validate)
 }
