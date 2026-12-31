@@ -22,6 +22,7 @@ the AWS SDK.
 - [Options](#options)
 - [How it talks to S3](#how-it-talks-to-s3)
 - [Permissions](#permissions)
+- [Servers that hold only some instances](#servers-that-hold-only-some-instances)
 - [ExpectedBucketOwner and HTTPS](#expectedbucketowner-and-https)
 - [Conditional writes and S3-compatible stores](#conditional-writes-and-s3-compatible-stores)
 - [What `init` checks](#what-init-checks)
@@ -162,6 +163,42 @@ Servers only read and list; they never write. Nothing in OpenChameleon needs `s3
 not grant it. Creating the bucket is a separate, one-time setup role; create it private, versioned
 and encrypted.
 
+**Check what a missing document answers.** S3 says 404 for an object that does not exist to a role that may list the
+bucket, and 403 to one that may not
+([AWS](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)). The library needs the 404: the first
+experiment of a new instance, an import and a [named instance](#servers-that-hold-only-some-instances) all read a
+document that may not be there yet. AWS does not document how it counts a permission to list that has an `s3:prefix`
+condition, so ask your own bucket, once, with each role:
+
+```sh
+aws s3api head-object --bucket BUCKET --key PREFIX/no-such-document.json
+```
+
+`404` (`Not Found`) is right. With `403` (`Forbidden`), check `s3:ListBucket` first; if it is granted with the
+condition, grant it on the bucket without one. That role can then list every key of the bucket, so give the documents
+a bucket of their own.
+
+## Servers that hold only some instances
+
+With the library's [`instances` option](../openchameleon/README.md#hold-only-some-instances) a server never lists
+the bucket. At each refresh, and in `refreshInstance`, it sends one `GetObject` per instance with the version it
+holds as `IfNoneMatch`. An unchanged document comes back as a 304 with no body.
+
+```text
+Figure: the requests of one refresh (expected)
+
+ every instance (default)     ListObjectsV2 ─► GetObject for each new or changed document
+ instances: ['a', 'b']        GetObject a, IfNoneMatch ─► 304 · GetObject b, IfNoneMatch ─► 304
+```
+
+The permissions are the same, `s3:ListBucket` included, although nothing is listed. Without it S3 answers 403,
+not 404, for an object that does not exist ([check yours](#permissions)). The adapter reports that as `accessDenied`: `create()` rejects with
+`STORE_ACCESS_DENIED` for a named instance that has no document yet, and `refreshInstance` rejects with
+`STORAGE_FAILED` instead of resolving to `null`.
+
+Which way costs less depends on how many instances a server needs out of how many the bucket holds:
+[all instances, or only some](../../guide/limits-and-scale.md#all-instances-or-only-some).
+
 ## ExpectedBucketOwner and HTTPS
 
 Set `expectedBucketOwner` to your account id. S3 then refuses any call whose bucket is owned by
@@ -205,14 +242,14 @@ from the SDK error's name, its HTTP status and any connection code. Nothing from
 bucket name, ETag or message) is passed on. What a user sees depends on what the library does with
 the kind:
 
-| Kind           | When                                                                                                                                                                                       | Seen as                                                                                                             |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `notFound`     | a read of a key that does not exist                                                                                                                                                        | the instance's default, or `NOT_FOUND` from a management read                                                       |
-| `conflict`     | a write whose condition failed: stale version (412), a competing write (409), a missing key for `ifMatch`, or a create over an existing key                                                | `CONFLICT`; re-read and retry                                                                                       |
-| `accessDenied` | 401 or 403, `AccessDenied`, no credentials found, an invalid or expired key or token, a bucket owned by another account                                                                    | `STORE_ACCESS_DENIED` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh |
-| `unreachable`  | `NoSuchBucket`, a bucket in another region (`PermanentRedirect`, `AuthorizationHeaderMalformed`), DNS, refused or reset connections, timeouts                                              | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh   |
-| `tooLarge`     | a read of an object larger than `maxBytes` (declared or counted), or a write the store refuses for its size (`EntityTooLarge`, or a 413 from the store or a proxy)                         | `DOCUMENT_TOO_LARGE`, `INVALID_DOCUMENT` or `DOCUMENT_REFUSED`                                                      |
-| `failed`       | anything else: a 5xx or throttling answer, a response with no ETag, a malformed listing, a key the adapter does not own, a `maxBytes` that is not a positive whole number, anything thrown | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh   |
+| Kind           | When                                                                                                                                                                                       | Seen as                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `notFound`     | a read of a key that does not exist                                                                                                                                                        | the instance's default, or `NOT_FOUND` from a management read                                                                            |
+| `conflict`     | a write whose condition failed: stale version (412), a competing write (409), a missing key for `ifMatch`, or a create over an existing key                                                | `CONFLICT`; re-read and retry                                                                                                            |
+| `accessDenied` | 401 or 403, `AccessDenied`, no credentials found, an invalid or expired key or token, a bucket owned by another account                                                                    | `STORE_ACCESS_DENIED` at startup; after it `STORAGE_FAILED` from a management call or `refreshInstance`, `REFRESH_FAILED` from a refresh |
+| `unreachable`  | `NoSuchBucket`, a bucket in another region (`PermanentRedirect`, `AuthorizationHeaderMalformed`), DNS, refused or reset connections, timeouts                                              | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh                        |
+| `tooLarge`     | a read of an object larger than `maxBytes` (declared or counted), or a write the store refuses for its size (`EntityTooLarge`, or a 413 from the store or a proxy)                         | `DOCUMENT_TOO_LARGE`, `INVALID_DOCUMENT` or `DOCUMENT_REFUSED`                                                                           |
+| `failed`       | anything else: a 5xx or throttling answer, a response with no ETag, a malformed listing, a key the adapter does not own, a `maxBytes` that is not a positive whole number, anything thrown | `STORE_UNREACHABLE` at startup; after it `STORAGE_FAILED` from a management call, `REFRESH_FAILED` from a refresh                        |
 
 A missing bucket and a wrong region are both reported as `unreachable`: the adapter treats S3's
 `NoSuchBucket`, `PermanentRedirect` and `AuthorizationHeaderMalformed` answers that way. Those names
