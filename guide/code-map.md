@@ -118,7 +118,9 @@ Figure — `openchameleon activate <instance> <experiment>`, from the command to
                              otherwise ConflictError, and nothing is written
         ▼
  every server, at its next refresh (every 30 s by default, spread by 10 % either way)
-   runtime/runtime.ts     #refresh: one listing ── ListObjectsV2 ──►  read only the documents that changed
+   runtime/runtime.ts     #refresh
+   runtime/pass.ts          one listing ── ListObjectsV2 ──►  read only the documents that changed
+                            (with the instances option: no listing, one conditional read of each held one)
    runtime/documents.ts   loadDocument ─► core/document.ts
    runtime/runtime.ts     #swap: the new snapshot replaces the old one in one assignment
      └─ runtime/snapshot.ts   compileInstance: check payloads, merge locales, build the ranges
@@ -127,6 +129,9 @@ Figure — `openchameleon activate <instance> <experiment>`, from the command to
 
 A change made by the app itself (`instance.activateExperiment`, `chameleon.manage`) starts at `runtime/management.ts`,
 and that process serves the new copy at once, without waiting for its refresh (`#remember` in `runtime/runtime.ts`).
+`refreshInstance` reads one document between two refreshes (`runtime/runtime.ts`, shared by waiting callers through
+`runtime/shared-reads.ts`). When a read and a write or another read overlap, the runtime cannot tell which answer is
+newer and asks again or keeps what it holds ([the rule](../packages/openchameleon/src/runtime/README.md#management)).
 
 ## `packages/openchameleon/src`
 
@@ -159,23 +164,23 @@ first also `pnpm lint:arch`: this folder, `api/` and `storage/` (the file adapte
 process module, no npm package and not the file adapter. It does not see a global that needs no import, such as `fetch`; review holds that. **Tests:** `tests/runtime/`, with the helpers in `tests/helpers/`. Rules:
 [runtime README](../packages/openchameleon/src/runtime/README.md).
 
-| File               | What it does                                                                                       | Imported by                                                                               |
-| ------------------ | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `runtime.ts`       | Loads every document, refreshes on a timer, swaps the snapshot, makes instances, answers `status`. | `api/open-chameleon.ts`                                                                   |
-| `serve.ts`         | The whole of one `getVariation` or `peekVariation`: force, bucket, arm, locale, then the exposure. | `runtime.ts`                                                                              |
-| `snapshot.ts`      | Turns a document into what a request reads: payloads checked, locales merged, ranges built.        | `runtime.ts`, `serve.ts`, `documents.ts`, `exposure.ts`, `experiment.ts`, `management.ts` |
-| `documents.ts`     | Reads and parses one stored document, maps every adapter answer, and limits reads in flight.       | `runtime.ts`, `management.ts`                                                             |
-| `pass.ts`          | One refresh pass: list the store or read the instances asked for, and what that found.             | `runtime.ts`                                                                              |
-| `management.ts`    | The management calls: read, apply a `core` change, write if unchanged. Also the static `manage`.   | `runtime.ts`, `api/open-chameleon.ts`                                                     |
-| `payload-check.ts` | How a payload is judged, by `validate` or the default's shape, and which defaults are refused.     | `runtime.ts`, `management.ts`                                                             |
-| `experiment.ts`    | Turns a stored experiment into what a management call returns (state and times from its history).  | `management.ts`                                                                           |
-| `exposure.ts`      | Builds the exposure event, calls `onExposure` or holds it, and contains every way it can fail.     | `runtime.ts`, `serve.ts`                                                                  |
-| `events.ts`        | The listeners behind `chameleon.on`: order, a late `ready`, held errors, a failing listener.       | `runtime.ts`                                                                              |
-| `reporter.ts`      | The one place a log line leaves, rate limited, to the logger and the `error` event.                | `runtime.ts`, `serve.ts`, `exposure.ts`                                                   |
-| `staleness.ts`     | Counts refreshes that did not fully succeed and says which staleness line each earns.              | `runtime.ts`                                                                              |
-| `shared-reads.ts`  | Reads of one instance shared by the callers that wait for them, never one that began too early.    | `runtime.ts`                                                                              |
-| `clock.ts`         | The clock and random source as types, and the real clock; tests pass their own.                    | `runtime.ts`, `management.ts`, `exposure.ts`, `reporter.ts`                               |
-| `types.ts`         | The public types (options, results, events) and the log codes with their levels.                   | every file here that needs them, `api/open-chameleon.ts`, `index.ts`                      |
+| File               | What it does                                                                                       | Imported by                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `runtime.ts`       | Loads every document, refreshes on a timer, swaps the snapshot, makes instances, answers `status`. | `api/open-chameleon.ts`                                                                                                  |
+| `serve.ts`         | The whole of one `getVariation` or `peekVariation`: force, bucket, arm, locale, then the exposure. | `runtime.ts`                                                                                                             |
+| `snapshot.ts`      | Turns a document into what a request reads: payloads checked, locales merged, ranges built.        | `runtime.ts`, `serve.ts`, `documents.ts`, `pass.ts`, `payload-check.ts`, `exposure.ts`, `experiment.ts`, `management.ts` |
+| `documents.ts`     | Reads and parses one stored document, maps every adapter answer, and limits reads in flight.       | `runtime.ts`, `pass.ts`, `management.ts`                                                                                 |
+| `pass.ts`          | One refresh pass: list the store or read the instances asked for, and what that found.             | `runtime.ts`                                                                                                             |
+| `management.ts`    | The management calls: read, apply a `core` change, write if unchanged. Also the static `manage`.   | `runtime.ts`, `api/open-chameleon.ts`                                                                                    |
+| `payload-check.ts` | How a payload is judged, by `validate` or the default's shape, and which defaults are refused.     | `runtime.ts`, `management.ts`                                                                                            |
+| `experiment.ts`    | Turns a stored experiment into what a management call returns (state and times from its history).  | `management.ts`                                                                                                          |
+| `exposure.ts`      | Builds the exposure event, calls `onExposure` or holds it, and contains every way it can fail.     | `runtime.ts`, `serve.ts`                                                                                                 |
+| `events.ts`        | The listeners behind `chameleon.on`: order, a late `ready`, held errors, a failing listener.       | `runtime.ts`                                                                                                             |
+| `reporter.ts`      | The one place a log line leaves, rate limited, to the logger and the `error` event.                | `runtime.ts`, `serve.ts`, `exposure.ts`                                                                                  |
+| `staleness.ts`     | Counts refreshes that did not fully succeed and says which staleness line each earns.              | `runtime.ts`                                                                                                             |
+| `shared-reads.ts`  | Reads of one instance shared by the callers that wait for them, never one that began too early.    | `runtime.ts`                                                                                                             |
+| `clock.ts`         | The clock and random source as types, and the real clock; tests pass their own.                    | `runtime.ts`, `management.ts`, `exposure.ts`, `reporter.ts`                                                              |
+| `types.ts`         | The public types (options, results, events) and the log codes with their levels.                   | every file here that needs them, `api/open-chameleon.ts`, `index.ts`                                                     |
 
 ## `packages/openchameleon/src/core`
 
@@ -186,21 +191,21 @@ process module, no npm package and not the file adapter. It does not see a globa
 `tests/core/`, and `tests/conformance/` for the assignment. Rules:
 [core README](../packages/openchameleon/src/core/README.md).
 
-| File              | What it does                                                                               | Imported by                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `bucket.ts`       | Checks an id (or refuses it) and computes its bucket from a seed.                          | `document.ts`, `lifecycle.ts`, `runtime/serve.ts`                                       |
-| `hash.ts`         | MurmurHash3 x86 32-bit, over bytes or over an ASCII string.                                | `bucket.ts`                                                                             |
-| `splits.ts`       | The 10,000 buckets: percentages to counts, counts to ranges, and the checks on them.       | `bucket.ts`, `document.ts`, `lifecycle.ts`, `runtime/`                                  |
-| `document.ts`     | Parses, checks and writes out the stored document; holds its format version and size cap.  | `lifecycle.ts`, `runtime/`                                                              |
-| `lifecycle.ts`    | Each management change as a function from a document to a new document.                    | `runtime/runtime.ts`, `documents.ts`, `management.ts`                                   |
-| `history.ts`      | History entries, the table of allowed state changes, and replaying a history into a state. | `document.ts`, `lifecycle.ts`, `runtime/snapshot.ts`, `runtime/types.ts`                |
-| `json.ts`         | Accepts only plain JSON, refuses dangerous keys, freezes it and writes it out.             | `document.ts`, `lifecycle.ts`, `overlay.ts`, `shape.ts`, `index.ts`, `runtime/`         |
-| `shape.ts`        | Says whether a payload has the shape of the instance's default.                            | `runtime/runtime.ts`                                                                    |
-| `overlay.ts`      | Merges a locale overlay over an arm's payload.                                             | `document.ts`, `runtime/snapshot.ts`, `management.ts`                                   |
-| `names.ts`        | The rules for names, free text and locale tags.                                            | `document.ts`, `lifecycle.ts`, `runtime/`, `storage/adapter-kit.ts`, `instance-keys.ts` |
-| `errors.ts`       | Every error class and every error code.                                                    | five files of `core/`, `runtime/runtime.ts`, `management.ts`, `serve.ts`, `index.ts`    |
-| `exposure-key.ts` | Builds the key that is the same for every repeat of one exposure.                          | `runtime/snapshot.ts`, `exposure.ts`                                                    |
-| `types.ts`        | The variation key and split range types.                                                   | `splits.ts`, `index.ts`, `runtime/snapshot.ts`                                          |
+| File              | What it does                                                                               | Imported by                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `bucket.ts`       | Checks an id (or refuses it) and computes its bucket from a seed.                          | `document.ts`, `lifecycle.ts`, `runtime/serve.ts`                                                        |
+| `hash.ts`         | MurmurHash3 x86 32-bit, over bytes or over an ASCII string.                                | `bucket.ts`                                                                                              |
+| `splits.ts`       | The 10,000 buckets: percentages to counts, counts to ranges, and the checks on them.       | `bucket.ts`, `document.ts`, `lifecycle.ts`, `runtime/`                                                   |
+| `document.ts`     | Parses, checks and writes out the stored document; holds its format version and size cap.  | `lifecycle.ts`, `runtime/`                                                                               |
+| `lifecycle.ts`    | Each management change as a function from a document to a new document.                    | `runtime/runtime.ts`, `documents.ts`, `management.ts`                                                    |
+| `history.ts`      | History entries, the table of allowed state changes, and replaying a history into a state. | `document.ts`, `lifecycle.ts`, `runtime/snapshot.ts`, `runtime/types.ts`                                 |
+| `json.ts`         | Accepts only plain JSON, refuses dangerous keys, freezes it and writes it out.             | `document.ts`, `lifecycle.ts`, `overlay.ts`, `shape.ts`, `index.ts`, `api/`, `runtime/`                  |
+| `shape.ts`        | Says whether a payload has the shape of the instance's default.                            | `runtime/payload-check.ts`                                                                               |
+| `overlay.ts`      | Merges a locale overlay over an arm's payload.                                             | `document.ts`, `runtime/snapshot.ts`, `management.ts`                                                    |
+| `names.ts`        | The rules for names, free text and locale tags.                                            | `document.ts`, `lifecycle.ts`, `runtime/`, `storage/adapter-kit.ts`, `instance-keys.ts`                  |
+| `errors.ts`       | Every error class and every error code.                                                    | five files of `core/`, `runtime/runtime.ts`, `management.ts`, `serve.ts`, `payload-check.ts`, `index.ts` |
+| `exposure-key.ts` | Builds the key that is the same for every repeat of one exposure.                          | `runtime/snapshot.ts`, `exposure.ts`                                                                     |
+| `types.ts`        | The variation key and split range types.                                                   | `splits.ts`, `index.ts`, `runtime/snapshot.ts`                                                           |
 
 ## `packages/openchameleon/src/storage`
 
@@ -211,13 +216,13 @@ the adapter interface has no delete; the conformance suite, run over the file ad
 `tests/storage/file-adapter.test.ts`, holds the rest. **Tests:** `tests/storage/`. Rules:
 [storage README](../packages/openchameleon/src/storage/README.md).
 
-| File                | What it does                                                                     | Imported by                                                             |
-| ------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `adapter.ts`        | The adapter interface: read, conditional write, list, and the failure kinds.     | `runtime/`, `adapter-kit.ts`                                            |
-| `adapter-kit.ts`    | The `openchameleon/adapter-kit` entry: what an adapter author needs.             | `file-adapter.ts`, `testing/`, the S3 package, the CLI                  |
-| `file-adapter.ts`   | `file({ dir })`: documents as files in a folder, with lock files and safe reads. | `index.ts`                                                              |
-| `instance-keys.ts`  | Instance name to storage key and back, the probe key and the prefix rule.        | `runtime/runtime.ts`, `documents.ts`, `management.ts`, `adapter-kit.ts` |
-| `config-version.ts` | The SHA-256 of a document's bytes, the `configVersion` in exposures and events.  | `runtime/documents.ts`                                                  |
+| File                | What it does                                                                     | Imported by                                                          |
+| ------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `adapter.ts`        | The adapter interface: read, conditional write, list, and the failure kinds.     | `runtime/`, `adapter-kit.ts`                                         |
+| `adapter-kit.ts`    | The `openchameleon/adapter-kit` entry: what an adapter author needs.             | `file-adapter.ts`, `testing/`, the S3 package, the CLI               |
+| `file-adapter.ts`   | `file({ dir })`: documents as files in a folder, with lock files and safe reads. | `index.ts`                                                           |
+| `instance-keys.ts`  | Instance name to storage key and back, the probe key and the prefix rule.        | `runtime/pass.ts`, `documents.ts`, `management.ts`, `adapter-kit.ts` |
+| `config-version.ts` | The SHA-256 of a document's bytes, the `configVersion` in exposures and events.  | `runtime/documents.ts`, `management.ts`, `file-adapter.ts`           |
 
 ## `packages/openchameleon/src/testing`
 
@@ -288,7 +293,7 @@ experiment serves, or delete, without a yes (a new label asks nothing), or let `
 | `command.ts`   | What a command is given and what it returns.                                        | `run.ts`, `usage.ts`, every command                            |
 | `change.ts`    | The shared write flow: read once, plan, rehearse, ask, write, ask again if changed. | `create.ts`, `update.ts`, `swap.ts`, `lifecycle.ts`, `show.ts` |
 | `create.ts`    | `create`: a new draft from a file.                                                  | `index.ts`                                                     |
-| `update.ts`    | `update`: payloads, overlays, a draft's split, or the label.                        | `index.ts`                                                     |
+| `update.ts`    | `update`: payloads, overlays, a draft's split, or the label and notes.              | `index.ts`                                                     |
 | `lifecycle.ts` | `activate`, `deactivate`, `archive`, `unarchive`, `delete`.                         | `index.ts`                                                     |
 | `swap.ts`      | `swap`: stop one and start another in one write.                                    | `index.ts`                                                     |
 | `list.ts`      | `list`: every instance and its live experiment.                                     | `index.ts`                                                     |
@@ -306,9 +311,9 @@ experiment serves, or delete, without a yes (a new label asks nothing), or let `
 credential, in the file or in an endpoint. **Enforced by:** `tests/config/load.test.ts`. **Tests:** `tests/config/`.
 Rules: [config README](../packages/cli/src/config/README.md).
 
-| File      | What it does                                                                       | Imported by                                                                              |
-| --------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `load.ts` | Reads `openchameleon.config.json` and the flags into a target, refusing bad input. | `run.ts`, `io.ts`, `storage.ts`, `index.ts`, `commands/import.ts`, `import/s3-source.ts` |
+| File      | What it does                                                                       | Imported by                                                                                                     |
+| --------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `load.ts` | Reads `openchameleon.config.json` and the flags into a target, refusing bad input. | `run.ts`, `io.ts`, `storage.ts`, `index.ts`, `commands/command.ts`, `commands/import.ts`, `import/s3-source.ts` |
 
 ## `packages/cli/src/import`
 
@@ -339,16 +344,19 @@ or `s3Reader`, which has no write). **Imported by:** `commands/import.ts` and `i
 Paths are under `packages/`. Change the folder's README and tests in the same pull request
 ([CONTRIBUTING](../CONTRIBUTING.md)).
 
-| I want to change                              | Look at                                                                                                                                                                                                                                                                  |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| how an id becomes an arm                      | `openchameleon/src/core/bucket.ts`, `hash.ts`, `splits.ts`; it is a breaking change to the [specification](assignment.md) and its vectors                                                                                                                                |
-| what the stored document holds                | `openchameleon/src/core/document.ts` and `lifecycle.ts`; to reach a caller, also `runtime/types.ts`, `runtime/management.ts` and `runtime/experiment.ts`, and `cli/src/experiment-file.ts` for the CLI's files; a new format version makes older readers refuse the file |
-| a management call                             | `openchameleon/src/runtime/management.ts`, `core/lifecycle.ts` (the rule), `runtime/types.ts` (its signature); run `pnpm api:surface`                                                                                                                                    |
-| which state changes are allowed               | `openchameleon/src/core/history.ts` (the table), `lifecycle.ts`, then `cli/src/commands/lifecycle.ts`                                                                                                                                                                    |
-| what `getVariation` returns, locales, force   | `openchameleon/src/runtime/serve.ts`, `snapshot.ts`, and `types.ts`                                                                                                                                                                                                      |
-| a field of the exposure event                 | `openchameleon/src/runtime/types.ts` (`ExposureEvent`), `exposure.ts`; run `pnpm api:surface`                                                                                                                                                                            |
-| startup, refresh, or what a failed store does | `openchameleon/src/runtime/runtime.ts`, `pass.ts`, `events.ts`, `documents.ts`, `staleness.ts`                                                                                                                                                                           |
-| a log line or a log code                      | `openchameleon/src/runtime/types.ts` (`LOG_LEVELS`), the file that emits it, `reporter.ts` for delivery, and the [API reference](api-reference.md)                                                                                                                       |
-| an error code or an exit code                 | `openchameleon/src/core/errors.ts`, `cli/src/errors.ts`, and the [API reference](api-reference.md)                                                                                                                                                                       |
-| a CLI command or flag                         | `cli/src/commands/` (and `commands/index.ts`), `args.ts`, `run.ts`, `usage.ts`                                                                                                                                                                                           |
-| support for another store                     | a new package shaped like `s3/`, against `openchameleon/src/storage/adapter.ts`, proven with `openchameleon/src/testing/conformance.ts`                                                                                                                                  |
+| I want to change                                  | Look at                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| how an id becomes an arm                          | `openchameleon/src/core/bucket.ts`, `hash.ts`, `splits.ts`; it is a breaking change to the [specification](assignment.md) and its vectors                                                                                                                                |
+| what the stored document holds                    | `openchameleon/src/core/document.ts` and `lifecycle.ts`; to reach a caller, also `runtime/types.ts`, `runtime/management.ts` and `runtime/experiment.ts`, and `cli/src/experiment-file.ts` for the CLI's files; a new format version makes older readers refuse the file |
+| a management call                                 | `openchameleon/src/runtime/management.ts`, `core/lifecycle.ts` (the rule), `runtime/types.ts` (its signature); run `pnpm api:surface`                                                                                                                                    |
+| which state changes are allowed                   | `openchameleon/src/core/history.ts` (the table), `lifecycle.ts`, then `cli/src/commands/lifecycle.ts`                                                                                                                                                                    |
+| what `getVariation` returns, locales, force       | `openchameleon/src/runtime/serve.ts`, `snapshot.ts`, and `types.ts`                                                                                                                                                                                                      |
+| a field of the exposure event                     | `openchameleon/src/runtime/types.ts` (`ExposureEvent`), `exposure.ts`; run `pnpm api:surface`                                                                                                                                                                            |
+| startup, refresh, or what a failed store does     | `openchameleon/src/runtime/runtime.ts`, `pass.ts`, `events.ts`, `documents.ts`, `staleness.ts`                                                                                                                                                                           |
+| `refreshInstance`, `releaseInstance`, `instances` | `openchameleon/src/runtime/runtime.ts`, `pass.ts` (`readAsked`), `shared-reads.ts`                                                                                                                                                                                       |
+| what a write checks the payload against           | `openchameleon/src/runtime/payload-check.ts`, `management.ts`; `cli/src/default-check.ts` for `--default`                                                                                                                                                                |
+| a log line or a log code                          | `openchameleon/src/runtime/types.ts` (`LOG_LEVELS`), the file that emits it, `reporter.ts` for delivery, and the [API reference](api-reference.md)                                                                                                                       |
+| an error code or an exit code                     | `openchameleon/src/core/errors.ts`, `cli/src/errors.ts`, and the [API reference](api-reference.md)                                                                                                                                                                       |
+| a CLI command or flag                             | `cli/src/commands/` (and `commands/index.ts`), `args.ts`, `run.ts`, `usage.ts`                                                                                                                                                                                           |
+| what `import` converts, `--only`, the map         | `cli/src/import/` ([its README](../packages/cli/src/import/README.md)): `only.ts`, `wording.ts`, `map-model.ts`, `map.ts`; `commands/import.ts`                                                                                                                          |
+| support for another store                         | a new package shaped like `s3/`, against `openchameleon/src/storage/adapter.ts`, proven with `openchameleon/src/testing/conformance.ts`                                                                                                                                  |

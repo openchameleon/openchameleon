@@ -179,7 +179,8 @@ also write. Nothing in OpenChameleon deletes, so grant no `s3:DeleteObject` to e
 | the CLI and admin code (management) | the same, plus `s3:PutObject` on `BUCKET/PREFIX/*`                                                              |
 | `openchameleon init`                | the management role: it writes one probe file                                                                   |
 
-The [S3 adapter README](../packages/s3/README.md#permissions) lists the same permissions, and the adapter's
+The [S3 adapter README](../packages/s3/README.md#permissions) lists the same permissions and one command to check them
+with, before you create the first experiment. The adapter's
 `expectedBucketOwner` option does for the library what the flag does above.
 
 ### 2. Point the CLI at it and run init
@@ -274,6 +275,7 @@ the table below.
 | `storage`           | Required. Where the files live: `s3(...)` or `file({ dir })`.                                                                                              |
 | `onExposure`        | Where exposures go (step 6). Without it, a warning is logged at startup and nothing is recorded.                                                           |
 | `logger`            | Any object with `info`, `warn` and `error` methods; `console`, pino and winston fit. Default: the console.                                                 |
+| `instances`         | The [only instances to hold](#one-instance-for-each-campaign); `[]` for none until asked. Default: every instance in the store.                            |
 | `refreshIntervalMs` | How often the bucket is re-read. Default 30 seconds.                                                                                                       |
 | `maxDocumentBytes`  | The largest instance file read or written. Default 1 MiB.                                                                                                  |
 | `maxLocaleValues`   | The most payload values in one instance file: each arm's payload values times its translated languages, archived experiments not counted. Default 500,000. |
@@ -313,7 +315,7 @@ documents a dedicated prefix or bucket to keep it small. A client you pass in to
 timeouts from the adapter: it keeps its own. The file adapter reads and hashes every file up to
 `maxDocumentBytes` on each refresh and never reads a larger one. A
 change made by the CLI reaches every server within one interval, and an instance created after the
-server started is picked up the same way.
+server started is picked up the same way, unless the `instances` option leaves it out.
 
 ### 5. Name the part of the product under test
 
@@ -650,7 +652,8 @@ When the bucket cannot be read, serving never stops: servers keep the last good 
 
 **Ask the server what it holds.** `chameleon.status()` answers from memory, without touching the store, so it
 suits a health endpoint. `ready` is true once everything the store lists has been loaded, the rule by which `create()`
-resolves (a new store is ready, and `STORE_EMPTY` says so in the log). From then on it stays true, so a bad file or an
+resolves (a new store is ready, and `STORE_EMPTY` says so in the log;
+[with `instances`](start-and-deploy.md#when-a-server-holds-only-some-instances) it is about those only). From then on it stays true, so a bad file or an
 outage later never takes your servers out. It says nothing about one particular instance; `instances` does:
 
 ```ts
@@ -1153,7 +1156,8 @@ async handler of your own starts may finish later. The folder starts empty, so `
 ### List instances that exist only in code
 
 `getAllInstances()` lists instances that have a file in storage. An instance you declared in code whose
-file does not exist yet, or no longer does, is not in it. A console that shows both merges its own list:
+file does not exist yet, or no longer does, is not in it. With the `instances` option it lists only the ones held. A
+console that shows both merges its own list:
 
 ```ts
 import type { Chameleon } from 'openchameleon'
@@ -1474,14 +1478,23 @@ A page can show the default for half a minute after a test starts. An email, a p
 it answers from the right document. Two calls do that: the one that starts the test says which version of the document has it, and each server makes sure it holds that version.
 
 ```text
-Figure: a send that is answered by many servers (expected)
+Figure: one send, from start to the last record (expected)
 
- admin                     the sender                          any server
- activateExperiment ─────► keeps configVersion "9f1c…" ──────► refreshInstance(name, { configVersion })
-   { configVersion }       asks for the next 1,000 people         held already: no request
-                                                                  not held: one read
-                                                               getVariation for each of the 1,000
+ admin              sender                        any server (builds)              mail server
+ activate ────────► keeps configVersion "9f1c…"
+  { configVersion } next 1,000 people ──────────► refreshInstance(name, version)
+                                                  peekVariation for each
+                                                  queue: mail + exposure ────────► send ─► record the exposure
+                    next 1,000 …                  (with instances, idle for an hour:
+                                                   releaseInstance)
 ```
+
+1. Make every change to the instance, then activate, and keep the `configVersion` the call returns.
+2. For each group of people, on whichever server gets it: `refreshInstance` with that version, and go on only when the
+   version held is the same.
+3. Choose with `getVariation`, which records at once, or with `peekVariation`, and
+   [record when the message is sent](#send-it-from-another-server).
+4. Where each campaign has its own instance, [hold only those being sent](#one-instance-for-each-campaign).
 
 ```ts
 import type { Chameleon } from 'openchameleon'
@@ -1510,6 +1523,24 @@ export async function subjects(campaign: string, configVersion: string, userIds:
 - When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
 - `getVariation` records the exposure when the subject is chosen. To record it when the email is sent, on whichever server sends it, use
   [`peekVariation`](#look-now-record-later).
+
+**When a check fails half way,** some groups have gone out and some have not. The library does not know which: your job
+keeps that.
+
+| What you see                  | What happened                                                     | What to do                                                                         |
+| ----------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `refreshInstance` rejects     | the store cannot be read, or the document is refused              | send nothing for this group; try it again. A refused document needs a repair first |
+| another `configVersion`       | the instance changed after the send began                         | stop every sender, and read the history with `openchameleon show`                  |
+| `variation` is `null` for all | the experiment is not live, or its payload does not fit your code | stop, and look for `INVALID_PAYLOAD` in the log                                    |
+| `variation` is `null` for one | that id is invalid (`INVALID_ID`)                                 | correct or skip that person                                                        |
+
+- **Only a label, a note or another experiment changed:** take the new version from `readExperiments()` and send the rest
+  with it. Arms do not move.
+- **The payload changed:** the rest would get other texts than the first groups. Decide that on purpose.
+- **The test was stopped or replaced:** the rest are not part of the same test. Do not add the two up.
+- A group that runs twice records twice with the same `exposureKey`, so count unique users.
+- In the example above, an invalid id part way through a group throws after the people before it were counted, although
+  nothing was sent to them. Recording at the send, with `peekVariation`, avoids that.
 
 ### One instance for each campaign
 
@@ -1574,7 +1605,8 @@ logs or CloudTrail data events for it (data events are off by default and cost e
 
 **Everyone gets the default.** Run `openchameleon list --env production`: no live experiment means it was never
 activated (nothing is logged for this). A live one: check that your server has the same bucket and prefix and the
-same instance name, wait 33 seconds, and look for `INVALID_PAYLOAD`, `INVALID_ID`, `INSTANCE_NOT_FOUND`,
+same instance name (with the `instances` option, that the name is in it or was read by `refreshInstance`), wait 33 seconds,
+and look for `INVALID_PAYLOAD`, `INSTANCE_NOT_LOADED`, `INVALID_ID`, `INSTANCE_NOT_FOUND`,
 `STORE_EMPTY`, `INSTANCE_REMOVED` or `DOCUMENT_REFUSED` in the log.
 
 At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; the CLI exits 4.
@@ -1584,11 +1616,13 @@ At startup, `create()` and `OpenChameleon.manage` reject with a `StartupError`; 
 | `STORE_UNREACHABLE`      | a wrong bucket name or region (S3 reports both the same way), a folder that does not exist (`file()` never creates it), no network, a timeout                                                                                                                                                    |
 | `STORE_ACCESS_DENIED`    | no credentials found, expired credentials, a missing `s3:GetObject` or `s3:ListBucket`, or a bucket owned by another account when `expectedBucketOwner` is set                                                                                                                                   |
 | `UNKNOWN_FORMAT_VERSION` | a stored file has another format version. Newer: upgrade the server. Written by an earlier release: move it out of the store's folder and keep it, then create its experiments again under new names, so that their exposure keys are new (or import them again if they came from aws-chameleon) |
-| `INVALID_DOCUMENT`       | a stored file is invalid, or a link or a folder has its name; the message says which                                                                                                                                                                                                             |
+| `INVALID_DOCUMENT`       | a stored file is invalid, or a link or a folder has its name; the message says which. A 0.3.x server or tool also says it for a document in which a note was changed ([going back](start-and-deploy.md#upgrade-from-03x-to-040-and-go-back))                                                     |
 
 After startup, a management call can reject with `CONFLICT` (someone wrote first, or the document is no longer the `expectedVersion` you named; run it again),
 `NOT_FOUND`, `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE` (deactivate or swap), `INVALID_STATE`,
 `DOCUMENT_TOO_LARGE` (for locales that would multiply the payloads past the limit, use fewer locales or smaller payloads, archive old experiments, or raise `maxLocaleValues` in code on every server and writer: the CLI is fixed at 500,000. A stored file already over it can only be read with a higher limit; else delete archived experiments, or raise `maxDocumentBytes` in code on every server and
 writer: the CLI is capped at 1 MiB. Where not even archiving fits, archive and delete with a `manage` handle with a larger one, one call right after the other. When the store itself refused the write, raise the store's limit instead) and the other
-typed errors. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
+typed errors. `INVALID_PAYLOAD` also refuses a `create` or `update` that does not fit the `default` or `validate` given to
+`manage`, and `INVALID_NAME` a note past [its limits](../packages/openchameleon/README.md#notes-on-an-experiment).
+`refreshInstance` rejects with `STORAGE_FAILED` when it cannot read, and with `CLOSED` after `close()`. Every error is a `ChameleonError` with a stable `code`, so branch on `code`. The CLI's
 exit codes are 0 success, 1 refused, 2 conflict, 3 not found, 4 store unusable and 64 wrong usage.

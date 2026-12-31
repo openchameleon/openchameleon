@@ -32,8 +32,8 @@ privacy review.
 - **The libraries and the command line send nothing to the authors or to any third party.** There is no telemetry, no usage
   ping, no update check and no crash report. The only network traffic is `@openchameleon/s3` talking to the bucket and endpoint
   you name.
-- **No user id is stored by the library.** An id is hashed in memory to pick a variation. The one place it leaves the library is
-  the exposure event, handed to the `onExposure` function you write.
+- **No user id is stored by the library.** An id is hashed in memory to pick a variation. It leaves the library only in the
+  exposure event, which is handed to the `onExposure` function you write, or returned to your code by `peekVariation`.
 - **You are the controller of whatever you do with that event.** OpenChameleon has no hosted service, so there is no data
   processing agreement to sign with the project: no data reaches it.
 
@@ -74,7 +74,7 @@ machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`
   in `packages/openchameleon/src/storage/README.md`); and, by the command line's `import --map <path>`, two local files
   (`<path>.json` and `<path>.csv`) that map the old experiment, arm and instance names and ids to the new ones
   (`packages/cli/src/commands/import.ts`, `packages/cli/src/import/report.ts`, `mapJson`). They hold experiment names, not user
-  data. `import` reads its source, an old bucket or a local folder, and never writes to it
+  data; the JSON file also names the old bucket and prefix (or folder) and the store written to. `import` reads its source, an old bucket or a local folder, and never writes to it
   (`packages/cli/src/import/source.ts`).
 
 Residency follows the store you wire: a document lives in your bucket's region, and an instance reads it from wherever your
@@ -88,6 +88,10 @@ a bucket in memory, and then:
 - it is carried in the **exposure event** (`unitId`, and `exposureKey`, which contains it) to your `onExposure` function, which
   is called when a user is put in a variation and shown it. The function is yours: the library keeps no queue and sends the
   event nowhere else (`packages/openchameleon/src/runtime/exposure.ts`, `types.ts`);
+- `peekVariation` returns the same event to your code as `exposure`: plain data that holds the id. It is `null` for the
+  default, a forced view and an invalid id. If you put it on a queue or in a database, that copy is yours to protect and
+  delete, and it does not pass through your `onExposure` filters unless your code sends it through them
+  ([send it from another server](guide/usage.md#send-it-from-another-server));
 - `openchameleon import --check-ids <file>` reads ids from your file to compare arms; it keeps and prints none of them
   (`packages/cli/src/import/verify.ts`, `checkIds`);
 - it is **not** in any log line or `error` event: the line for an id the library cannot bucket carries only the id's type
@@ -102,7 +106,7 @@ the experiment key, the variation, the revision, a document hash and a timestamp
 
 The library writes lines to the logger you pass, or to the console when you pass none (`console.info`, `console.warn` and
 `console.error` in `packages/openchameleon/src/runtime/runtime.ts`), and raises the `error` event for warnings and errors. A line carries
-a code, an instance name and counts or names, never an id, a payload or a locale; the codes and their fields are tabulated in
+a code, an instance name and counts or names, never an id, a payload, a locale or a note; the codes and their fields are tabulated in
 [`packages/openchameleon/src/runtime/README.md`](packages/openchameleon/src/runtime/README.md). The command line writes its
 results and questions to standard output and standard error.
 

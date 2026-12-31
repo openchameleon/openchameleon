@@ -12,6 +12,7 @@ packages on npm. Their public surfaces may still change in a minor release befor
 ## Table of contents
 
 - [Start here](#start-here)
+- [Playbooks](#playbooks)
 - [Find your way in the code](#find-your-way-in-the-code)
 - [Move from `aws-chameleon`](#move-from-aws-chameleon)
 - [Port or check the assignment](#port-or-check-the-assignment)
@@ -25,11 +26,23 @@ packages on npm. Their public surfaces may still change in a minor release befor
   book for the things the library leaves to your own code (dropping repeated exposures, leaving out staff and test accounts,
   building the default per request, undoing a change, starting and stopping at a set time).
 - [**Start and deploy**](start-and-deploy.md): how to start a server so that nobody gets the default by mistake (Express,
-  health checks, releases, restarts), and what happens when the store is down.
+  health checks, releases, restarts, upgrading the library), and what happens when the store is down.
 - [**Send exposures**](send-exposures.md): get each exposure to your analytics or your database in batches, with retries and a last
   send at shutdown. The code is ready to copy.
 - [**Results you can trust**](trustworthy-results.md): what to check before you believe a result (the split check, ramping up,
   repeats, several experiments, who is counted, the minutes around a change and when to stop).
+
+## Playbooks
+
+| You want to                                              | Follow                                                                                         |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| send emails or messages once, from many servers          | [Send something once](usage.md#send-something-once)                                            |
+| decide in one place and record the exposure later        | [Look now, record later](usage.md#look-now-record-later)                                       |
+| run a test for each campaign, with thousands of them     | [One instance for each campaign](usage.md#one-instance-for-each-campaign)                      |
+| change running servers to hold only the instances needed | [Hold only some](limits-and-scale.md#change-running-servers-to-hold-only-some)                 |
+| upgrade from 0.3.x to 0.4.0, and go back                 | [Upgrade](start-and-deploy.md#upgrade-from-03x-to-040-and-go-back)                             |
+| move from `aws-chameleon` step by step                   | [Moving one instance at a time](migrating-from-aws-chameleon.md#moving-one-instance-at-a-time) |
+| undo a change or restore a deleted file                  | [Undo a change](usage.md#undo-a-change-or-restore-a-deleted-file)                              |
 
 ## Find your way in the code
 
@@ -39,7 +52,7 @@ packages on npm. Their public surfaces may still change in a minor release befor
 ## Move from `aws-chameleon`
 
 - [**Migrating from `aws-chameleon`**](migrating-from-aws-chameleon.md): every old call and where it went, the ids your own code
-  stored, translations, exposure, operations, the order to roll it out in, and moving the experiments. The library reads no
+  stored, translations, exposure, operations, moving in one release or one instance at a time, and moving the experiments. The library reads no
   `aws-chameleon` bucket and keeps no compatibility shim; the command line's `import` reads one, read only, once.
 
 ## Port or check the assignment
