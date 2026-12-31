@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""`guide/api-reference.md` must name everything a user can type or meet.
+"""`guide/api-reference.md` must name every export, code and flag.
 
-Four kinds of names are read, and each must stand in inline code (backticks) somewhere on the page:
+Three kinds of names are read, and each must stand in inline code (backticks) somewhere on the page:
 
 - every public export and member, from `api-surface/surface.json`;
-- every code, a quoted name such as 'STORE_EMPTY' in a source file: errors, log lines, import reports;
+- every code, a quoted name in capitals such as 'STORE_EMPTY' or 'CONFLICT' in a source file: errors, log
+  lines, import reports. The system's own error names ('ENOENT') are left out;
 - every flag of the command line, from `packages/cli/src/args.ts`.
 
 A quoted name in capitals that no user meets is listed in INTERNAL, with its reason; one that is no longer in
@@ -13,9 +14,10 @@ the source fails too, so the list cannot grow old.
 Output: one line per missing name, then a summary; `FAILED` and exit 1 on any problem, `OK` and exit 0
 otherwise. It fails closed when it reads too few names. Built-in probes are replayed on every run.
 
-Known limits: a name counts wherever it stands on the page, so a member called `name` is found in another
+Known limits: commands, exit codes and environment variables are not read; a name counts wherever it stands on the page, so a member called `name` is found in another
 type's row; what a row says is not checked; a name on the page that the code no longer has is not found.
 """
+import errno
 import json
 import re
 import sys
@@ -31,16 +33,26 @@ INTERNAL = {
     "UNSAFE_NUMBER": "why an id is invalid; logged as INVALID_ID",
     "NOT_WELL_FORMED": "why an id is invalid; logged as INVALID_ID",
     "TOO_LONG": "why an id is invalid; logged as INVALID_ID",
+    "EMPTY": "why an id is invalid; logged as INVALID_ID",
+    "ENOTFOUND": "a network error of Node.js",
     "EAI_AGAIN": "a network error of Node.js",
     "UND_ERR_CONNECT_TIMEOUT": "a network error of Node.js",
     "OLD_FILE_TOO_LARGE": "becomes INDEX_UNREADABLE or ARCHIVE_UNREADABLE in the report",
     "NO_LIVE_EXPERIMENT": "a result of `explain`, listed in packages/cli/README.md",
+    "ASSIGNED": "a result of `explain`, listed in packages/cli/README.md",
+    "NFKD": "a form of Unicode text",
+    "SUMMARY": "a heading of the import report",
 }
 
-CODE = re.compile(r"'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)'")
+CODE = re.compile(r"'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)'")
 FLAG = re.compile(r"^\s+'?([a-z][a-z-]+)'?: \{ ?type: '(?:string|boolean)'", re.M)
 # Fewer than these means that the script no longer reads what it should.
 LEAST = {"export": 200, "code": 40, "flag": 20}
+
+
+def codes_in(source):
+    """The quoted names in capitals, of more than two letters, that are not the system's own errors."""
+    return {c for c in CODE.findall(source) if len(c) > 2} - set(errno.errorcode.values())
 
 
 def exports(entries):
@@ -58,7 +70,7 @@ def problems(page, entries, source, flags, internal):
     """What the page does not name, sorted."""
     shown = "\n".join(re.findall(r"`([^`\n]+)`", page))
     there = lambda name: re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", shown) is not None
-    codes = set(CODE.findall(source))
+    codes = codes_in(source)
     found = [f"export not on the page: {n}" for n in exports(entries) if not there(n)]
     found += [f"code not on the page: {c}" for c in codes - set(internal) if not there(c)]
     found += [f"flag not on the page: --{f}" for f in FLAG.findall(flags) if not there(f"--{f}")]
@@ -74,6 +86,8 @@ PROBES = [
     ("a new export, member, code and flag", "`Foo` `--only`", ["p Foo.bar", "p New"], "'NEW_CODE'", ARGS, {},
      ["code not on the page: NEW_CODE", "export not on the page: New", "export not on the page: bar",
       "flag not on the page: --dry-run"]),
+    ("a code of one word counts, a system error does not", "", [], "'CONFLICT' 'ENOENT' 'A'", "", {},
+     ["code not on the page: CONFLICT"]),
     ("a name in the text is not code", "Foo is here", ["p Foo"], "", "", {}, ["export not on the page: Foo"]),
     ("a longer name does not count", "`Foobar` `A_CODE_2` `--only-this`", ["p Foo"], "'A_CODE'",
      "  only: { type: 'string' },\n", {},
@@ -107,7 +121,7 @@ def main():
     entries = json.loads(read(SURFACE))["entries"]
     source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(root.glob("packages/*/src/**/*.ts")))
     flags = read(FLAGS)
-    counts = {"export": len(entries), "code": len(set(CODE.findall(source))), "flag": len(FLAG.findall(flags))}
+    counts = {"export": len(entries), "code": len(codes_in(source)), "flag": len(FLAG.findall(flags))}
     short = [f"{counts[kind]} {kind}s" for kind, least in LEAST.items() if counts[kind] < least]
     if short:
         print(f"apireference: FAILED (scope error: only {', '.join(short)} read)")

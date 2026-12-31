@@ -8,8 +8,8 @@
 > [`@openchameleon/cli`](../packages/cli/README.md). Where this page and a README seem to differ, the code is the truth;
 > please [open an issue](https://github.com/openchameleon/openchameleon/issues).
 > **Status:** release 0.4.0. Public surfaces may still change in a minor release before 1.0. This page is
-> written by hand from the packages' entry points. A check fails when it leaves out a name the code has; what it says about
-> a name is not checked.
+> written by hand from the packages' entry points. A check fails when an export, a code or a flag is missing here; what the
+> page says about one is not checked.
 
 ## Table of contents
 

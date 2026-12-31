@@ -5,7 +5,7 @@ Status: implemented; living.
 Nine checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading
 anchor resolves, every module and folder of scripts has a README beside it and every README opens with a status line
 and a table of contents, CI runs the same gates as `scripts.check`, the code map lists every source file, the
-API reference names everything a user can type or meet, the TypeScript examples in the public READMEs and guides compile, each package's tarball holds only its own files, no packed file
+API reference names every export, code and flag, the TypeScript examples in the public READMEs and guides compile, each package's tarball holds only its own files, no packed file
 holds a credential, and a pull request that changes what a package ships adds a changeset note. `tarballs.mjs` and
 `examples.mjs` are Node scripts and the other seven are plain Python 3; `readmes.py`, `codemap.py` (both through
 `tracked.py`) and `changesets.py` also read git. The tarball, credential and example checks need the built packages,
@@ -212,14 +212,14 @@ a row says or who it says imports the file; a new file is seen once it is added 
 
 ## apireference.py
 
-[`guide/api-reference.md`](../../guide/api-reference.md) is written by hand, and says it holds every name. The check
+[`guide/api-reference.md`](../../guide/api-reference.md) is written by hand, so a new name is easily forgotten. The check
 compares it with the code.
 
 ```text
 Figure — what apireference.py compares (expected)
 
   api-surface/surface.json     every public export and member ──┐
-  packages/*/src/**/*.ts       every quoted code, 'STORE_EMPTY' ─┼──► in inline code on guide/api-reference.md?
+  packages/*/src/**/*.ts       every quoted code, 'CONFLICT' ────┼──► in inline code on guide/api-reference.md?
   packages/cli/src/args.ts     every flag, --only ──────────────┘
                                │
                                └─ a code no user meets: INTERNAL in the script, with its reason
@@ -233,8 +233,8 @@ Figure — what apireference.py compares (expected)
 | `INTERNAL names a code the source no longer has` | an exception is out of date                | remove it from `INTERNAL`                                    |
 | `scope error` / `probe misread`                  | too few names were read; or the rule broke | fix the script                                               |
 
-Run it with `pnpm check:docs` or `python3 scripts/checks/apireference.py`. Known limits: a name counts wherever it stands on
-the page, so a member called `name` is found in another type's row; what a row says is not checked; a name on the page that
+Run it with `pnpm check:docs` or `python3 scripts/checks/apireference.py`. Known limits: commands, exit codes and
+environment variables are not read; the system's own error names (`ENOENT`) are left out; a name counts wherever it stands on the page, so a member called `name` is found in another type's row; what a row says is not checked; a name on the page that
 the code no longer has is not found.
 
 ## changesets.py
