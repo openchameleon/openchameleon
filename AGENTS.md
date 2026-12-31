@@ -103,10 +103,11 @@ tag, and a publish behind a protected environment — see [`RELEASING.md`](RELEA
 
 - **Byte-stable bucketing**: the assignment function is specified — one canonical hash, a seed per experiment and the
   id rule — and published with cross-language conformance vectors; changing it is a breaking, versioned event.
-- **Exposure logging by construction**: an id put in an arm records one exposure, with a key that lets repeats be
-  dropped; the default, a forced view and an invalid id never record one. Wherever `onExposure` is documented, it
-  says what it signifies: it is called when a user is put in a variation and shown it, so the team can send it to its
-  analytics.
+- **Exposure logging by construction**: an id put in an arm records one exposure, unless the code asked to look
+  first; then the exposure is recorded by the function, or sent from the data, that came with the answer. It has a key
+  that lets repeats be dropped; the default, a forced view and an invalid id never record one. Wherever `onExposure` is
+  documented, it says what it signifies: it is called when a user is put in a variation and shown it, so the team can
+  send it to its analytics.
 - **Correctness lives in this library**: bucketing, exposure, statistics and governance are part of the open-source
   core, under its licence.
 
