@@ -344,7 +344,7 @@ came back is applied by the same code, with the same lines and events.
 ```
 
 - **Unchanged** answers mean nothing changed, except for a document that was refused at that very version: it is refused still, and is not downloaded again.
-- **Missing** documents are dropped one by one with `INSTANCE_REMOVED`. When held documents are missing and none of the others is seen to be there, the pass counts as an emptied store and keeps them all.
+- **Missing** documents are dropped one by one with `INSTANCE_REMOVED`. When held documents are missing and none of the others is seen to be there, the pass keeps them all: as an emptied store (`STORE_EMPTY`), or, when another one could not be read, as a failed read (`REFRESH_FAILED`), since that one may be there.
 - **A pass and a change of the set** can overlap. What `refreshInstance` took on meanwhile stays, and what was let go is not brought back by the pass. A `refreshInstance` that is running when its instance is let
   go wins: its caller is about to use what it resolved to. So does a write that is still under way.
 - **`getInstance` for a name that is not in the set** works, since the document may come later. Its first default logs `INSTANCE_NOT_LOADED`. The check sits on the path an instance with no live experiment takes, so a request for a live one pays
@@ -539,8 +539,12 @@ what each call may do; this class only moves documents between the store and tho
  answer:        asked 4 ├────────┤               overlaps: it cannot be told which is newer
                                                    a refresh pass      keeps what is held; the next pass settles it
                                                    refreshInstance     asks the store again
-                                                   a write made here   asks the store again, before the call resolves
+                                                   a write made here   asks the store again, before the call resolves,
+                                                                       unless what is held is what it replaced
 ```
+
+A write knows one thing more: which version it replaced. When that is the version held, the write is the newer one, whatever overlapped, and nothing is asked. (A write that created the document replaced none, which says nothing: it may have been deleted again.) The one
+order this gets wrong, until the next refresh, is somebody copying the replaced file back, byte for byte, while the write is under way.
 
 So an older document never replaces a newer one. What can be behind is a change of another process that landed after this server last asked: it is served from
 the next refresh. When a write's document cannot be installed in memory the call still resolves, since the write has landed, and the next refresh installs it. The static handle keeps the document
@@ -821,7 +825,7 @@ The level of each code is in `LOG_LEVELS` (`types.ts`). Every line is `logger.<l
 | `CONFIG_STALE`           | error | the 10th refresh of a streak, then each hour                                            | `ageMs` since the last refresh that fully succeeded started, `instances` when only some                                                                                           |
 | `CONFIG_RECOVERED`       | info  | the refresh that ends a store failure or emptied store                                  | `staleMs`, from the same start as `ageMs` to the recovery                                                                                                                         |
 | `DOCUMENT_REFUSED`       | error | a refresh refused a document, or the listing skipped one                                | `instance`, `check` (the rule, or `not-a-regular-file` for a skipped link, folder or device), and for the size rule `maxDocumentBytes` and, when the bytes were read, `sizeBytes` |
-| `STORE_EMPTY`            | error | no document listed while some are held; warn when ready with none                       | none                                                                                                                                                                              |
+| `STORE_EMPTY`            | error | no document found while some are held; warn when ready with none                        | none                                                                                                                                                                              |
 | `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                                               | `instance`                                                                                                                                                                        |
 | `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name                                 | `instance`                                                                                                                                                                        |
 | `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check                                     | `instance`, `experiment`, `variation`                                                                                                                                             |

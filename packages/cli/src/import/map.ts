@@ -204,7 +204,9 @@ async function heldMap(
   }
   if (json === undefined) return undefined
   const map = parseMap(json)
-  if (map === undefined) throw notAdded(paths.json, 'it is not a map this command wrote')
+  if (map === undefined) {
+    throw notAdded(paths.json, 'it is not a map that release 0.4.0 or later of this command wrote')
+  }
   const fromCopy = map.source.kind === 'bucket' && source.kind === 'folder'
   if (!fromCopy && !isDeepStrictEqual(map.source, source)) {
     throw notAdded(paths.json, 'it was made from another old store')

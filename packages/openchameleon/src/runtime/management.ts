@@ -30,7 +30,7 @@ import { instanceKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock } from './clock.js'
 import { entryOf, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
-import type { Seen, StoredCopy } from './documents.js'
+import type { StoredCopy, Wrote } from './documents.js'
 import { toExperiment } from './experiment.js'
 import { writeCheck } from './payload-check.js'
 import type { PayloadCheck, SnapshotEntry } from './snapshot.js'
@@ -67,7 +67,7 @@ export interface ManagementContext {
    * Told of every document a call read, and of every one it wrote with when the store was asked to
    * and answered. The call waits for it before it resolves.
    */
-  readonly observed?: (copy: StoredCopy, wrote?: Seen) => void | Promise<void>
+  readonly observed?: (copy: StoredCopy, wrote?: Wrote) => void | Promise<void>
 }
 
 /** What tests, and only tests, inject: the clock behind each change's time and the seed source. */
@@ -396,7 +396,7 @@ export class Management<T> implements ManagementHandle<T> {
       version: result.version,
       configVersion: configVersion(bytes),
     }
-    await observed?.(written, { asked, answered: nextOrder() })
+    await observed?.(written, { asked, answered: nextOrder(), replaced })
     return written
   }
 }
