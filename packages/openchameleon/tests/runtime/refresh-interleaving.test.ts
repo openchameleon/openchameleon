@@ -179,8 +179,8 @@ async function explore(steps: readonly Step[], instances: readonly Name[] | unde
       if (each.name !== 'c') store.put(each.name, null)
     } else if (each.do === 'otherRestores') {
       const bytes = store.past(each.name, each.pick)
-      // Not the bytes that a write of this process is replacing just then: the one order it gets wrong,
-      // until the next refresh. Only a person who copies a file back can make it.
+      // Not while a write of this process to that instance is under way. When the bytes it replaces come
+      // back just then, the server is wrong until its next refresh: the one order it does not get right.
       const replacing = writing.includes(each.name)
       if (bytes !== undefined && bytes !== null && !replacing) store.put(each.name, bytes)
     } else if (each.do === 'refreshInstance') {

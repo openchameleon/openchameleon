@@ -846,10 +846,12 @@ The last one is how a second run notices that an experiment was stopped or repla
 import, or that someone started one in the new store. Deactivate it in the new store if the old store is right, or
 import into a new empty prefix.
 
-With `--only`, the line says first to do nothing if your application already serves the instance from the new store.
+With `--only`, the line says first to do nothing if your application already serves the instance from the new store, and it
+never says to import into another prefix, since the instances moved before are served from this one.
 
 A rerun works the new names out again, so a name can pass from one old name to another. Where what the target holds
-may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix.
+may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix (with `--only`, to keep
+the prefix and leave this instance on the old library).
 
 An instance that the root index lists as live, and whose own index names no live experiment, is named in a warning in
 the `SUMMARY`; the exit code is not changed by it.
@@ -1041,7 +1043,7 @@ An experiment that does not fit the instance's 1 MiB document is `DOCUMENT_TOO_L
 first. So is one whose translations would take the instance past 500,000 payload values across locales, or past 1 MiB
 (every arm gets an overlay for every locale of its experiment). It is left out alone, and blocks the run only when it is
 the live one: cut locales or payload size in a copy, or leave it out with `--skip`. Both limits count what the target's
-document already holds: one that fits alone and not beside it is `NO_ROOM`, and the way on is a new empty prefix. After the import, `openchameleon show <instance>` lists what
+document already holds: one that fits alone and not beside it is `NO_ROOM`, and the way on is a new empty prefix (with `--only` the prefix stays, and the report says what to do). After the import, `openchameleon show <instance>` lists what
 was created.
 Both limits are fixed in the command: the library options `maxDocumentBytes` and `maxLocaleValues` have no flag.
 Once an application raises `maxLocaleValues` and a document grows past 500,000 payload values across locales,
