@@ -24,6 +24,22 @@
     "reason": "The version of the document readExperiments read, comparable with status() and the exposure event."
   },
   {
+    "entry": "openchameleon Chameleon.manage",
+    "reason": "It takes an optional default and validate to check written payloads, and types the handle by them."
+  },
+  {
+    "entry": "openchameleon ManageOptions*",
+    "reason": "The static manage takes an optional default and validate, so the options are typed by the payload."
+  },
+  {
+    "entry": "openchameleon PayloadCheckOptions*",
+    "reason": "A new type: the default and validate a management handle checks written payloads with."
+  },
+  {
+    "entry": "openchameleon OpenChameleon",
+    "reason": "The static manage is typed by the default or validate it is given; calls without them are as before."
+  },
+  {
     "entry": "openchameleon Instance.peekVariation",
     "reason": "A new call: the answer of getVariation with the exposure held back until the caller records it."
   },

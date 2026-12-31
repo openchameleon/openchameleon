@@ -162,6 +162,18 @@ export interface InstanceOptions<T> {
   readonly validate?: (payload: unknown) => payload is T
 }
 
+/**
+ * What a management handle checks written payloads with: a `default`, a `validate` or both, meaning
+ * what they mean to `getInstance`. Nothing is served from such a handle, so `validate` may stand
+ * alone. A `default` that is given is judged, `undefined` included, which is refused.
+ */
+export interface PayloadCheckOptions<T> {
+  /** Written payloads must have its shape, unless there is a `validate`. */
+  readonly default?: T
+  /** Your own check, which replaces the shape check; a `default`, if given, must pass it. */
+  readonly validate?: (payload: unknown) => payload is T
+}
+
 /** A value with every property, at any depth, read-only: what a frozen payload looks like. */
 export type DeepReadonly<T> = T extends (infer E)[]
   ? readonly DeepReadonly<E>[]
@@ -415,7 +427,7 @@ export interface Instance<T> extends ManagementHandle<T> {
 }
 
 /** What the static `OpenChameleon.manage` takes. */
-export interface ManageOptions {
+export interface ManageOptions<T = JsonValue> extends PayloadCheckOptions<T> {
   /** Where the documents live: any storage adapter. */
   readonly storage: IStorageAdapter
   /** The largest document read or written, in bytes. Default 1,048,576. */
@@ -453,10 +465,13 @@ export interface Chameleon {
   /** The instance called `name`; the same one every time for the same default. */
   getInstance<T>(name: string, options: InstanceOptions<T>): Instance<T>
   /**
-   * The management calls for the instance called `name`, with no default and no `getVariation`:
-   * for code that manages without serving. Payloads written through it are not shape-checked.
+   * The management calls for the instance called `name`, with no `getVariation`: for code that
+   * manages without serving. With a `default` or a `validate`, a payload that `createExperiment` or
+   * `updateExperiment` would write is checked as on an instance (`INVALID_PAYLOAD`); without either
+   * it is not checked, even when a type is named (`manage<Button>(name)`), and what is read back is
+   * never checked. It registers no instance and is not compared with `getInstance`'s default.
    */
-  manage(name: string): ManagementHandle
+  manage<T = JsonValue>(name: string, options?: PayloadCheckOptions<T>): ManagementHandle<T>
   /**
    * The name of every instance whose document this server holds, in alphabetical order; empty until
    * the store has answered. That is every instance in the store, unless the `instances` option names

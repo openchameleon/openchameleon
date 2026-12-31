@@ -57,6 +57,7 @@ export type {
   Logger,
   ManageOptions,
   ManagementHandle,
+  PayloadCheckOptions,
   PeekedVariation,
   ReadyInfo,
   RefreshInfo,

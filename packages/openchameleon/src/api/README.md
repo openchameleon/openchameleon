@@ -40,7 +40,8 @@ Status: built; living.
 - The management calls (`createExperiment`, `updateExperiment`, `activateExperiment`,
   `deactivateExperiment`, `swapExperiment`, `archiveExperiment`, `unarchiveExperiment`,
   `deleteExperiment`, `getActiveExperiment`, `getAllExperiments`, `getAllArchivedExperiments`, `readExperiments`) are on
-  every instance, on `chameleon.manage(name)` and on the handle the static `manage` resolves to. Each
+  every instance, on `chameleon.manage(name)` and on the handle the static `manage` resolves to. The two
+  `manage` calls take an optional `default` and `validate`, which check the payloads written. Each
   change reads the document from the store and writes it back with compare-and-set; how, and every
   error, is in the runtime README (Management).
 - `OpenChameleon.manage` rejects with `StartupError` (`STORE_UNREACHABLE`, `STORE_ACCESS_DENIED`,
