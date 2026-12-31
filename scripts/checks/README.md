@@ -2,12 +2,12 @@
 
 Status: implemented; living.
 
-Eight checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading
+Nine checks keep the documentation, the shipped packages and the release notes honest: every path, link and heading
 anchor resolves, every module and folder of scripts has a README beside it and every README opens with a status line
 and a table of contents, CI runs the same gates as `scripts.check`, the code map lists every source file, the
-TypeScript examples in the public READMEs and guides compile, each package's tarball holds only its own files, no packed file
+API reference names everything a user can type or meet, the TypeScript examples in the public READMEs and guides compile, each package's tarball holds only its own files, no packed file
 holds a credential, and a pull request that changes what a package ships adds a changeset note. `tarballs.mjs` and
-`examples.mjs` are Node scripts and the other six are plain Python 3; `readmes.py`, `codemap.py` (both through
+`examples.mjs` are Node scripts and the other seven are plain Python 3; `readmes.py`, `codemap.py` (both through
 `tracked.py`) and `changesets.py` also read git. The tarball, credential and example checks need the built packages,
 so they run after `pnpm build`. None adds a dependency (`examples.mjs` uses the repository's TypeScript compiler), they run before every push and in CI (those in
 `pnpm check:docs` also before every commit), and each one fails closed: when it cannot read what it expects, it fails
@@ -20,6 +20,7 @@ rather than passing on nothing.
 - [readmes.py](#readmespy)
 - [gates.py](#gatespy)
 - [codemap.py](#codemappy)
+- [apireference.py](#apireferencepy)
 - [changesets.py](#changesetspy)
 - [tarballs.mjs](#tarballsmjs)
 - [leaks.py](#leakspy)
@@ -41,6 +42,7 @@ Figure — where the checks run (from package.json, .husky/ and .github/workflow
 
   pnpm check:docs = python3 scripts/checks/links.py && python3 scripts/checks/readmes.py
                     && python3 scripts/checks/gates.py && python3 scripts/checks/codemap.py
+                    && python3 scripts/checks/apireference.py
                     && node scripts/bench.mjs --check   (the speed tables; see scripts/README.md)
   pnpm check:changeset = python3 scripts/checks/changesets.py   (enforced on pull requests only; see below)
   pnpm check:release = node scripts/check-release.mjs   (the release setup; see scripts/README.md)
@@ -207,6 +209,33 @@ count. Output, one line per problem, then a summary (`OK`, exit 0, or `FAILED`, 
 
 Run it with `pnpm check:docs` or `python3 scripts/checks/codemap.py`. Known limits: only the names are compared, not what
 a row says or who it says imports the file; a new file is seen once it is added to git.
+
+## apireference.py
+
+[`guide/api-reference.md`](../../guide/api-reference.md) is written by hand, and says it holds every name. The check
+compares it with the code.
+
+```text
+Figure — what apireference.py compares (expected)
+
+  api-surface/surface.json     every public export and member ──┐
+  packages/*/src/**/*.ts       every quoted code, 'STORE_EMPTY' ─┼──► in inline code on guide/api-reference.md?
+  packages/cli/src/args.ts     every flag, --only ──────────────┘
+                               │
+                               └─ a code no user meets: INTERNAL in the script, with its reason
+```
+
+| Message                                          | Meaning                                    | What to do                                                   |
+| ------------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------ |
+| `export not on the page: <name>`                 | a public export or member is not named     | add it to its table                                          |
+| `code not on the page: <CODE>`                   | a code in the source is not named          | add its row, or add it to `INTERNAL` when no user can see it |
+| `flag not on the page: --<flag>`                 | a command line flag is not named           | add it to the options table                                  |
+| `INTERNAL names a code the source no longer has` | an exception is out of date                | remove it from `INTERNAL`                                    |
+| `scope error` / `probe misread`                  | too few names were read; or the rule broke | fix the script                                               |
+
+Run it with `pnpm check:docs` or `python3 scripts/checks/apireference.py`. Known limits: a name counts wherever it stands on
+the page, so a member called `name` is found in another type's row; what a row says is not checked; a name on the page that
+the code no longer has is not found.
 
 ## changesets.py
 
@@ -402,36 +431,36 @@ checkout, not against the published tarball.
 
 ## Every message, and what to do
 
-| Message                                                                            | From                                       | Meaning                                                                                                       | What to do                                                                                                              |
-| ---------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `broken link`                                                                      | links.py                                   | a link's target file does not exist                                                                           | fix the path, or restore the file                                                                                       |
-| `broken anchor`                                                                    | links.py                                   | the target file has no heading with that slug                                                                 | fix the anchor; check the heading's exact words                                                                         |
-| `stale path`                                                                       | links.py                                   | a literal `scripts/…` path in prose or a code block does not exist                                            | update the path                                                                                                         |
-| `scope error`                                                                      | links.py, readmes.py, codemap.py, leaks.py | the check read fewer files than it must, or a required file went unscanned                                    | the check, not the docs, is broken: fix its file discovery                                                              |
-| a Python traceback ending in `CalledProcessError` or `FileNotFoundError` for `git` | readmes.py, codemap.py                     | git could not list the tracked files                                                                          | run it inside the repository with git installed                                                                         |
-| `missing README`                                                                   | readmes.py                                 | a package root, a folder below a package's `src/`, or a scripts folder has no `README.md`                     | write the README beside the code: what it does, how it connects, how to run it, its errors                              |
-| `README opening`                                                                   | readmes.py                                 | a README has no status line, or no `## Table of contents` after it with a linked list                         | add the line (for example `Status: built; living.`) after the first paragraph and the contents before the first section |
-| ``gates: `<gate>` is in `scripts.check` but CI does not run it``                   | gates.py                                   | a gate of `pnpm check` has no `run: pnpm <gate>` step in CI                                                   | add the step to `ci.yml`, with no arguments or comment after the gate                                                   |
-| ``gates: `<gate>` is run by CI but is not in `scripts.check` ``                    | gates.py                                   | CI runs a gate that `pnpm check` does not                                                                     | add `pnpm run <gate>` to `scripts.check`, or remove the step                                                            |
-| ``gates: `scripts.check` has a part that is not `pnpm run <gate>` ``               | gates.py                                   | the source is not a chain of `pnpm run <gate>` parts                                                          | write each part as `pnpm run <gate>`                                                                                    |
-| `<package>: changes what it ships, but no changeset note was added`                | changesets.py                              | the pull request changes shipped files of that package and adds no valid note                                 | run `pnpm changeset`, commit the new `.changeset/*.md` file                                                             |
-| `<note>: not a valid note: <reason>`                                               | changesets.py                              | a note was added but does not count (no front matter, empty, unknown package, bad bump)                       | fix the note's front matter; it is printed before the failure line                                                      |
-| `<path> is not valid JSON`                                                         | changesets.py                              | a `package.json` at the merge base or `HEAD` cannot be parsed                                                 | fix the file                                                                                                            |
-| `a pull request event without GITHUB_BASE_REF` / `git merge-base … failed`         | changesets.py                              | CI could not find the base branch (a shallow clone, or a missing ref), or `CHANGESET_BASE` is not a ref       | fetch the base (`git fetch origin <branch>`), check the ref name                                                        |
-| `stray file <path>`                                                                | tarballs.mjs                               | `npm pack` would ship a file outside the allow-list, or a src, test, build-info, env or config file           | fix the package's `files` field, or the build output                                                                    |
-| `no dist file in the tarball` / `npm pack --dry-run failed`                        | tarballs.mjs                               | the build has not run, or npm could not list the package                                                      | run `pnpm build`; read the npm error                                                                                    |
-| `<tarball>!<path>: <kind>` / `leaks: ... FAILED`                                   | leaks.py                                   | a packed file holds a credential of that kind (the text is not printed), or its name is an env file           | remove it from the package and rotate the credential: it was in the build output                                        |
-| `pnpm pack failed` / `scope error`                                                 | leaks.py                                   | the pack failed (build first), or nothing was scanned                                                         | run `pnpm build`; read the pnpm error                                                                                   |
-| `block starting at line N fails as <mode/resolution>`                              | examples.mjs                               | a README example does not compile as a consumer in that configuration                                         | fix the example, or the package's types and `exports`; a deliberate fragment gets `no-check`                            |
-| `unrecognised TypeScript fence` / `never closed`                                   | examples.mjs                               | a fence language starts with `ts` but is not `ts`, `tsx`, `mts`, `cts` or `typescript`; or a fence has no end | fix the spelling or close the fence                                                                                     |
-| `probe misread`                                                                    | readmes.py, codemap.py                     | the rule no longer reads a built-in example as expected                                                       | the check regressed: fix it before trusting any result                                                                  |
-| `not inside a git repository`                                                      | all                                        | the script could not find the repository root                                                                 | run it from inside the repository                                                                                       |
+| Message                                                                            | From                                                        | Meaning                                                                                                       | What to do                                                                                                              |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `broken link`                                                                      | links.py                                                    | a link's target file does not exist                                                                           | fix the path, or restore the file                                                                                       |
+| `broken anchor`                                                                    | links.py                                                    | the target file has no heading with that slug                                                                 | fix the anchor; check the heading's exact words                                                                         |
+| `stale path`                                                                       | links.py                                                    | a literal `scripts/…` path in prose or a code block does not exist                                            | update the path                                                                                                         |
+| `scope error`                                                                      | links.py, readmes.py, codemap.py, apireference.py, leaks.py | the check read fewer files than it must, or a required file went unscanned                                    | the check, not the docs, is broken: fix its file discovery                                                              |
+| a Python traceback ending in `CalledProcessError` or `FileNotFoundError` for `git` | readmes.py, codemap.py                                      | git could not list the tracked files                                                                          | run it inside the repository with git installed                                                                         |
+| `missing README`                                                                   | readmes.py                                                  | a package root, a folder below a package's `src/`, or a scripts folder has no `README.md`                     | write the README beside the code: what it does, how it connects, how to run it, its errors                              |
+| `README opening`                                                                   | readmes.py                                                  | a README has no status line, or no `## Table of contents` after it with a linked list                         | add the line (for example `Status: built; living.`) after the first paragraph and the contents before the first section |
+| ``gates: `<gate>` is in `scripts.check` but CI does not run it``                   | gates.py                                                    | a gate of `pnpm check` has no `run: pnpm <gate>` step in CI                                                   | add the step to `ci.yml`, with no arguments or comment after the gate                                                   |
+| ``gates: `<gate>` is run by CI but is not in `scripts.check` ``                    | gates.py                                                    | CI runs a gate that `pnpm check` does not                                                                     | add `pnpm run <gate>` to `scripts.check`, or remove the step                                                            |
+| ``gates: `scripts.check` has a part that is not `pnpm run <gate>` ``               | gates.py                                                    | the source is not a chain of `pnpm run <gate>` parts                                                          | write each part as `pnpm run <gate>`                                                                                    |
+| `<package>: changes what it ships, but no changeset note was added`                | changesets.py                                               | the pull request changes shipped files of that package and adds no valid note                                 | run `pnpm changeset`, commit the new `.changeset/*.md` file                                                             |
+| `<note>: not a valid note: <reason>`                                               | changesets.py                                               | a note was added but does not count (no front matter, empty, unknown package, bad bump)                       | fix the note's front matter; it is printed before the failure line                                                      |
+| `<path> is not valid JSON`                                                         | changesets.py                                               | a `package.json` at the merge base or `HEAD` cannot be parsed                                                 | fix the file                                                                                                            |
+| `a pull request event without GITHUB_BASE_REF` / `git merge-base … failed`         | changesets.py                                               | CI could not find the base branch (a shallow clone, or a missing ref), or `CHANGESET_BASE` is not a ref       | fetch the base (`git fetch origin <branch>`), check the ref name                                                        |
+| `stray file <path>`                                                                | tarballs.mjs                                                | `npm pack` would ship a file outside the allow-list, or a src, test, build-info, env or config file           | fix the package's `files` field, or the build output                                                                    |
+| `no dist file in the tarball` / `npm pack --dry-run failed`                        | tarballs.mjs                                                | the build has not run, or npm could not list the package                                                      | run `pnpm build`; read the npm error                                                                                    |
+| `<tarball>!<path>: <kind>` / `leaks: ... FAILED`                                   | leaks.py                                                    | a packed file holds a credential of that kind (the text is not printed), or its name is an env file           | remove it from the package and rotate the credential: it was in the build output                                        |
+| `pnpm pack failed` / `scope error`                                                 | leaks.py                                                    | the pack failed (build first), or nothing was scanned                                                         | run `pnpm build`; read the pnpm error                                                                                   |
+| `block starting at line N fails as <mode/resolution>`                              | examples.mjs                                                | a README example does not compile as a consumer in that configuration                                         | fix the example, or the package's types and `exports`; a deliberate fragment gets `no-check`                            |
+| `unrecognised TypeScript fence` / `never closed`                                   | examples.mjs                                                | a fence language starts with `ts` but is not `ts`, `tsx`, `mts`, `cts` or `typescript`; or a fence has no end | fix the spelling or close the fence                                                                                     |
+| `probe misread`                                                                    | readmes.py, codemap.py, apireference.py                     | the rule no longer reads a built-in example as expected                                                       | the check regressed: fix it before trusting any result                                                                  |
+| `not inside a git repository`                                                      | all                                                         | the script could not find the repository root                                                                 | run it from inside the repository                                                                                       |
 
 ## Testing a change to a check
 
 Verify a change in both directions before committing it: plant the fault the check must catch in a
 backed-up copy of a doc and watch it fail, then confirm the real docs still pass, then restore the
-file from that backup and compare it byte for byte. For `readmes.py`, `codemap.py`, `changesets.py`, `tarballs.mjs`, `leaks.py` and `examples.mjs`, add a probe for any new
+file from that backup and compare it byte for byte. For `readmes.py`, `codemap.py`, `apireference.py`, `changesets.py`, `tarballs.mjs`, `leaks.py` and `examples.mjs`, add a probe for any new
 pattern you teach them.
 
 Proving `readmes.py` by hand: delete the `Status:` line of `packages/openchameleon/src/runtime/README.md` and run the
