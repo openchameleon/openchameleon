@@ -217,5 +217,6 @@ describe('import: following the printed --skip advice', () => {
     // The property is about lines that do leave a proven live one out: there must be some.
     expect(skippedLive).toBeGreaterThan(0)
     expect(overSized).toBeGreaterThan(0)
-  })
+    // 60 whole imports take about seven seconds on a quiet machine and several times that on a loaded one.
+  }, 120_000)
 })
