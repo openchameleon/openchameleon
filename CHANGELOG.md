@@ -13,6 +13,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Added
 
 - **Read one instance now.** `await chameleon.refreshInstance(name)` reads that instance's document from the store at once and serves it from then on, for something that cannot wait for the next refresh, such as an email that is sent once. With `{ configVersion }` it asks the store only when another version is held. See [Send something once](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#send-something-once).
+- **Check payloads without serving.** `OpenChameleon.manage(name, { storage, default, validate })` and `chameleon.manage(name, { default, validate })` refuse a payload your code could not show, with `INVALID_PAYLOAD`, when `createExperiment` or `updateExperiment` writes it; the handle is typed by the default or the validate. Either may be given alone. `activateExperiment` and `swapExperiment` check nothing, as before. See [Check payloads on a handle that does not serve](https://github.com/openchameleon/openchameleon/blob/main/packages/openchameleon/README.md#check-payloads-on-a-handle-that-does-not-serve).
 - **`configVersion` on every management result.** `readExperiments()`, every experiment and every write now say which version of the document they belong to: the same hash as in `status()` and in the exposure event, so a writer can tell the servers which one to use.
 
 ### Fixed

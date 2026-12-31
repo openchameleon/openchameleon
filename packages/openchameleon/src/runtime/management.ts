@@ -32,6 +32,7 @@ import type { Clock } from './clock.js'
 import { entryOf, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
 import type { StoredCopy } from './documents.js'
 import { toExperiment } from './experiment.js'
+import { writeCheck } from './payload-check.js'
 import type { PayloadCheck, SnapshotEntry } from './snapshot.js'
 import type {
   ArmInput,
@@ -61,7 +62,7 @@ export interface ManagementContext {
   readonly clock?: Pick<Clock, 'now'>
   /** Draws an experiment's seed: a whole number from 0 to 4,294,967,295. */
   readonly seed?: () => number
-  /** Payloads written are checked with this, when the instance has a default or a `validate`. */
+  /** Payloads written are checked with this, when the handle has a default or a `validate`. */
   readonly check?: PayloadCheck
   /** The instance's document as the handle's owner holds it in memory, when it holds one. */
   readonly held: () => SnapshotEntry | undefined
@@ -276,7 +277,7 @@ export class Management<T> implements ManagementHandle<T> {
     return resultOf(find(changed.document, name), changed.configVersion)
   }
 
-  /** A payload written must pass the instance's check, overlays merged over their base included. */
+  /** A payload written must pass the handle's check, overlays merged over their base included. */
   #checkPayloads(experiment: StoredExperiment, written: readonly ArmInput<T>[]): void {
     const { check } = this.#context
     if (check === undefined) return
@@ -414,16 +415,17 @@ function startupError(code: StartupErrorCode, message: string, cause?: unknown):
  * synchronous listings show the document as last read or written through this handle. Rejects with
  * a `StartupError` when the store cannot be read or the document is invalid, as `create` would.
  */
-export async function openManagement(
+export async function openManagement<T = JsonValue>(
   name: string,
-  options: ManageOptions,
+  options: ManageOptions<T>,
   deps: ManagementDeps = {},
-): Promise<ManagementHandle> {
+): Promise<ManagementHandle<T>> {
   if (typeof options?.storage?.read !== 'function') {
     throw new TypeError('manage needs a storage adapter')
   }
   assertValidName(name, 'instance')
   const limits = checkedLimits(options)
+  const check = writeCheck(options)
   const adapter = options.storage
   const first = await readDocument(adapter, name, undefined, limits)
   let held: SnapshotEntry | undefined
@@ -456,10 +458,11 @@ export async function openManagement(
     case 'unchanged':
       throw startupError('STORE_UNREACHABLE', 'the store did not return the document')
   }
-  return new Management<JsonValue>({
+  return new Management<T>({
     name,
     adapter,
     limits,
+    ...(check === undefined ? {} : { check }),
     ...(deps.clock === undefined ? {} : { clock: deps.clock }),
     ...(deps.seed === undefined ? {} : { seed: deps.seed }),
     held: () => held,

@@ -459,14 +459,20 @@ live.state // 'live'
   differs from the arm's `data`, in the payload's own shape. The arms of an experiment must cover the
   same locales (`LOCALES_INCOMPLETE`), and the check applies whatever the state: on create, update,
   activate and swap alike.
-- **Which handle checks payloads.** On an instance a payload written is checked against the default's
-  shape or `validate` (`INVALID_PAYLOAD`). On `chameleon.manage(name)` and the static `manage` there is
-  no default, so the shape is not checked there; every server checks a payload when it loads it.
+- **Which handle checks payloads.** On an instance a payload that `createExperiment` or
+  `updateExperiment` writes is checked against the default's shape or `validate` (`INVALID_PAYLOAD`,
+  locale overlays merged over their base included). `chameleon.manage(name, options)` and the static
+  `manage` do the same when you give them a `default`, a `validate` or both
+  ([below](#check-payloads-on-a-handle-that-does-not-serve)). Without either, nothing is checked there.
+  `activateExperiment` and `swapExperiment` check no payload on any handle, so a payload stored through a
+  handle without a default can still be activated: a server then serves its default and logs
+  `INVALID_PAYLOAD`. Every server checks a payload when it loads it.
 - **The static `manage`** reads only that instance's document: no listing, no timer, no log line and
   no exposure warning, so another instance's broken document cannot stop it. It rejects with
   `StartupError` when that document cannot be read, and with `INVALID_NAME` for a bad name. An app that
   serves and manages in one process uses an instance or `chameleon.manage(name)`. Its options are
-  `storage` (required; a missing one rejects with a `TypeError`), `maxDocumentBytes` and `maxLocaleValues`
+  `storage` (required; a missing one rejects with a `TypeError`), `default` and `validate` (optional,
+  see below), `maxDocumentBytes` and `maxLocaleValues`
   (both as in `create`: a positive integer or a `RangeError` rejection; a stored document over a limit
   rejects with `INVALID_DOCUMENT` at open, and a write that would exceed it with `DOCUMENT_TOO_LARGE`). It
   logs nothing.
@@ -479,10 +485,42 @@ live.state // 'live'
   nothing: read again and retry. With `expectedVersion` the race can be older than the call: a
   document that changed after your `readExperiments()` is refused the same way.
 
+### Check payloads on a handle that does not serve
+
+A script or an admin tool has no instance, so give the handle what the application gives `getInstance`,
+and a payload the application could not show is refused when it is written:
+
+```ts
+import { OpenChameleon, file } from 'openchameleon'
+
+const admin = await OpenChameleon.manage('checkout', {
+  storage: file({ dir: './experiments' }),
+  default: { text: 'Give', color: 'green' }, // or validate, or both
+})
+// A payload that came from a form or a file, so TypeScript could not check it: it has no color.
+const fromAForm = JSON.parse('{ "text": "Donate" }')
+// Rejects with INVALID_PAYLOAD and writes nothing.
+await admin.createExperiment(
+  { name: 'button-2027' },
+  { name: 'control', data: { text: 'Give', color: 'green' } },
+  [{ name: 'donate', data: fromAForm }],
+  [50, 50],
+)
+```
+
+`default` and `validate` mean what they mean to `getInstance`, and fail the same way: a default that is
+not plain JSON data or that fails its own `validate` is `INVALID_PAYLOAD`, a `validate` that is not a
+function is a `TypeError`. `validate` may be given alone, since nothing is served from the handle. The
+payload types follow the default or the `validate`; without either they are any JSON value.
+`chameleon.manage(name, { default, validate })` is the same on a running server: it registers no
+instance, and its default is not compared with the one `getInstance` was given. Keep the two the same,
+or the handle accepts what the servers refuse.
+
 ## The other `Chameleon` calls and `close`
 
-- `chameleon.manage(name)` is the management handle for an instance without a default and without
-  `getVariation`, for code that manages but does not serve.
+- `chameleon.manage(name, options?)` is the management handle for an instance without `getVariation`,
+  for code that manages but does not serve. A `default` or `validate` in `options` only checks what is
+  written through it.
 - `chameleon.getAllInstances()` is the name of every instance that has a document, in alphabetical
   order, as of the last refresh.
 - `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
@@ -666,7 +704,7 @@ Names only; each is exported as a type.
   `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExperimentsRead`, `ExposureEvent`,
   `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Instance`, `InstanceOptions`,
   `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
-  `NotFoundErrorCode`, `ReadyInfo`, `RefreshInfo`, `StartupErrorCode`,
+  `NotFoundErrorCode`, `PayloadCheckOptions`, `ReadyInfo`, `RefreshInfo`, `StartupErrorCode`,
   `StorageErrorCode`, `Swapped`, `ValidationErrorCode`, `Variation`, `VariationKey`, `WriteOptions`.
 - `openchameleon/adapter-kit`: `AdapterCapabilities`, `IStorageAdapter`, `ListEntry`, `ListOptions`,
   `ListResult`, `ListSucceeded`, `ReadFound`, `ReadOptions`, `ReadResult`, `ReadUnchanged`, `StorageFailure`,

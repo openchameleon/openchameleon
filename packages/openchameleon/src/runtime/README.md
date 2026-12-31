@@ -24,6 +24,7 @@ src/runtime/
 ├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
 ├── management.ts  Management: the management calls (read, apply, compare-and-set write); openManagement, the static manage
+├── payload-check.ts how a payload is judged (shape or validate): getInstance and the manage handles share it
 ├── experiment.ts  toExperiment: a stored experiment and its replayed view as the result a management call returns
 ├── shared-reads.ts reads of one instance, shared by the callers that wait at the same time
 ├── staleness.ts   the streak of refreshes that did not fully succeed, and which line each earns
@@ -427,6 +428,11 @@ on the instance (`instance.default`, deep-frozen).
 - **`validate`**: it alone decides, and must return exactly `true` (a throw, or any other value, is a
   failure); the default must pass it, or `getInstance` throws `INVALID_PAYLOAD` and registers nothing.
 
+`chameleon.manage(name, options)` and the static `manage` build the same check (`payload-check.ts`) from
+an optional `default` and `validate`, either of which may be given alone, and refuse the same bad ones
+with the same errors. Such a handle registers no instance, so nothing compares its default with
+`getInstance`'s, and it checks only the payloads its own `createExperiment` and `updateExperiment` write.
+
 Every payload of every experiment that is not archived is checked when `getInstance` first supplies
 the default and whenever that instance's document is loaded. An experiment with a failing base payload
 is not servable on that server (everyone gets the default, `variation: null`) and `INVALID_PAYLOAD`
@@ -476,7 +482,7 @@ what each call may do; this class only moves documents between the store and tho
    │  becomes ConflictError CONFLICT, as does a change that would write nothing
    ▼
  apply the change (pure)                        refusals: ValidationError / NotFoundError, store untouched
-   │  payloads written are checked on a getInstance handle (INVALID_PAYLOAD); not on a manage handle
+   │  payloads written are checked on an instance, and on a manage handle given a default or validate (INVALID_PAYLOAD)
    │  nothing changed (an update with equal values) ──► resolve now, no write
    ▼
  serialize (the same checks a read makes; DOCUMENT_TOO_LARGE past maxDocumentBytes)
@@ -526,7 +532,9 @@ what each call may do; this class only moves documents between the store and tho
   operator is recorded as given.
 - **One write per call.** A swap changes two experiments in one document and one write; archive,
   unarchive and delete are one write each.
-- **Payloads are checked** only for the arms a call writes, so a label change never fails on an old payload. A
+- **Payloads are checked** only for the arms a call writes, so a label change never fails on an old payload.
+  `activateExperiment` and `swapExperiment` write none and check none, so a payload stored without a check can
+  be activated; a server then serves its default and logs `INVALID_PAYLOAD`. A
   label can be replaced, even by an empty string, but not removed.
 - **No deadline.** Unlike a refresh pass, a call waits for the adapter: a store that never answers leaves the
   promise pending, because a timer would break "starts no timer".
@@ -829,12 +837,14 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | `manage` (static)                              | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`, before anything is read                                                                                                                                                                              |
 | `manage` (static)                              | the store refuses or cannot be reached; an other-format or invalid document                                                                             | `StartupError` `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `UNKNOWN_FORMAT_VERSION`, `INVALID_DOCUMENT`                                                                                                                                |
 | `chameleon.manage`                             | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
+| `manage` (either)                              | a `default` that is not plain JSON data or fails its `validate`                                                                                         | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
+| `manage` (either)                              | a `validate` that is not a function                                                                                                                     | `TypeError`                                                                                                                                                                                                                            |
 | a write                                        | the experiment name passed on its own instead of `{ name }`                                                                                             | `TypeError`                                                                                                                                                                                                                            |
 | a write                                        | the adapter declares no compare-and-set                                                                                                                 | `StorageError` `CONDITIONAL_WRITES_UNSUPPORTED`, nothing read or written                                                                                                                                                               |
 | a write                                        | another write landed since the read (a lost compare-and-set)                                                                                            | `ConflictError` `CONFLICT`: read again and retry                                                                                                                                                                                       |
 | a write                                        | the call named an `expectedVersion` and the stored document is no longer that version                                                                   | `ConflictError` `CONFLICT`, nothing written: read again with `readExperiments` and decide                                                                                                                                              |
 | a write                                        | the change breaks a lifecycle rule or a field rule                                                                                                      | `ValidationError`: `EXPERIMENT_EXISTS`, `ANOTHER_EXPERIMENT_LIVE`, `INVALID_STATE`, `LIVE_CHANGE_REFUSED`, `EXPERIMENT_IS_LIVE`, `NOT_ARCHIVED`, `CONTINUE_FROM_MISMATCH`, `LOCALES_INCOMPLETE`, `INVALID_SPLIT_TABLE`, `INVALID_NAME` |
-| a write                                        | a payload fails the instance's shape or `validate` (a `getInstance` handle), or has a forbidden key or is not plain data                                | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
+| a write                                        | a payload fails the instance's shape or `validate` (an instance, or a `manage` handle given either), or has a forbidden key or is not plain data        | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | a write                                        | the document would pass `maxDocumentBytes`, or pass `maxLocaleValues` payload values across locales, or the store answers `tooLarge`                    | `ValidationError` `DOCUMENT_TOO_LARGE`                                                                                                                                                                                                 |
 | a write or a read                              | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                     | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
 | a write or a read                              | the store fails, the adapter throws, or the stored document is invalid or of another format                                                             | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |

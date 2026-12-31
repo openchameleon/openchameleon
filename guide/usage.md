@@ -445,7 +445,8 @@ npx openchameleon activate paywall paywall-2026 --env production --operator alic
   works on `create`, `update` and `explain` too
   ([how](../packages/cli/README.md#checking-against-your-codes-default)). Every server checks a payload
   when it loads it, and a payload that fails is not served (users get the default and `INVALID_PAYLOAD`
-  is logged).
+  is logged). In your own scripts and admin tools, give `manage` your `default` or `validate` to have it
+  [checked when written](../packages/openchameleon/README.md#check-payloads-on-a-handle-that-does-not-serve).
 - `create` writes a **draft**. Nothing is live, and nothing asks for a confirmation. The first
   `create` on an instance makes its file.
 - `activate` makes the draft live, so it shows what will change and asks `Apply this change? [y/N]`.

@@ -83,6 +83,8 @@ A small release: nothing in it breaks, and no document changes.
 - **Read one instance now.** `chameleon.refreshInstance(name)` brings one instance up to date at once, for something that is sent
   only once, and every management result says which version of the document it belongs to (`configVersion`). [Send something
   once](guide/usage.md#send-something-once) shows it.
+- **Check a payload when managing.** `manage` takes your `default` or `validate`, so a script or admin tool is refused a payload
+  the application could not show, without serving anything.
 
 ## What is next
 

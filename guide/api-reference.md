@@ -59,12 +59,12 @@ Each entry point ships ESM and CommonJS builds with their types. These are the o
 
 ### Runtime
 
-| Export                                      | Kind     | What it is                                                                                                                                                                   | Detail                                                                                           |
-| ------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `OpenChameleon`                             | constant | an object with three functions, `create`, `createInBackground` and `manage`; importing the package does nothing until one is called                                          | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
-| `OpenChameleon.create(options)`             | function | loads every instance's document, starts the refresh timer and resolves to a `Chameleon`; rejects with a `StartupError` when the store cannot be read                         | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
-| `OpenChameleon.createInBackground(options)` | function | returns a `Chameleon` at once and loads in the background; throws only for invalid options                                                                                   | [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) |
-| `OpenChameleon.manage(name, options)`       | function | resolves to a `ManagementHandle` for one instance, for code with no default to give (the command line, scripts, CI); reads only that instance, starts no timer, logs nothing | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
+| Export                                      | Kind     | What it is                                                                                                                                                               | Detail                                                                                           |
+| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `OpenChameleon`                             | constant | an object with three functions, `create`, `createInBackground` and `manage`; importing the package does nothing until one is called                                      | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
+| `OpenChameleon.create(options)`             | function | loads every instance's document, starts the refresh timer and resolves to a `Chameleon`; rejects with a `StartupError` when the store cannot be read                     | [create](../packages/openchameleon/README.md#start-the-library-openchameleoncreate)              |
+| `OpenChameleon.createInBackground(options)` | function | returns a `Chameleon` at once and loads in the background; throws only for invalid options                                                                               | [start when the store is down](../packages/openchameleon/README.md#start-when-the-store-is-down) |
+| `OpenChameleon.manage(name, options)`       | function | resolves to a `ManagementHandle` for one instance, for code that does not serve (the command line, scripts, CI); reads only that instance, starts no timer, logs nothing | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
 
 ### Options of `create`
 
@@ -87,11 +87,18 @@ Detail: [Start the library](../packages/openchameleon/README.md#start-the-librar
 
 `OpenChameleon.manage(name, options)` takes a `ManageOptions`.
 
-| Option             | Type              | Default           | What it does                                                     |
-| ------------------ | ----------------- | ----------------- | ---------------------------------------------------------------- |
-| `storage`          | `IStorageAdapter` | required          | where the documents live                                         |
-| `maxDocumentBytes` | `number`          | `1048576` (1 MiB) | the largest document read or written, in bytes                   |
-| `maxLocaleValues`  | `number`          | `500000`          | the most payload values one document may hold across its locales |
+| Option             | Type                                 | Default           | What it does                                                                        |
+| ------------------ | ------------------------------------ | ----------------- | ----------------------------------------------------------------------------------- |
+| `storage`          | `IStorageAdapter`                    | required          | where the documents live                                                            |
+| `maxDocumentBytes` | `number`                             | `1048576` (1 MiB) | the largest document read or written, in bytes                                      |
+| `maxLocaleValues`  | `number`                             | `500000`          | the most payload values one document may hold across its locales                    |
+| `default`          | `T`                                  | none              | what `getInstance` calls `default`: written payloads must have its shape            |
+| `validate`         | `(payload: unknown) => payload is T` | none              | your own check, which replaces the shape check; it may be given without a `default` |
+
+With a `default` or a `validate`, `createExperiment` and `updateExperiment` refuse a payload that fails it
+(`INVALID_PAYLOAD`), and the handle's payloads are typed by it. `activateExperiment` and `swapExperiment`
+check no payload on any handle. Detail:
+[Check payloads on a handle that does not serve](../packages/openchameleon/README.md#check-payloads-on-a-handle-that-does-not-serve).
 
 ### The `Chameleon` calls
 
@@ -100,7 +107,7 @@ What `create` resolves to and `createInBackground` returns.
 | Call                              | Kind   | What it does                                                                                                                                                                                                                                                                 | Detail                                                                                           |
 | --------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `getInstance(name, options)`      | method | the instance called `name`, with the default you give; the same instance every time for the same default                                                                                                                                                                     | [getInstance](../packages/openchameleon/README.md#name-the-part-under-test-getinstance)          |
-| `manage(name)`                    | method | the management calls for an instance with no default and no `getVariation`; payloads written through it are not shape-checked                                                                                                                                                | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
+| `manage(name, options?)`          | method | the management calls for an instance with no `getVariation`; a `default` or `validate` in `options` checks the payloads written through it, which are not checked without                                                                                                    | [Manage experiments](../packages/openchameleon/README.md#manage-experiments)                     |
 | `getAllInstances()`               | method | the name of every instance that has a document, in alphabetical order                                                                                                                                                                                                        | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close)       |
 | `getActiveInstances()`            | method | the name of every instance whose document has a live experiment, in alphabetical order                                                                                                                                                                                       | [The other calls](../packages/openchameleon/README.md#the-other-chameleon-calls-and-close)       |
 | `status()`                        | method | `ready` (true, and then for good, once everything the store lists has been loaded; an empty store counts), `lastGoodRefreshAt` and each held instance's `configVersion`, from memory; never throws, also after `close()`                                                     | [status](../packages/openchameleon/README.md#what-this-server-holds-status)                      |
@@ -222,7 +229,8 @@ Every item here is exported as a type from `openchameleon`. Detail: [Exported ty
 
 | Type                                                                                                                 | What it is                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `CreateOptions`, `ManageOptions`, `InstanceOptions<T>`                                                               | the options of `create`, the static `manage` and `getInstance`                                                                 |
+| `CreateOptions`, `ManageOptions<T>`, `InstanceOptions<T>`                                                            | the options of `create`, the static `manage` and `getInstance`                                                                 |
+| `PayloadCheckOptions<T>`                                                                                             | `{ default?, validate? }`: what `chameleon.manage` takes, and part of `ManageOptions<T>`                                       |
 | `GetVariationOptions`                                                                                                | the options of `getVariation`: `locale` and `force`                                                                            |
 | `Chameleon`, `Instance<T>`, `ManagementHandle<T>`                                                                    | what `create` resolves to, one named instance, and the management calls                                                        |
 | `RuntimeStatus`                                                                                                      | what `status()` returns                                                                                                        |

@@ -2,11 +2,9 @@ import { StartupError, StorageError, ValidationError } from '../core/errors.js'
 import { checkedLimits } from '../core/document.js'
 import type { DocumentLimits } from '../core/document.js'
 import type { StartupErrorCode } from '../core/errors.js'
-import { freezeJson } from '../core/json.js'
 import type { JsonValue } from '../core/json.js'
 import { assertValidName } from '../core/names.js'
 import { jsonEqual } from '../core/lifecycle.js'
-import { matchesShape } from '../core/shape.js'
 import type { IStorageAdapter } from '../storage/adapter.js'
 import { instanceNameFromKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
@@ -18,6 +16,7 @@ import type { ManagementContext, Replaced } from './management.js'
 import type { Expose } from './exposure.js'
 import { entryOf, loadDocument, forEachLimit, UNREACHABLE_MESSAGE } from './documents.js'
 import type { Loaded, StoredCopy, StoreFailure } from './documents.js'
+import { frozenDefault, payloadCheck, writeCheck } from './payload-check.js'
 import { Reporter } from './reporter.js'
 import type { Line } from './reporter.js'
 import { serve } from './serve.js'
@@ -42,6 +41,7 @@ import type {
   InstanceOptions,
   Logger,
   ManagementHandle,
+  PayloadCheckOptions,
   ReadyInfo,
   RuntimeStatus,
   Variation,
@@ -136,19 +136,6 @@ interface RefusedDocument {
 
 /** The longest a pass over the store may take: three intervals, and never under 30 seconds. */
 export const MIN_PASS_DEADLINE_MS = 30_000
-
-function makeCheck(
-  shape: JsonValue,
-  validate: ((payload: unknown) => boolean) | undefined,
-): PayloadCheck {
-  return (payload) => {
-    try {
-      return validate === undefined ? matchesShape(shape, payload) : validate(payload) === true
-    } catch {
-      return false
-    }
-  }
-}
 
 /** An instance as the runtime holds it: the public `Instance` plus what the request path reads. */
 export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
@@ -1002,13 +989,10 @@ export class Runtime implements Chameleon {
 
   getInstance<T>(name: string, options: InstanceOptions<T>): RuntimeInstance<T> {
     assertValidName(name, 'instance')
-    const frozen = freezeJson(options?.default)
-    if (!frozen.ok) {
-      throw new ValidationError('INVALID_PAYLOAD', 'the default must be plain JSON data')
-    }
+    const defaultValue = frozenDefault(options?.default)
     const existing = this.#instances.get(name)
     if (existing !== undefined) {
-      if (!jsonEqual(existing.default as JsonValue, frozen.value)) {
+      if (!jsonEqual(existing.default as JsonValue, defaultValue)) {
         throw new ValidationError(
           'DEFAULT_MISMATCH',
           `getInstance was called again for '${name}' with a different default`,
@@ -1016,17 +1000,10 @@ export class Runtime implements Chameleon {
       }
       return existing as RuntimeInstance<T>
     }
-    const { validate } = options
-    if (validate !== undefined && typeof validate !== 'function') {
-      throw new TypeError('validate must be a function')
-    }
-    const check = makeCheck(frozen.value, validate)
-    if (validate !== undefined && !check(frozen.value)) {
-      throw new ValidationError('INVALID_PAYLOAD', 'the default fails its own validate')
-    }
+    const check = payloadCheck(defaultValue, options.validate)
     const instance = new RuntimeInstance<unknown>(
       name,
-      frozen.value,
+      defaultValue,
       check,
       (n) => this.#viewOf(n),
       (line) => this.#reporter.emitDeferred(line),
@@ -1041,12 +1018,13 @@ export class Runtime implements Chameleon {
   }
 
   /**
-   * The management calls for the instance called `name`, with no default and no payload check. Its
-   * synchronous listings read this runtime's snapshot, which a write through it updates.
+   * The management calls for the instance called `name`. It serves nothing and registers no instance;
+   * a default or a `validate` only checks what is written through it. Its synchronous listings read
+   * this runtime's snapshot, which a write through it updates.
    */
-  manage(name: string): ManagementHandle {
+  manage<T = JsonValue>(name: string, options?: PayloadCheckOptions<T>): ManagementHandle<T> {
     assertValidName(name, 'instance')
-    return new Management<JsonValue>(this.#managementContext(name, undefined))
+    return new Management<T>(this.#managementContext(name, writeCheck(options)))
   }
 
   #managementContext(name: string, check: PayloadCheck | undefined): ManagementContext {
