@@ -90,6 +90,28 @@ CommonJS and ES modules alike; the legacy `node10` setting does not read subpath
   version (the "only if unchanged" condition is enforced by the store). Otherwise `false`, and
   management writes through the adapter are refused: they are never degraded to last-write-wins.
 
+### Conditional reads (`ifNoneMatch`)
+
+A server that names its instances (the `instances` option) never calls `list`. At each refresh, and in
+`refreshInstance`, it calls `read` for each instance with the version it holds, or the version of a document it
+refused, as `ifNoneMatch`. So these rules of `read` carry the whole refresh of such a server:
+
+```
+Figure: one instance at a refresh, with the instances option (expected)
+
+ read('paywall.json', { ifNoneMatch: "v7", maxBytes })
+   ├─ unchanged            nothing to do, no bytes sent
+   ├─ found "v8" + bytes   the new document is served
+   ├─ notFound             the instance is dropped (INSTANCE_REMOVED)
+   └─ any other failure    the last good copy keeps serving
+```
+
+- **The version must be the one `read`, `write` and `list` give.** It is compared for equality only.
+- **A missing object must be `notFound`.** A store that answers "access denied" for one (S3 without
+  `s3:ListBucket`) makes a missing instance look like a failed store.
+- **An adapter that ignores `ifNoneMatch`** still works, since the runtime compares versions itself, but it
+  sends every held document at every refresh. The conformance suite checks `unchanged`.
+
 ### The six failure kinds
 
 | Kind           | Use it when                                                                                    | Methods         |
