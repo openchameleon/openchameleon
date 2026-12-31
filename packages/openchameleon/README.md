@@ -510,8 +510,11 @@ await admin.createExperiment(
 
 `default` and `validate` mean what they mean to `getInstance`, and fail the same way: a default that is
 not plain JSON data or that fails its own `validate` is `INVALID_PAYLOAD`, a `validate` that is not a
-function is a `TypeError`. `validate` may be given alone, since nothing is served from the handle. The
-payload types follow the default or the `validate`; without either they are any JSON value.
+function is a `TypeError`. A `default` that is given is judged even when it is `undefined`, as after a
+lookup that found nothing, and is refused. `validate` may be given alone, since nothing is served from the
+handle. The payload types follow the default or the `validate`; without either they are any JSON value,
+unless you name a type (`manage<Button>(name)`), which types the calls and their results and checks
+nothing. What is read back from the store is never checked, with a default or without.
 `chameleon.manage(name, { default, validate })` is the same on a running server: it registers no
 instance, and its default is not compared with the one `getInstance` was given. Keep the two the same,
 or the handle accepts what the servers refuse.

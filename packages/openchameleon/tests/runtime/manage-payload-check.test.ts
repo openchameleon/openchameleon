@@ -109,6 +109,39 @@ describe.each(KINDS)('a payload check on $label', ({ make }) => {
     await expect(make(h, checks)).rejects.toThrow(new TypeError('validate must be a function'))
   })
 
+  it('refuses a default that is given as undefined, as getInstance does', async () => {
+    const h = await startHarness()
+    const defaults: Record<string, Payload> = {}
+    const checks = { default: defaults['chekout'] } as PayloadCheckOptions<Payload>
+    await expect(make(h, checks)).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD',
+      message: 'the default must be plain JSON data',
+    })
+  })
+
+  it('takes null as a default, which only null matches', async () => {
+    const h = await startHarness()
+    const admin = await make(h, { default: null as unknown as Payload })
+    await expect(create(admin)).rejects.toMatchObject({ code: 'INVALID_PAYLOAD' })
+    const nothing = { data: null as unknown as Payload }
+    await admin.createExperiment(
+      { name: 'paywall-2026' },
+      { name: 'control', ...nothing },
+      [{ name: 'slideshow', ...nothing }],
+      [50, 50],
+    )
+    expect((await stored(h.adapter))?.experiments).toHaveLength(1)
+  })
+
+  it('checks only what is written, so a label change works beside a stored bad payload', async () => {
+    const h = await startHarness()
+    await create(h.runtime.manage<Payload>('paywall'), misshapen)
+    const admin = await make(h, { default: DEFAULT })
+    await expect(
+      admin.updateExperiment({ name: 'paywall-2026' }, { label: 'renamed' }),
+    ).resolves.toMatchObject({ label: 'renamed' })
+  })
+
   it('does not check on activate or swap, so a payload stored without a check can go live', async () => {
     const h = await startHarness()
     const unchecked = h.runtime.manage<Payload>('paywall')
