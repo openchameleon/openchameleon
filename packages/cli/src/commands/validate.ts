@@ -63,6 +63,7 @@ async function createOn(
     {
       name: file.name,
       ...(file.label === undefined ? {} : { label: file.label }),
+      ...(file.notes === undefined ? {} : { notes: file.notes }),
       ...(file.unit === undefined ? {} : { unit: file.unit }),
     },
     file.control,

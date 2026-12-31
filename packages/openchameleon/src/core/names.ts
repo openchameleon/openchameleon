@@ -40,6 +40,21 @@ export function isNonEmptyText(value: unknown): value is string {
   return isTextWithoutControls(value) && value.length > 0
 }
 
+/** The most notes an experiment may have. */
+export const MAX_NOTES = 20
+
+/** The most characters a note may have, as a JavaScript string counts them. */
+export const MAX_NOTE_LENGTH = 1000
+
+/** True when `value` is a note's text: not empty, not too long, no control character but line breaks. */
+export function isNoteText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= MAX_NOTE_LENGTH &&
+    isNonEmptyText(value.replace(/[\n\r]/g, ' '))
+  )
+}
+
 /** The most characters a locale tag may have, stored or requested: the practical limit of a BCP 47 tag. */
 export const MAX_LOCALE_LENGTH = 35
 

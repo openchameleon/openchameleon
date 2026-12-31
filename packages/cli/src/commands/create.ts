@@ -1,5 +1,6 @@
 import type { ManagementHandle, WriteOptions } from 'openchameleon'
 import { readDefault } from '../default-check.js'
+import { UsageError } from '../errors.js'
 import { readExperimentFile } from '../experiment-file.js'
 import type { Command } from './command.js'
 import {
@@ -20,6 +21,10 @@ export const create: Command = {
   async run(context) {
     const [instance, path] = context.args as [string, string]
     const file = await readExperimentFile(context.io.cwd, path)
+    if (file.notes !== undefined && context.flags.notes !== undefined) {
+      throw new UsageError('give the notes in the file or with --note, not both')
+    }
+    const notes = context.flags.notes ?? file.notes
     const defaultValue = await readDefault(context.io.cwd, context.flags.default)
     const snapshot = await snapshotOf(context, instance)
     const call = (handle: ManagementHandle, options: WriteOptions) =>
@@ -27,6 +32,7 @@ export const create: Command = {
         {
           name: file.name,
           ...(file.label === undefined ? {} : { label: file.label }),
+          ...(notes === undefined ? {} : { notes }),
           ...(file.unit === undefined ? {} : { unit: file.unit }),
         },
         file.control,

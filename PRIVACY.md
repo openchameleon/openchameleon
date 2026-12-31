@@ -63,9 +63,9 @@ machine (`packages/cli/src/config/load.ts`, `parseEndpoint` and `endpointAdvice`
   settings, and a history of changes, written by you or by the command line, plus a random per-experiment seed the library
   generates (`randomInt` in `packages/openchameleon/src/runtime/management.ts`). A document holds no user id: its fields are
   those of `StoredExperiment` and `HistoryEntry` in `packages/openchameleon/src/core/document.ts` and `history.ts`, and
-  assignment reads an id but never writes one (`packages/openchameleon/src/runtime/serve.ts`). Two fields are free text you
-  supply, so keep personal data out of them: the payloads, and the optional `operator` on a history entry (who made the
-  change), which is a person's name if you put one there.
+  assignment reads an id but never writes one (`packages/openchameleon/src/runtime/serve.ts`). The payloads, an
+  experiment's `label` and `notes`, and the optional `operator` on a history entry (who made the change) are free text you
+  supply, so keep personal data out of them; `operator` is a person's name if you put one there.
 - **One probe object**, `.openchameleon-init`, written by `openchameleon init` to test that the store refuses a stale write; it
   holds no user data (`packages/openchameleon/src/storage/README.md`, "The probe key").
 - **In memory**, the last good copy of each document, which is how a request is answered with no I/O.

@@ -52,6 +52,18 @@ function splitsOf(experiment: Listed): string {
     .join(' · ')
 }
 
+/** The notes as lines; a value's further lines are indented under its key. */
+function notesText(notes: Listed['notes']): string[] {
+  if (notes === undefined) return []
+  return [
+    '  notes:',
+    ...Object.entries(notes).flatMap(([key, value]) => {
+      const [first = '', ...more] = value.split(/\r?\n/)
+      return [`    ${safe(key)}: ${safe(first)}`, ...more.map((line) => `      ${safe(line)}`)]
+    }),
+  ]
+}
+
 /** One experiment as the lines `show` prints; exported so a test can feed it fields the library would refuse. */
 export function experimentText(experiment: Listed): string[] {
   const label = experiment.label === undefined ? '' : `  ${safe(experiment.label)}`
@@ -70,6 +82,7 @@ export function experimentText(experiment: Listed): string[] {
         : ` · continues ${safe(experiment.continueFrom)}`),
     `  splits: ${splitsOf(experiment)}`,
     `  ${times.join(' · ')}`,
+    ...notesText(experiment.notes),
     '  history:',
     ...experiment.history.map(
       (entry) =>

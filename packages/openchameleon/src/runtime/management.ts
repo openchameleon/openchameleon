@@ -136,6 +136,7 @@ export class Management<T> implements ManagementHandle<T> {
         {
           name,
           ...(spec.label === undefined ? {} : { label: spec.label }),
+          ...(spec.notes === undefined ? {} : { notes: spec.notes }),
           ...(spec.unit === undefined ? {} : { unit: spec.unit }),
           ...(options?.continueFrom === undefined
             ? { seed: (this.#context.seed ?? randomSeed)() }
@@ -169,6 +170,7 @@ export class Management<T> implements ManagementHandle<T> {
             ? {}
             : { variations: changes.variations as readonly StoredArm[] }),
           ...(changes.label === undefined ? {} : { label: changes.label }),
+          ...(changes.notes === undefined ? {} : { notes: changes.notes }),
           ...(changes.splits === undefined ? {} : { splits: changes.splits }),
         },
         meta,

@@ -429,6 +429,14 @@ adding up to 100.
 }
 ```
 
+The file may also carry `notes`, a few short texts for people and tools (what it should improve, who owns it, a
+link), for example `"notes": { "owner": "growth" }`; `create` and `update` take `--note key=value` too, and they are
+never used when serving ([Notes on an experiment](../packages/openchameleon/README.md#notes-on-an-experiment)).
+
+**Before the first change of a note, be sure that you will not go back to 0.3.x: removing the notes does not undo it.
+Move every server and every tool to 0.4.0 first.**
+[What 0.3.x does with notes](../packages/openchameleon/README.md#notes-on-an-experiment).
+
 Save it as `experiment.json`. Beside it, save as `default.json` the value your code passes as `default`, so that
 the arms are checked against it here and not first on your servers:
 

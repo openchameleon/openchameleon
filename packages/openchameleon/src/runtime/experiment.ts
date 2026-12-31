@@ -24,6 +24,7 @@ export function toExperiment<T>(
   return Object.freeze({
     name: experiment.name,
     ...(experiment.label === undefined ? {} : { label: experiment.label }),
+    ...(experiment.notes === undefined ? {} : { notes: experiment.notes }),
     unit: experiment.unit,
     state: view.state,
     revision: view.revision,

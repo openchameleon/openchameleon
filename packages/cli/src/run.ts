@@ -92,6 +92,12 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     if (flags.label !== undefined && command.name !== 'update') {
       throw new UsageError('--label is only for update')
     }
+    if (flags.notes !== undefined && command.name !== 'create' && command.name !== 'update') {
+      throw new UsageError('--note is only for create and update')
+    }
+    if (flags.clearNotes && command.name !== 'update') {
+      throw new UsageError('--clear-notes is only for update')
+    }
     for (const option of ['state', 'search'] as const) {
       if (flags[option] !== undefined && command.name !== 'show') {
         throw new UsageError(`--${option} is only for show`)
