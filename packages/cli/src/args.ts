@@ -35,6 +35,8 @@ export interface Flags {
   readonly map?: string
   /** `import` only: old instances to leave out on purpose. */
   readonly skip?: readonly string[]
+  /** `import` only: the old instances the run is about; all of them without it. */
+  readonly only?: readonly string[]
   /** `import` only: old instances whose application passes its own `validate`. */
   readonly customValidate?: readonly string[]
   /** `import` only: a file of ids to compare old and new assignment with. */
@@ -76,6 +78,7 @@ const OPTIONS = {
   skip: { type: 'string', multiple: true },
   'check-ids': { type: 'string' },
   'custom-validate': { type: 'string', multiple: true },
+  only: { type: 'string', multiple: true },
 } as const
 
 /** The flags that take a value, which may not be empty (an empty `--prefix` or `--from-prefix` is the way to say none). */
@@ -144,7 +147,7 @@ export function parseArguments(argv: readonly string[]): Parsed {
   for (const name of NEEDS_VALUE) {
     if (values[name] === '') throw new UsageError(`option '--${name}' needs a value`)
   }
-  for (const name of ['note', 'skip', 'custom-validate'] as const) {
+  for (const name of ['note', 'only', 'skip', 'custom-validate'] as const) {
     if (values[name]?.some((value) => value === '') === true) {
       throw new UsageError(`option '--${name}' needs a value`)
     }
@@ -176,6 +179,7 @@ export function parseArguments(argv: readonly string[]): Parsed {
     ...(values.defaults === undefined ? {} : { defaults: values.defaults }),
     ...(values.map === undefined ? {} : { map: values.map }),
     ...(values.skip === undefined ? {} : { skip: values.skip }),
+    ...(values.only === undefined ? {} : { only: values.only }),
     ...(values['check-ids'] === undefined ? {} : { checkIds: values['check-ids'] }),
     ...(values['custom-validate'] === undefined
       ? {}

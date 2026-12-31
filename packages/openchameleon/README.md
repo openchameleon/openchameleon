@@ -33,6 +33,7 @@ only `OpenChameleon.create` reads the store.
 - [Name the part under test: `getInstance`](#name-the-part-under-test-getinstance)
 - [Serve a user: `getVariation`](#serve-a-user-getvariation)
 - [Exposure: `onExposure`](#exposure-onexposure)
+- [Look now, record later: `peekVariation`](#look-now-record-later-peekvariation)
 - [Manage experiments](#manage-experiments)
 - [The other `Chameleon` calls and `close`](#the-other-chameleon-calls-and-close)
 - [The file adapter: `file()`](#the-file-adapter-file)
@@ -125,14 +126,15 @@ code, not by the server itself.
 `OpenChameleon.create(options)` lists the store once, reads every instance's document, builds an
 in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
 
-| Option              | Meaning                                                                                                                                                                                                                                                                           |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                                                                           |
-| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                                                                                     |
-| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                                                                         |
-| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.                                                          |
-| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                                                                           |
-| `maxLocaleValues`   | The most payload values one document may hold across its locales, counted as in [limits and scale](../../guide/limits-and-scale.md#limits). Default 500,000. A positive integer, or `create` rejects with a `RangeError`. Give every server and tool on one store the same value. |
+| Option              | Meaning                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                                                                                                                      |
+| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                                                                                                                                |
+| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                                                                                                                    |
+| `instances`         | The names of the instances to hold: only their documents are read, at the start and at each refresh. `[]` holds none until `refreshInstance` asks for one. Default: every instance in the store ([below](#hold-only-some-instances)). A name that breaks the grammar is `INVALID_NAME`, anything but an array a `TypeError`. |
+| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.                                                                                                     |
+| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                                                                                                                      |
+| `maxLocaleValues`   | The most payload values one document may hold across its locales, counted as in [limits and scale](../../guide/limits-and-scale.md#limits). Default 500,000. A positive integer, or `create` rejects with a `RangeError`. Give every server and tool on one store the same value.                                            |
 
 A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
 as a rejection, not a throw.
@@ -305,22 +307,23 @@ not ASCII). What grows with traffic and what it costs is in
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
-| `getVariation` calls per second | 1 instance | 250 instances |
+| Calls per second                | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,270,437 |     2,883,979 |
-| with a locale                   |    468,792 |       435,660 |
-| an id that is not ASCII         |  1,161,349 |       997,478 |
-| no `onExposure`                 |  6,537,977 |     4,280,552 |
-| no live experiment              |  2,578,565 |     2,326,812 |
-| an invalid id                   |  4,543,917 |     2,947,463 |
-| a forced view                   | 13,452,940 |     5,841,880 |
+| a live experiment               |  4,080,229 |     2,875,740 |
+| with a locale                   |    442,134 |       409,089 |
+| an id that is not ASCII         |  1,151,438 |     1,005,029 |
+| no `onExposure`                 |  6,149,384 |     4,391,229 |
+| no live experiment              |  2,609,044 |     2,386,515 |
+| an invalid id                   |  4,251,844 |     2,852,014 |
+| a forced view                   | 12,495,054 |     6,052,277 |
+| `peekVariation`, never recorded |  2,921,597 |     2,161,839 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    82 ms |
-| One refresh with nothing changed      |  36.3 ms |
+| Start: `create()` over a local folder |    73 ms |
+| One refresh with nothing changed      |  35.2 ms |
 | Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
@@ -330,8 +333,9 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 `onExposure` is called when a user is put in a variation and shown it. Send it to your analytics; the
 library sends nothing anywhere itself.
 
-An exposure is recorded by construction, in exactly one place: when `getVariation` puts an id in an
-arm. The default, a forced view and an invalid id record none. The event has these
+An exposure is made by construction, in exactly one place: where an id is put in an arm. An id put in
+an arm records one exposure, unless the code asked to look first; then the exposure is recorded by the
+function, or sent from the data, that came with the answer. The default, a forced view and an invalid id record none. The event has these
 fields and nothing else; it never carries the payload, the locale or anything else about the user:
 
 ```ts
@@ -353,7 +357,7 @@ const example: ExposureEvent = {
 ```
 
 - **Repeats, and no retry.** The library calls `onExposure` once for each `getVariation` that puts an
-  id in an arm, so a user served on every request gives one call per request. It retries nothing: an
+  id in an arm, and once for each `record()` of a peek that did, so a user served on every request gives one call per request. It retries nothing: an
   event your code loses is gone, unless that user is served again. Every repeat of one exposure has
   the same `exposureKey`, which has no revision, `configVersion` or time, so a payload fix is not a new
   exposure. The library does not de-duplicate, so its memory does not grow with the number of users:
@@ -363,6 +367,29 @@ const example: ExposureEvent = {
   its message, which can hold the event); nothing reaches the caller of `getVariation`.
 - **Missing `onExposure`** (absent, `null` or not a function): one `EXPOSURES_NOT_RECORDED` warning at
   startup, and nothing is recorded.
+
+## Look now, record later: `peekVariation`
+
+`instance.peekVariation(id, { locale?, force? })` answers as `getVariation` does, and records nothing:
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+const paywall = chameleon.getInstance('paywall', { default: { layout: 'classic', trialDays: 7 } })
+
+const { view, exposure, record } = paywall.peekVariation('user-42')
+view.data // what getVariation would have returned, the same object
+exposure // the event as plain, frozen data, stamped now; null for the default, a forced view or an invalid id
+record() // the user has been shown it: calls onExposure, stamped now, once at most
+```
+
+`record()` records what was served at the peek, even if the experiment changed since. It never throws, and a failing
+`onExposure` is logged as `ON_EXPOSURE_FAILED`. `exposure` is there without an `onExposure` too, to send from anywhere
+later. A user who is peeked and never
+recorded, by this or any other call, is left out of the result, and recording must not depend on the
+arm. Three examples are in the usage guide, [Look now, record later](../../guide/usage.md#look-now-record-later).
 
 ## Manage experiments
 
@@ -563,15 +590,18 @@ but any change made with 0.3.x drops the notes of every experiment in the docume
 - `chameleon.manage(name, options?)` is the management handle for an instance without `getVariation`,
   for code that manages but does not serve. A `default` or `validate` in `options` only checks what is
   written through it.
-- `chameleon.getAllInstances()` is the name of every instance that has a document, in alphabetical
-  order, as of the last refresh.
-- `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
+- `chameleon.getAllInstances()` is the name of every instance whose document this server holds, in alphabetical
+  order, as of the last refresh: every one in the store, unless the `instances` option names some.
+- `chameleon.getActiveInstances()` is the name of every one of them whose document has a live experiment,
   in alphabetical order.
 - `chameleon.status()` says what this server holds: `ready`, `lastGoodRefreshAt` and each instance's
   `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
   ([below](#what-this-server-holds-status)).
 - `chameleon.refreshInstance(name)` reads one instance's document from the store now
   ([below](#read-one-instance-now-refreshinstance)).
+- `chameleon.releaseInstance(name)` lets an instance go, with the `instances` option
+  ([below](#hold-only-some-instances)).
+- A `record()` of a peek still calls `onExposure` after `close()`, so record before you close your sender.
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running starts no further read, applies nothing, logs nothing and
   no listener is called after `close`. Calls made after `close` keep working on the last snapshot. The timers never keep the process
@@ -648,11 +678,53 @@ Figure: one server and a test that starts between two refreshes (expected)
   label or a change to another experiment of the instance, so do not edit the instance while something is being sent.
 - **Calls that wait at the same time share a read**, but none is answered from a read that began before it was made, unless that read brought the
   version it asks for. Such a read may have missed the change.
-- **An older document never comes back.** A scheduled refresh that began earlier, or a late answer to a write of this process, does not replace what was read.
-- **When it fails** it rejects with a `StorageError` (`STORAGE_FAILED`): the store cannot be read, did not answer within three refresh intervals (at least 30 seconds), or
-  holds a document that is refused. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
+- **An older document never comes back.** A scheduled refresh that asked the store earlier, or a late answer to a write of this process, does not replace what was read.
+- **When it fails** it rejects with a `StorageError` (`STORAGE_FAILED`): the store cannot be read, did not answer within 30 seconds, or
+  holds a document that is refused. A call that has to wait for another one's read first can take a minute. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
 - It raises `change` when it brought something new, once the server is ready, and never `refresh`. `lastGoodRefreshAt` does not move, since it says nothing about the
   other instances. On an object from `createInBackground` it works before the store could be listed.
+
+### Hold only some instances
+
+By default a server holds every instance in the store: one listing at each refresh, and a read of what changed. That is the simplest and, for an application's own
+instances, the cheapest. It stops being so when a store collects thousands of instances of which a server needs a few, such as one for each campaign that was ever sent.
+The `instances` option names the ones to hold:
+
+```ts
+import { file, OpenChameleon } from 'openchameleon'
+
+const chameleon = await OpenChameleon.create({
+  storage: file({ dir: './experiments' }),
+  instances: [], // none yet; or names: ['checkout', 'search']
+  onExposure: (event) => console.log(event),
+})
+
+await chameleon.refreshInstance('campaign-123') // read it now, and hold it from here on
+const campaign = chameleon.getInstance('campaign-123', { default: { subject: 'News for you' } })
+campaign.getVariation('user-1')
+
+chameleon.releaseInstance('campaign-123') // the campaign is sent: forget it; its document stays in the store
+```
+
+```text
+Figure: what a refresh reads (expected)
+
+ without the option       list the store ─► read each document that is new or changed
+ instances: ['a', 'b']    read a, if changed · read b, if changed            the store is never listed
+```
+
+- **What is held is what is refreshed**: the names given, those `refreshInstance` read, and those written through this object, a stop or a label included. `OpenChameleon.manage(name)` holds nothing, so
+  it is the one to use where many instances are only managed.
+- **Everything speaks about the instances asked for**: `create()` rejects for a fault in one of them only, `status().ready` and the events are about them, and `getAllInstances()` lists
+  the ones held. A name that has no document does not hold up the start: `INSTANCE_NOT_FOUND` names it, and it is loaded once it exists.
+- **An instance that is served but not held** gives its default, records nothing and is logged once as `INSTANCE_NOT_LOADED`. That is also how a mistyped name shows.
+- **`refreshInstance` takes an instance on** only when the store has a document for it. When the store cannot be read, it rejects and nothing is held: call it again.
+- **`releaseInstance` forgets everything about an instance** on this server: its document, its refreshes and what `getInstance` returned, which serves its default from
+  then on and says so in the log once. Call it when nothing uses the instance any more, not after each request. To use it again, call `refreshInstance` and `getInstance` again. Without the option it throws a `TypeError`.
+- **When every document held is missing at once**, the server keeps what it has and logs `STORE_EMPTY`, as with an emptied store: that is a wrong place, not a clean-up.
+- On Amazon S3 the servers still need `s3:ListBucket`: without it S3 answers "access denied" for a document that does not exist, and the start fails.
+
+[What each choice costs](../../guide/limits-and-scale.md#all-instances-or-only-some) is in the guide.
 
 ## The file adapter: `file()`
 
@@ -783,7 +855,7 @@ the subclasses are `StartupError`, `ValidationError` (with its subclass `Invalid
 | `DOCUMENT_TOO_LARGE`             | `ValidationError` | a management read finds a document over `maxDocumentBytes`, or a write would make one or would pass `maxLocaleValues` (500,000 by default) payload values across its locales, or the store refuses the body for its size                                                                                                                                                                                                                                                                                   | the call rejects. A write that would grow the document past the limit: archive and delete experiments, or raise `maxDocumentBytes` in code (the CLI is capped at 1 MiB); where not even archiving fits, archive and delete with a `manage` handle with a larger one. A stored document already over the limit, which every management call reads first: only raising `maxDocumentBytes` helps, because deleting needs that read. A body the store refuses for its size, though within `maxDocumentBytes`: the store's own limit is lower; delete archived experiments, or raise the store's limit and keep `maxDocumentBytes` no higher than it. A write past `maxLocaleValues`: use fewer locales or smaller payloads, archive old experiments, or raise `maxLocaleValues` on every server and tool (the CLI is fixed at 500,000). A stored document already over it is `STORAGE_FAILED` on a management call, and only a higher limit helps |
 | `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages, one per arm, adding to 100                                                                                                                                                                                                                                                                                                                                                                                                                                    | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                                                                                                                                                                                                                                                                                                                                                                                   | `getInstance` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                                                                                                                                                                                                                                                                                                                                                                                               | `getVariation` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` or `peekVariation` has a `force` that names no servable experiment or variation, or is malformed                                                                                                                                                                                                                                                                                                                                                                                            | `getVariation` throws                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                                                                                                                                                                                                                                                                                                                                                                                             | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                                                                                                                                                                                                                                                                                                                                                                                             | the call rejects; deactivate or swap instead                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state (see the state diagram), or a swap with a wrong state or with itself                                                                                                                                                                                                                                                                                                                                                                                 | the call rejects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -828,13 +900,14 @@ event alike. A logger that throws is ignored.
 | `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                                                                                 |
 | `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                                                                                 |
 | `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                                                                                      |
-| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket                                                                                                                                        | `instance`, `idType`                                                                                                                                       |
+| `INVALID_ID`             | `warn`  | `getVariation` or `peekVariation` got an id it cannot bucket                                                                                                                     | `instance`, `idType`                                                                                                                                       |
 | `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                                                                                       |
 | `LISTENER_FAILED`        | `error` | a listener of an event threw or rejected                                                                                                                                         | `event`, `errorName`, and for `error` `forCode`                                                                                                            |
-| `NOT_READY`              | `warn`  | `getVariation` served a default before everything the store lists was loaded, on an object from `createInBackground`; once per object                                            | none                                                                                                                                                       |
+| `NOT_READY`              | `warn`  | `getVariation` or `peekVariation` served a default before everything the store lists was loaded, on an object from `createInBackground`; once per object                         | none                                                                                                                                                       |
+| `INSTANCE_NOT_LOADED`    | `warn`  | `getVariation` or `peekVariation` served a default for an instance the server does not hold, with the `instances` option; once per instance until it is let go                   | `instance`                                                                                                                                                 |
 
 Lines for `getVariation`
-(`INVALID_ID`, `ON_EXPOSURE_FAILED`, `NOT_READY`) are delivered in a microtask after it returns, so neither the
+(`INVALID_ID`, `ON_EXPOSURE_FAILED`, `NOT_READY`, `INSTANCE_NOT_LOADED`) are delivered in a microtask after it returns, so neither the
 logger nor an `error` listener can delay a request. Listeners are called synchronously on the refresh
 path and are never awaited.
 

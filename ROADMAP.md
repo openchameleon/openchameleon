@@ -87,6 +87,12 @@ A small release: nothing in it breaks, and no document changes.
   the application could not show, without serving anything.
 - **Notes on an experiment.** A few short texts (a goal, an owner, a link) travel with an experiment, for people and admin tools,
   never for serving. Once a note has been changed, 0.3.x refuses the document.
+- **Hold only some instances.** A server can name the instances it needs, take one on while it runs and let it go again. It then reads
+  only those, however many the store has. [What each choice costs](guide/limits-and-scale.md#all-instances-or-only-some) is worked out.
+- **Look now, record later.** `peekVariation` answers as `getVariation` does without recording an exposure; the exposure is
+  recorded by the function, or sent from the data, that comes with the answer.
+- **Moving from `aws-chameleon` one instance at a time.** `openchameleon import --only` moves the instances named,
+  and `--map` adds each to one map.
 
 ## What is next
 

@@ -87,6 +87,7 @@ Figure — getVariation, from the call to the exposure (expected: read from the 
    │   localized: the arm's result for the locale (core/names.ts canonicalizes the tag)
    ▼
  runtime/exposure.ts   build the event, key from core/exposure-key.ts, call your onExposure once
+   │                   (peekVariation: hold the event instead, and hand back the record() that calls it)
    ▼
  the result, built and frozen at load time, is returned
 ```
@@ -161,13 +162,14 @@ process module, no npm package and not the file adapter. It does not see a globa
 | File               | What it does                                                                                       | Imported by                                                                               |
 | ------------------ | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `runtime.ts`       | Loads every document, refreshes on a timer, swaps the snapshot, makes instances, answers `status`. | `api/open-chameleon.ts`                                                                   |
-| `serve.ts`         | The whole of one `getVariation`: force, bucket, arm, locale, then the exposure.                    | `runtime.ts`                                                                              |
+| `serve.ts`         | The whole of one `getVariation` or `peekVariation`: force, bucket, arm, locale, then the exposure. | `runtime.ts`                                                                              |
 | `snapshot.ts`      | Turns a document into what a request reads: payloads checked, locales merged, ranges built.        | `runtime.ts`, `serve.ts`, `documents.ts`, `exposure.ts`, `experiment.ts`, `management.ts` |
 | `documents.ts`     | Reads and parses one stored document, maps every adapter answer, and limits reads in flight.       | `runtime.ts`, `management.ts`                                                             |
+| `pass.ts`          | One refresh pass: list the store or read the instances asked for, and what that found.             | `runtime.ts`                                                                              |
 | `management.ts`    | The management calls: read, apply a `core` change, write if unchanged. Also the static `manage`.   | `runtime.ts`, `api/open-chameleon.ts`                                                     |
 | `payload-check.ts` | How a payload is judged, by `validate` or the default's shape, and which defaults are refused.     | `runtime.ts`, `management.ts`                                                             |
 | `experiment.ts`    | Turns a stored experiment into what a management call returns (state and times from its history).  | `management.ts`                                                                           |
-| `exposure.ts`      | Builds the exposure event, calls `onExposure` and contains every way it can fail.                  | `runtime.ts`, `serve.ts`                                                                  |
+| `exposure.ts`      | Builds the exposure event, calls `onExposure` or holds it, and contains every way it can fail.     | `runtime.ts`, `serve.ts`                                                                  |
 | `events.ts`        | The listeners behind `chameleon.on`: order, a late `ready`, held errors, a failing listener.       | `runtime.ts`                                                                              |
 | `reporter.ts`      | The one place a log line leaves, rate limited, to the logger and the `error` event.                | `runtime.ts`, `serve.ts`, `exposure.ts`                                                   |
 | `staleness.ts`     | Counts refreshes that did not fully succeed and says which staleness line each earns.              | `runtime.ts`                                                                              |
@@ -345,7 +347,7 @@ Paths are under `packages/`. Change the folder's README and tests in the same pu
 | which state changes are allowed               | `openchameleon/src/core/history.ts` (the table), `lifecycle.ts`, then `cli/src/commands/lifecycle.ts`                                                                                                                                                                    |
 | what `getVariation` returns, locales, force   | `openchameleon/src/runtime/serve.ts`, `snapshot.ts`, and `types.ts`                                                                                                                                                                                                      |
 | a field of the exposure event                 | `openchameleon/src/runtime/types.ts` (`ExposureEvent`), `exposure.ts`; run `pnpm api:surface`                                                                                                                                                                            |
-| startup, refresh, or what a failed store does | `openchameleon/src/runtime/runtime.ts`, `events.ts`, `documents.ts`, `staleness.ts`                                                                                                                                                                                      |
+| startup, refresh, or what a failed store does | `openchameleon/src/runtime/runtime.ts`, `pass.ts`, `events.ts`, `documents.ts`, `staleness.ts`                                                                                                                                                                           |
 | a log line or a log code                      | `openchameleon/src/runtime/types.ts` (`LOG_LEVELS`), the file that emits it, `reporter.ts` for delivery, and the [API reference](api-reference.md)                                                                                                                       |
 | an error code or an exit code                 | `openchameleon/src/core/errors.ts`, `cli/src/errors.ts`, and the [API reference](api-reference.md)                                                                                                                                                                       |
 | a CLI command or flag                         | `cli/src/commands/` (and `commands/index.ts`), `args.ts`, `run.ts`, `usage.ts`                                                                                                                                                                                           |
