@@ -108,11 +108,7 @@ function unreadableFolders(run: Run): {
  * The new name of every old folder. A folder that cannot be read holds its name too, so that
  * repairing it changes no other name.
  */
-function namesFor(old: OldStore): ReadonlyMap<string, MadeKey> {
-  const folders = [
-    ...old.instances.map((read) => read.old.folder),
-    ...old.unreadable.map(({ folder }) => folder),
-  ].sort()
+function namesFor({ folders }: OldStore): ReadonlyMap<string, MadeKey> {
   const made = uniqueKeys(folders)
   return new Map(folders.map((folder, i) => [folder, made[i] as MadeKey]))
 }

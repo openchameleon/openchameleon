@@ -127,6 +127,8 @@ export interface Report {
     | { readonly kind: 'bucket'; readonly bucket: string; readonly prefix: string }
     | { readonly kind: 'folder'; readonly path: string }
   readonly instances: readonly ReportInstance[]
+  /** With `--only`: how many instances of the old store the run was not asked about. */
+  readonly notAsked?: number
   readonly blockers: readonly Blocker[]
   /** What the proof made on every run covered, counted from the old store. */
   readonly proof: {
@@ -495,6 +497,9 @@ function summaryLines(report: Report): string[] {
         ]),
     ...customLines(report),
     '',
+    ...(report.notAsked === undefined
+      ? []
+      : [`${some(report.notAsked, 'instance')} not asked for (--only)`]),
     `instances: ${describe(report.totals.instances)}`,
     `experiments: ${describe(report.totals.experiments)}`,
     ...(summary.mapFailed ? ['the map could not be written'] : []),

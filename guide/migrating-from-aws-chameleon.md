@@ -6,7 +6,7 @@
 > **Scope:** an engineer who runs `aws-chameleon` 2.0.4 (the last release) today. The library reads no
 > `aws-chameleon` bucket and keeps no compatibility shim; the command line's one-time `import` reads an old
 > bucket, read only, and converts its experiments. So moving is a plan to follow, carried out in one
-> release. How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
+> release, or [one instance at a time](#moving-one-instance-at-a-time). How to use OpenChameleon once you are on it is the [usage guide](usage.md); the call-by-call
 > record is each package's README: [`openchameleon`](../packages/openchameleon/README.md),
 > [`@openchameleon/s3`](../packages/s3/README.md) and [`@openchameleon/cli`](../packages/cli/README.md).
 > **Status:** release 0.3.1: `openchameleon`, `@openchameleon/s3` and `@openchameleon/cli` are on npm. **The
@@ -24,6 +24,9 @@
 - [The one-day move](#the-one-day-move): [before](#before-the-day), [the day](#the-day),
   [rolling back](#rolling-back), [an emergency stop](#stopping-an-experiment-during-the-freeze), [old names](#keep-the-old-names-in-events-and-comparisons),
   [what can go wrong](#what-can-go-wrong)
+- [Moving one instance at a time](#moving-one-instance-at-a-time): [the one place that knows](#one-place-that-knows),
+  [freezing](#freeze-one-instance), [the steps](#the-steps-for-one-instance), [going back](#going-back-for-one-instance),
+  [after the last one](#after-the-last-instance)
 - [What changes at a glance](#what-changes-at-a-glance)
 - [1. Install and setup](#1-install-and-setup)
 - [2. Handles created at module load in CommonJS](#2-handles-created-at-module-load-in-commonjs)
@@ -411,6 +414,162 @@ any numeric id column before you create the first one. The mapping can go when t
 | everyone gets the default after the deploy           | wrong bucket or prefix (`STORE_EMPTY`), or `validate` refuses payloads (`INVALID_PAYLOAD`)                                              | roll back                                                               |
 | events carry new names                               | the mapping is missing or reads another file                                                                                            | deploy the fix; rename the events already recorded with `migration.csv` |
 
+## Moving one instance at a time
+
+`openchameleon import --only <old instance>` moves one instance and leaves the rest where they are (0.4.0 or later).
+You move it, watch it, and go on to the next, with both libraries installed until the last one has moved.
+
+Choose it when you have many instances, or cannot freeze experiment edits everywhere at once, or want the first move to
+touch little. [The one-day move](#the-one-day-move) is simpler when you have few instances: one freeze, one release,
+and no code that asks two libraries.
+
+```text
+ expected (the plan)                  one application process
+                       ┌──────────────────────────────────────────────┐
+ request ─► fromLibraryOf('paywall')                                  │
+                       │   in the list?  yes ─► openchameleon ─────────┼─► new bucket, live/paywall.json
+                       │                 no  ─► aws-chameleon ─────────┼─► old bucket, paywall/index.json
+                       └──────────────────────────────────────────────┘
+                                                                 import --only paywall: old ─► new
+```
+
+### Before the first instance
+
+Do steps 1 to 4 of [before the day](#before-the-day), with these differences:
+
+- Install `openchameleon` and `@openchameleon/s3` **beside** `aws-chameleon`, and keep its `CHAMELEON_*` variables
+  and permissions. Node.js 22 or later.
+- Use one prefix of the new bucket for the whole move, such as `live/`. It is new before the first instance and holds
+  the moved ones after it. Run `init` on it once:
+
+```sh
+npx openchameleon init --env production --prefix live/
+```
+
+- `defaults.json` needs a row only for the instances you have moved so far.
+- Port the code of an instance when its turn comes, not all of it at once.
+- Keep [the old names in events](#keep-the-old-names-in-events-and-comparisons) with the same mapping module: it
+  reads the one `migration.json`, which grows with each instance.
+
+### One place that knows
+
+Keep the list of moved instances in one module, and let everything that asks for an instance go through it:
+
+```ts
+/** The instances OpenChameleon serves, by their old names. Add one when its import is done. */
+export const moved = new Set<string>(['paywall'])
+
+/** The only place that knows which library an instance is on. */
+export function fromLibraryOf<T>(
+  instance: string,
+  library: { readonly old: () => T; readonly openchameleon: () => T },
+): T {
+  return moved.has(instance) ? library.openchameleon() : library.old()
+}
+```
+
+```ts
+import type { Instance } from 'openchameleon'
+
+declare function fromLibraryOf<T>(
+  instance: string,
+  library: { readonly old: () => T; readonly openchameleon: () => T },
+): T
+
+interface Page {
+  layout: string
+}
+declare const oldPaywall: { getVariation(id: string): { data: Page } | null }
+declare const paywall: Instance<Page>
+declare const fallback: Page
+
+export const layoutFor = (userId: string): string =>
+  fromLibraryOf('paywall', {
+    old: () => (oldPaywall.getVariation(userId) ?? { data: fallback }).data.layout,
+    openchameleon: () => paywall.getVariation(userId).data.layout,
+  })
+```
+
+The name in the list is the old one. If the import gave the instance a new name (the map says), `getInstance` takes
+the new one.
+
+### Freeze one instance
+
+Once an instance is imported, nobody may change it in the old store: not a new experiment, an activate or a
+deactivate, a payload or a split. The old store no longer follows the new one, and the import does not stop, change or
+overwrite what it has already written. So whatever people use to manage experiments (an admin page, a script) must
+follow the same list: refuse the old call for a listed instance, and use the new store for it after the watch is over.
+Until then, do not change it in the new store either, so that going back loses nothing. Other instances are not
+frozen.
+
+### The steps for one instance
+
+For `paywall`:
+
+1. Add its default to `defaults.json`, and save what the old library answers for its users (step 5 of
+   [before the day](#before-the-day)). Numeric ids are a problem here too (step 3 there). Freeze the instance.
+2. Dry run. It writes nothing:
+
+```sh
+npx openchameleon import --from-bucket old-experiments --env production --prefix live/ \
+  --defaults defaults.json --only paywall
+```
+
+3. Compare real ids, one per line in `ids-paywall.txt`:
+
+```sh
+npx openchameleon import --from-bucket old-experiments --env production --prefix live/ \
+  --defaults defaults.json --only paywall --check-ids ids-paywall.txt
+```
+
+4. Write it, when both exit 0. Give `--map` on this run only, so that a rehearsal does not add to the map you ship:
+
+```sh
+npx openchameleon import --from-bucket old-experiments --env production --prefix live/ \
+  --defaults defaults.json --only paywall --check-ids ids-paywall.txt --map migration --apply
+```
+
+The report says how many instances were not asked for. Wait for the same lines as [on the day](#the-day), then check
+your own code against the new store (step 3 there).
+
+5. Switch: add `paywall` to the list and release, with the `migration.json` of this run. Servers running the old
+   release and the new one give a text id the same arm. **Write down the time** the deploy started and ended.
+6. Watch, for at least a day of your usual traffic, or a week if your days differ: the log codes of
+   [step 5 of the day](#the-day), that exposures arrive for this instance, and that each arm's share looks as it did.
+7. Unfreeze the instance in the new store. **This is its point of no return.**
+
+Give `--from-bucket` and `--from-prefix` the same way every time: the map records them, and `--map` refuses to add to
+a map made from another old store. A later run of the same instance replaces its entry, except when that run did not
+import every experiment the entry says is in the new store, as a blocked run does not: then the entry stays.
+
+**What a user sees** does not depend on the order of the instances: each experiment brings its own seed and split, so
+a user keeps their arm whichever instance moves first.
+
+**Results.** Before the switch, the exposures of this instance come from your own recording of the old library; after
+it, from `onExposure`; during the deploy, from both. Count unique users per variation, under the old names, so a user
+seen by both counts once, and keep the time of the switch with the experiment's results.
+
+### Going back for one instance
+
+Take the instance out of the list and release. The old bucket is as it was (the import only reads it), so users with
+text ids are in the arms they had. Nothing carries a change from the new store back: redo in the old library what
+anybody changed, as in [the table under rolling back](#rolling-back). The other instances stay where they are, and the
+map keeps the entry.
+
+To move it again later, run the steps again. If the instance changed in the old store meanwhile, the import stops or
+reports `exists`, and may say to use a new empty prefix. **Do not: the moved instances are served from this one.**
+Since no server now asks for this instance in the new store, delete its one document, `live/<new name>.json`
+([how](#14-runbooks-and-scripts)), and import it again. That also deletes its history in the new store.
+
+### After the last instance
+
+The map then lists every instance you moved. Compare it with the folders of the old bucket and with every name your
+code passed to the old `getInstance`: one that is missing has not been imported. When every one has moved and passed
+its point of no return:
+
+1. Delete `fromLibraryOf`, `aws-chameleon` and the `CHAMELEON_*` variables, and release.
+2. Then remove the old permissions, and keep the old bucket as the record of the old experiments.
+
 ## What changes at a glance
 
 ```text
@@ -457,7 +616,8 @@ npm install openchameleon @openchameleon/s3
 npm install --save-dev @openchameleon/cli
 ```
 
-The release that uses the new packages no longer ships the old one ([the one-day move](#the-one-day-move)).
+The release that uses the new packages no longer ships the old one ([the one-day move](#the-one-day-move));
+moving [one instance at a time](#moving-one-instance-at-a-time) ships both until the last one has moved.
 Node.js 22 or later is required (the old library
 said Node 8). Both new libraries ship ESM and CommonJS builds with types (verified in code; the
 CommonJS build of each was `require`d and used in a run). `@openchameleon/s3` brings the AWS SDK v3 S3

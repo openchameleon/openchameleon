@@ -10,6 +10,14 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- `openchameleon import --only <old instance>` (repeatable) moves some instances of an `aws-chameleon` store and leaves the others for later. The instances named get everything a full import promises, and the same new names; the others are only counted. With `--only`, `--map` adds to the map that is there. The migration guide has a section on [moving one instance at a time](https://github.com/openchameleon/openchameleon/blob/main/guide/migrating-from-aws-chameleon.md#moving-one-instance-at-a-time).
+
+### Changed
+
+- The JSON map that `import --map` writes now starts with a `source` field: the old bucket and prefix, or the folder, it was made from.
+
 ## [0.3.1] — 2026-12-28
 
 ### Added

@@ -8,6 +8,7 @@ import { leftOutAction, unreadAction } from '../import/advice.js'
 import { reserveMap, writeMap, type ReservedMap } from '../import/map.js'
 import { isTree } from '../import/old-json.js'
 import { readOldLive, type Expected } from '../import/old-live.js'
+import { askedPart, notAsked, requireInstances, selectionOf } from '../import/only.js'
 import { exitCodeOf } from '../import/outcome.js'
 import { planRun } from '../import/plan-run.js'
 import type { Planning } from '../import/plan.js'
@@ -41,14 +42,16 @@ function checkFlags(flags: Flags): void {
   }
 }
 
-function openSource(context: Context): { source: OldSource; described: Report['source'] } {
+/** The old store as the report and the map name it: what was typed, nothing resolved. */
+function describeSource(flags: Flags): Report['source'] {
+  return flags.fromDir !== undefined
+    ? { kind: 'folder', path: flags.fromDir }
+    : { kind: 'bucket', bucket: flags.fromBucket as string, prefix: flags.fromPrefix ?? '' }
+}
+
+function openSource(context: Context): OldSource {
   const { flags, io } = context
-  if (flags.fromDir !== undefined) {
-    return {
-      source: sourceOfDirectory(resolve(io.cwd, flags.fromDir)),
-      described: { kind: 'folder', path: flags.fromDir },
-    }
-  }
+  if (flags.fromDir !== undefined) return sourceOfDirectory(resolve(io.cwd, flags.fromDir))
   const target: Target = {
     bucket: flags.fromBucket as string,
     prefix: flags.fromPrefix ?? '',
@@ -60,10 +63,7 @@ function openSource(context: Context): { source: OldSource; described: Report['s
       io.stderr.write(`warning: ${safe(warning)}\n`)
     }
   }
-  return {
-    source: sourceOfBucket(target, io.sourceClient?.(target)),
-    described: { kind: 'bucket', bucket: target.bucket, prefix: target.prefix },
-  }
+  return sourceOfBucket(target, io.sourceClient?.(target))
 }
 
 /** The defaults file: instance name (as the old folder was called) to the value the app served for `null`. */
@@ -90,7 +90,10 @@ export const importCommand: Command = {
     if (idsFile !== undefined && !(await isFile(idsFile))) {
       throw new UsageError(`cannot read the file '${flags.checkIds}'`)
     }
-    const reserved = flags.map === undefined ? undefined : await reserveMap(io.cwd, flags.map)
+    // With --only, the map that is there is added to.
+    const addsTo = flags.only === undefined ? undefined : describeSource(flags)
+    const reserved =
+      flags.map === undefined ? undefined : await reserveMap(io.cwd, flags.map, addsTo)
     return await doImport(context, idsFile, reserved)
   },
 }
@@ -113,24 +116,24 @@ async function doImport(
   const defaults = flags.defaults === undefined ? {} : await readDefaults(io.cwd, flags.defaults)
   const nowIso = new Date((io.now ?? Date.now)()).toISOString()
 
-  const { source, described } = openSource(context)
-  const old = await readOldStore(source)
-  const { expected, idle } = await readOldLive(source)
+  const source = openSource(context)
+  const only = flags.only === undefined ? undefined : new Set(flags.only)
+  const selection = selectionOf(only, flags.skip ?? [])
+  const read = await readOldStore(source, selection.reads)
+  const old = askedPart(read, selection)
+  const { expected, idle } = await readOldLive(source, selection.asks)
+  const folders = new Set(read.folders)
+  requireInstances('only', only ?? [], folders)
   const ownValidate = new Set(flags.customValidate ?? [])
-  const folders = new Set([
-    ...old.instances.map((entry) => entry.old.folder),
-    ...old.unreadable.map((entry) => entry.folder),
-  ])
-  const unknown = [...ownValidate].find((name) => !folders.has(name))
-  if (unknown !== undefined) {
-    throw new UsageError(`--custom-validate names nothing in the old store: '${unknown}'`)
-  }
+  requireInstances('custom-validate', ownValidate, folders)
+  // A `--skip` may name a record of an instance that was read only to look it up.
   const names = {
     folders,
-    instances: old.instances,
-    paths: new Set(old.unread.map((one) => one.path)),
+    instances: read.instances,
+    paths: new Map(read.unread.map((one) => [one.path, one.instance])),
+    unchecked: read.unreadable.map(({ folder }) => folder).filter((one) => !selection.asks(one)),
   }
-  const skipping = skipsOf(flags.skip ?? [], names)
+  const skipping = skipsOf(flags.skip ?? [], names, selection.asks)
   const skip = skipping.instances
   // The index names the live experiment even when its record cannot be read.
   const liveKeys = new Map(old.instances.map(({ old: one }) => [one.folder, one.activeKey]))
@@ -157,6 +160,9 @@ async function doImport(
     }
   }
   notes.push(...skipping.notes)
+  for (const name of ownValidate) {
+    if (!selection.asks(name)) notes.push(notAsked('custom-validate', name))
+  }
   if (expected.length > 0) notes.push(NUMBER_IDS)
 
   const run = await planRun({ planning, old, expected, skip, isLeftOut, nowIso, names, served })
@@ -189,7 +195,7 @@ async function doImport(
   let mapFailed = false
   if (reserved !== undefined) {
     try {
-      await writeMap(reserved, { instances })
+      await writeMap(reserved, { source: describeSource(flags), instances })
     } catch {
       // What was written is already written: the report must still reach the operator.
       mapFailed = true
@@ -198,8 +204,9 @@ async function doImport(
   }
   const facts = {
     mode: flags.apply ? 'apply' : 'dry-run',
-    source: described,
+    source: describeSource(flags),
     instances,
+    ...(only === undefined ? {} : { notAsked: folders.size - only.size }),
     blockers: run.blockers,
     proof: run.proof,
     customValidate: run.instances.flatMap(({ entry }) =>

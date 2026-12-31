@@ -61,8 +61,11 @@ export interface OldServed {
   readonly idle: readonly string[]
 }
 
-/** Reads those the root index lists and every folder with an `index.json`. */
-export async function readOldLive(source: OldSource): Promise<OldServed> {
+/** Reads those the root index lists and every folder with an `index.json`, of the `wanted` ones. */
+export async function readOldLive(
+  source: OldSource,
+  wanted: (folder: string) => boolean = () => true,
+): Promise<OldServed> {
   const keys = await source.list()
   const root = await readOldJson(source, INDEX)
   const listed = root !== undefined && 'value' in root ? activeInstancesOf(root.value) : undefined
@@ -75,7 +78,7 @@ export async function readOldLive(source: OldSource): Promise<OldServed> {
   ])
   const found: Expected[] = []
   const idle: string[] = []
-  for (const folder of [...folders].sort()) {
+  for (const folder of [...folders].filter(wanted).sort()) {
     const index = await readOldJson(source, `${folder}/${INDEX}`)
     const one =
       index !== undefined && 'value' in index

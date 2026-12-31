@@ -591,7 +591,7 @@ describe('import: the exit rule and the advice', () => {
 
   it('calls a failed proof a bug, and does not tell anyone to restart what nobody is in', () => {
     const facts = {
-      names: { folders: new Set(['a']), instances: [], paths: new Set<string>() },
+      names: { folders: new Set(['a']), instances: [], paths: new Map(), unchecked: [] },
       served: new Map(),
       theirs: new Map(),
     }

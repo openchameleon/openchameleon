@@ -20,6 +20,7 @@ const IMPORT_ONLY = [
   ['defaults', 'defaults'],
   ['map', 'map'],
   ['skip', 'skip'],
+  ['only', 'only'],
   ['checkIds', 'check-ids'],
   ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]

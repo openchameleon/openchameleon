@@ -627,8 +627,9 @@ openchameleon import --from-bucket old-experiments --from-prefix prod/ --env pro
 | `--from-endpoint <url>`            | An S3-compatible store that holds the old data (the same rules as `--endpoint`).                                                                                                                                                                                                                                                                                                                                                                                     |
 | `--from-dir <folder>`              | A local copy of the old bucket, made with `aws s3 sync s3://old-experiments/prod/ ./old`. Instead of `--from-bucket`; the folder is read only.                                                                                                                                                                                                                                                                                                                       |
 | `--defaults <file>`                | A JSON object: old instance name to the value your app served when `getVariation` returned `null`. See below.                                                                                                                                                                                                                                                                                                                                                        |
-| `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped.                                                                                                                                                                                                                                                                                                                                           |
+| `--map <path>`                     | Write the map of old names to new, as `<path>.json` and `<path>.csv`. A trailing `.json` or `.csv` on the path is dropped. With `--only`, add to the map that is there.                                                                                                                                                                                                                                                                                              |
 | `--apply`                          | Create the documents. Without it nothing is written anywhere.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `--only <old instance>`            | Move only this instance, by the exact name of its folder in the old store. Repeatable. A name the old store does not have is a usage error. See [One instance at a time](#one-instance-at-a-time).                                                                                                                                                                                                                                                                   |
 | `--skip <what>`                    | Leave out on purpose an instance (`<old instance>`, with every record in it), one experiment (`<old instance>/<old name-id>`), or a path of `--from-dir` that is not read. The exact name of an instance always means the instance. Of a `name-id` filed in both `index.json` and `archive.json`, only the archived copy is left out. Repeatable. A value that names nothing in the old store, or two experiments (an instance name may hold `/`), is a usage error. |
 | `--custom-validate <old instance>` | Your code passes its own `validate` to `getInstance` for this instance, so payloads need not have the shape of the default. Repeatable. The code **must** then pass `validate`, or every user gets the default. A name the old store does not have is a usage error.                                                                                                                                                                                                 |
 | `--check-ids <file>`               | A file with one id per line (blank lines ignored). Compare, for every live experiment, the arm and payloads of the old library with those of the new one ([below](#checking-with-your-own-ids)).                                                                                                                                                                                                                                                                     |
@@ -638,6 +639,44 @@ The old bucket is opened so that a write to it cannot be expressed: the code tha
 objects and has no write call. The credentials for it need `s3:GetObject` and `s3:ListBucket`. The store the
 documents go to needs what the other commands that change experiments need, plus read, since a dry run reads
 the documents already there to tell you what would be refused.
+
+### One instance at a time
+
+`--only` moves some instances now and leaves the others for later. The [migration
+guide](../../guide/migrating-from-aws-chameleon.md#moving-one-instance-at-a-time) says how to run both libraries meanwhile.
+
+```sh
+openchameleon import --from-bucket old-experiments --env production --defaults defaults.json \
+  --only checkout --check-ids ids.txt --map migration --apply
+```
+
+Everything above applies to the instances named: nothing by halves, the proof, `--check-ids`, blockers and the exit
+code. The other instances are not converted, proven or listed, and their files are not read; the report has one line,
+`212 instances not asked for (--only)` (`notAsked` in `--json`). A problem in one of them (unreadable, a blocker, no
+default) neither stops the run nor changes its exit code.
+
+- An instance gets the new name a full import gives it, since names are made from all the old folder names.
+- One script with the same flags can be run with a different `--only` each time: a `--skip` or `--custom-validate`
+  about an instance that was not asked for is noted and not used (its instance's files are read to check a `--skip` of
+  one record). A value that names nothing in the old store is still a usage error.
+- With `--from-dir`, what the folder holds and is not read is reported for the instances named only.
+
+`--map` adds to the map that is there (`--only` is the one way to write to an existing map):
+
+```text
+ expected: what --only --map does
+ migration.json (checkout) ─┐
+                            ├─► merged, in the order of a full import ─► migration.json, migration.csv
+ this run (paywall) ────────┘
+```
+
+The JSON file is the one read; the CSV is written from the merged map. The entry of an instance run again replaces its
+earlier one, except when this run did not import every experiment that entry says is in the store (a blocked or failed
+run, or a `--skip`): then the earlier entry stays. A dry run adds its instances too, as `ready`. The map records the
+old store as typed (`source`: the bucket and prefix, or the folder), and a file that is not a map of this command, a
+map made from another old store, or a CSV with no JSON beside it is refused with exit 64 before anything is read or
+written. Each file is written under a temporary name and renamed over the old one. Run one import at a time against a
+map.
 
 ### The defaults file
 
@@ -920,30 +959,30 @@ experiments: 3 ready
 exit: 0
 ```
 
-`--map <path>` writes `<path>.json` (instances, experiments and arms, each with its old id, old name and old
+`--map <path>` writes `<path>.json` (`source`, then instances, experiments and arms, each with its old id, old name and old
 `name-id` string beside its new name and status) and `<path>.csv` (one row per instance, experiment and arm:
 `kind`, `old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`, `old_variation_name`,
 `old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`, `seed`, `counts`, `shares`; the last three
 on experiment rows, and in the JSON on each experiment). It lists what was skipped too, with the
 names it would have had. A CSV cell that a spreadsheet would read as a formula (it starts with `=`, `+`, `-` or
-`@`) gets a leading `'`; the JSON holds the exact value. The map never overwrites: if either file exists, or the folder of the path is not there or cannot be written to, the
+`@`) gets a leading `'`; the JSON holds the exact value. Without `--only` the map never overwrites: if either file exists, or the folder of the path is not there or cannot be written to, the
 command exits 64 with nothing read and nothing written. The files are written at the end, each under a temporary name
-beside it and then given its name, so no half map is left. A run that ends with a report writes the map, a failed one too, so the next run needs a new
-`--map` name. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
+beside it and then given its name, so no half map is left. A run that ends with a report writes the map, a failed one too, so the next run without `--only`
+needs a new `--map` name. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
 again. If the map cannot be written after the import, a warning says so, the `SUMMARY` ends with `the map could not be written`,
 and a run that would have exited 0 exits 1. Keep it under version control until the last row that needs it is
 gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
 
 ### Errors you can see
 
-| Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ---- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    |                                                              | everything asked for is carried or already there, dry run or `--apply`: every experiment is `ready`, `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                                                                                                                                                |
-| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                                                                                                                                 |
-| 1    | (the report's blockers, check and statuses)                  | a blocker (nothing written), a failed `--check-ids` (nothing written), or something left out or not read without `--skip` (the rest is written), dry run or `--apply`                                                                                                                                                                                                                                                                                         |
-| 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                                                                                                                                 |
-| 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                                                                                                                                              |
-| 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists or whose folder is not there; a `--skip` or `--custom-validate` that names nothing in the old store, or a `--skip` that names two experiments; any flag of `import` on another command |
+| Exit | Code                                                         | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    |                                                              | everything asked for is carried or already there, dry run or `--apply`: every experiment is `ready`, `created`, `alreadyImported` or `leftOut`                                                                                                                                                                                                                                                                                                                                                                                      |
+| 1    | `INVALID_FILE`                                               | the `--defaults` file is not valid JSON or not an object; the `--check-ids` file is UTF-16; the old store has no readable root `index.json` or no instance (the folder, bucket or prefix is wrong, or the copy is incomplete)                                                                                                                                                                                                                                                                                                       |
+| 1    | (the report's blockers, check and statuses)                  | a blocker (nothing written), a failed `--check-ids` (nothing written), or something left out or not read without `--skip` (the rest is written), dry run or `--apply`                                                                                                                                                                                                                                                                                                                                                               |
+| 2    | `CONFLICT`                                                   | another writer kept landing first, three times in a row, on the same document                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 4    | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | the old store or the target could not be listed or read, or the target refused a write; the old store's message says "old store"                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 64   | `USAGE`                                                      | neither or both of `--from-bucket` and `--from-dir`; `--from-prefix`, `--from-region` or `--from-endpoint` with `--from-dir`; a `--from-endpoint` that is not a valid URL or holds a password; an unreadable `--defaults` or `--check-ids` file; a `--map` that exists (without `--only`), that cannot be added to (with `--only`) or whose folder is not there; a `--only`, `--skip` or `--custom-validate` that names nothing in the old store, or a `--skip` that names two experiments; any flag of `import` on another command |
 
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
