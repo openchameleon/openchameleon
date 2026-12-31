@@ -138,6 +138,106 @@ describe('refreshInstance', () => {
     expect(handle.getActiveExperiment()?.name).toBe('paywall-2026')
   })
 
+  describe('while a scheduled refresh is under way', () => {
+    /** A refresh that has asked for its documents and waits for one of them. */
+    async function refreshing(h: Harness): Promise<{ finish: () => Promise<void> }> {
+      const read = h.adapter.read.bind(h.adapter)
+      let answer: () => void = () => undefined
+      h.adapter.read = async (key, options) => {
+        const result = await read(key, options)
+        if (key === 'slow.json') await new Promise<void>((resolve) => (answer = resolve))
+        return result
+      }
+      await h.adapter.put('slow', doc({ name: 'changed' }))
+      await h.clock.advance(INTERVAL + 1000)
+      return {
+        finish: async () => {
+          answer()
+          await h.clock.advance(0)
+        },
+      }
+    }
+    const setup = async (a: Harness['adapter']): Promise<void> => {
+      await a.put('slow', doc())
+      await a.put(NAME, doc({ state: 'live' }))
+    }
+
+    it('an answer that only confirmed what is held stands, though the refresh had found the document gone', async () => {
+      const h = await startHarness(setup)
+      const { configVersion } = h.chameleon.status().instances[0] as { configVersion: string }
+      const list = h.adapter.list.bind(h.adapter)
+      // The listing is made in the moment between the removal of the file and its return.
+      h.adapter.list = async (prefix) => {
+        const listed = await list(prefix)
+        if (!listed.ok) return listed
+        return { ok: true, entries: listed.entries.filter(({ key }) => key !== `${NAME}.json`) }
+      }
+      const pass = await refreshing(h)
+      h.adapter.list = list
+      expect(await h.chameleon.refreshInstance(NAME)).toEqual({ configVersion })
+      await pass.finish()
+      expect(held(h)).toBe(configVersion)
+      expect(h.lines('INSTANCE_REMOVED')).toEqual([])
+    })
+
+    it('an answer that there is no document stands, though the refresh had read one', async () => {
+      const h = await startHarness(async (a) => a.put('slow', doc()))
+      await h.adapter.put(NAME, doc({ state: 'live' }))
+      const pass = await refreshing(h)
+      h.adapter.remove(NAME)
+      expect(await h.chameleon.refreshInstance(NAME)).toEqual({ configVersion: null })
+      await pass.finish()
+      expect(held(h)).toBeUndefined()
+    })
+
+    it('what the refresh asked for after a write of this process is taken from it', async () => {
+      const h = await startHarness(setup)
+      const list = h.adapter.list.bind(h.adapter)
+      let listed: () => void = () => undefined
+      h.adapter.list = async (prefix) => {
+        const answer = await list(prefix)
+        await new Promise<void>((resolve) => (listed = resolve))
+        // As the store is once the write below, and another one after it, have landed.
+        return answer.ok ? list(prefix) : answer
+      }
+      await h.clock.advance(INTERVAL + 1000)
+      await h.chameleon.manage(NAME).updateExperiment({ name: 'paywall-2026' }, { label: 'mine' })
+      const other = await openManagement(NAME, { storage: h.adapter })
+      const { configVersion } = await other.updateExperiment(
+        { name: 'paywall-2026' },
+        { label: 'theirs' },
+      )
+      listed()
+      await h.clock.advance(0)
+      expect(held(h)).toBe(configVersion)
+    })
+
+    it('a document that came and went during the read of refreshInstance is not brought back by it', async () => {
+      const h = await startHarness(async (a) => a.put('slow', doc()), { refreshIntervalMs: 5000 })
+      await h.adapter.put(NAME, doc({ state: 'live' }))
+      const read = h.adapter.read.bind(h.adapter)
+      let answer: () => void = () => undefined
+      h.adapter.read = async (key, options) => {
+        h.adapter.read = read
+        const result = await read(key, options)
+        await new Promise<void>((resolve) => (answer = resolve))
+        return result
+      }
+      const running = h.chameleon.refreshInstance(NAME)
+      await settle()
+      await h.clock.advance(6000)
+      h.adapter.remove(NAME)
+      await h.clock.advance(6000)
+      expect(h.changes).toEqual([
+        { changed: [NAME], removed: [] },
+        { changed: [], removed: [NAME] },
+      ])
+      answer()
+      expect(await running).toEqual({ configVersion: null })
+      expect(held(h)).toBeUndefined()
+    })
+  })
+
   describe('a write of this process whose answer comes late', () => {
     /** The write lands at once; what the store says about it is held back until `answer()`. */
     function slowWrite(h: Harness) {
@@ -352,18 +452,19 @@ describe('refreshInstance', () => {
   })
 
   it('a store that never answers rejects at the deadline, and the next call reads again', async () => {
-    const h = await startHarness(async (a) => a.put(NAME, doc()))
+    // A long interval must not make the caller wait longer.
+    const h = await startHarness(async (a) => a.put(NAME, doc()), { refreshIntervalMs: 3_600_000 })
     const read = h.adapter.read.bind(h.adapter)
     h.adapter.read = () => new Promise(() => undefined)
     const refused = expect(h.chameleon.refreshInstance(NAME)).rejects.toMatchObject({
       code: 'STORAGE_FAILED',
       cause: expect.objectContaining({
-        message: 'the store did not answer within 90000 ms',
+        message: 'the store did not answer within 30000 ms',
       }) as Error,
     })
     await settle()
     expect(h.clock.held).toBe(1)
-    await h.clock.advance(90_000)
+    await h.clock.advance(30_000)
     await refused
     expect(h.clock.held).toBe(0)
     h.adapter.read = read

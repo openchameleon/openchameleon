@@ -85,6 +85,12 @@ A small release: nothing in it breaks, and no document changes.
   once](guide/usage.md#send-something-once) shows it.
 - **Check a payload when managing.** `manage` takes your `default` or `validate`, so a script or admin tool is refused a payload
   the application could not show, without serving anything.
+- **Hold only some instances.** A server can name the instances it needs, take one on while it runs and let it go again. It then reads
+  only those, however many the store has. [What each choice costs](guide/limits-and-scale.md#all-instances-or-only-some) is worked out.
+- **Look now, record later.** `peekVariation` answers as `getVariation` does without recording an exposure; the exposure is
+  recorded by the function, or sent from the data, that comes with the answer.
+- **Moving from `aws-chameleon` one instance at a time.** `openchameleon import --only` moves the instances named,
+  and `--map` adds each to one map.
 
 ## What is next
 

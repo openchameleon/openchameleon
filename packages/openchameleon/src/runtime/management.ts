@@ -30,7 +30,7 @@ import { instanceKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock } from './clock.js'
 import { entryOf, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
-import type { StoredCopy } from './documents.js'
+import type { Seen, StoredCopy } from './documents.js'
 import { toExperiment } from './experiment.js'
 import { writeCheck } from './payload-check.js'
 import type { PayloadCheck, SnapshotEntry } from './snapshot.js'
@@ -48,11 +48,6 @@ import type {
   WriteOptions,
 } from './types.js'
 
-/** What a write replaced: the version of the document that was there, `undefined` for none. */
-export interface Replaced {
-  readonly version: string | undefined
-}
-
 /** What a management handle needs from whoever owns it; the owner decides what "in memory" means. */
 export interface ManagementContext {
   readonly name: string
@@ -66,16 +61,13 @@ export interface ManagementContext {
   readonly check?: PayloadCheck
   /** The instance's document as the handle's owner holds it in memory, when it holds one. */
   readonly held: () => SnapshotEntry | undefined
+  /** Numbers the moments the store is asked and answers, in the order they come. */
+  readonly nextOrder: () => number
   /**
-   * A number that grows with each call: taken the moment a call's read comes back, it orders the
-   * writes of one instance, because each write read the document its predecessor wrote.
+   * Told of every document a call read, and of every one it wrote with when the store was asked to
+   * and answered. The call waits for it before it resolves.
    */
-  readonly readOrder: () => number
-  /**
-   * Told of every document a call read or wrote successfully, with the `readOrder` number taken when
-   * that call's read came back.
-   */
-  readonly observed?: (copy: StoredCopy, order: number, wrote?: Replaced) => void
+  readonly observed?: (copy: StoredCopy, wrote?: Seen) => void | Promise<void>
 }
 
 /** What tests, and only tests, inject: the clock behind each change's time and the seed source. */
@@ -234,7 +226,11 @@ export class Management<T> implements ManagementHandle<T> {
   }
 
   getActiveExperiment(): Experiment<T> | null {
-    return this.getAllExperiments().find(({ state }) => state === 'live') ?? null
+    const held = this.#context.held()
+    const live = held?.experiments.find(({ view }) => view.state === 'live')
+    return held === undefined || live === undefined
+      ? null
+      : toExperiment<T>(live, held.configVersion)
   }
 
   getAllExperiments(): readonly Experiment<T>[] {
@@ -250,7 +246,7 @@ export class Management<T> implements ManagementHandle<T> {
   }
 
   async readExperiments(): Promise<ExperimentsRead<T>> {
-    const { copy } = await this.#read()
+    const copy = await this.#read()
     if (copy === undefined) return { version: null, configVersion: null, experiments: [] }
     const { document, version, configVersion } = copy
     return {
@@ -296,17 +292,16 @@ export class Management<T> implements ManagementHandle<T> {
     }
   }
 
-  /** Read the instance's current document from the store; `copy` is absent when there is none. */
-  async #read(): Promise<{ readonly copy?: StoredCopy; readonly order: number }> {
-    const { adapter, limits, observed, readOrder } = this.#context
+  /** Read the instance's current document from the store; `undefined` when there is none. */
+  async #read(): Promise<StoredCopy | undefined> {
+    const { adapter, limits, observed } = this.#context
     const read = await readDocument(adapter, this.name, undefined, limits)
-    const order = readOrder()
     switch (read.kind) {
       case 'found':
-        observed?.(read, order)
-        return { copy: read, order }
+        await observed?.(read)
+        return read
       case 'gone':
-        return { order }
+        return undefined
       case 'refused':
         if (read.problem.rule === 'size') {
           // Every call reads first, so deleting cannot help: only a higher limit lets calls through.
@@ -342,14 +337,14 @@ export class Management<T> implements ManagementHandle<T> {
     options: WriteOptions | undefined,
     apply: (document: StoredDocument, meta: ChangeMeta) => StoredDocument,
   ): Promise<Versioned> {
-    const { adapter, limits, observed, clock = systemClock } = this.#context
+    const { adapter, limits, observed, nextOrder, clock = systemClock } = this.#context
     if (!adapter.capabilities.conditionalWrites) {
       throw new StorageError(
         'CONDITIONAL_WRITES_UNSUPPORTED',
         'this storage adapter cannot compare-and-set, so management writes through it are refused',
       )
     }
-    const { copy, order } = await this.#read()
+    const copy = await this.#read()
     const at = new Date(clock.now()).toISOString()
     const meta: ChangeMeta =
       options?.operator === undefined ? { at } : { at, operator: options.operator }
@@ -376,6 +371,7 @@ export class Management<T> implements ManagementHandle<T> {
     const key = instanceKey(this.name) as string
     // The write is conditional on the version the caller named, else on the one just read.
     const replaced = expected === undefined ? copy?.version : (expected ?? undefined)
+    const asked = nextOrder()
     let result
     try {
       result = await adapter.write(key, bytes, replaced)
@@ -400,7 +396,7 @@ export class Management<T> implements ManagementHandle<T> {
       version: result.version,
       configVersion: configVersion(bytes),
     }
-    observed?.(written, order, { version: replaced })
+    await observed?.(written, { asked, answered: nextOrder() })
     return written
   }
 }
@@ -429,8 +425,8 @@ export async function openManagement<T = JsonValue>(
   const adapter = options.storage
   const first = await readDocument(adapter, name, undefined, limits)
   let held: SnapshotEntry | undefined
-  let readOrder = 0
-  let wroteOrder = 0
+  let order = 0
+  let lastWrite = 0
   switch (first.kind) {
     case 'found':
       held = entryOf(name, first)
@@ -466,11 +462,12 @@ export async function openManagement<T = JsonValue>(
     ...(deps.clock === undefined ? {} : { clock: deps.clock }),
     ...(deps.seed === undefined ? {} : { seed: deps.seed }),
     held: () => held,
-    readOrder: () => ++readOrder,
-    observed: (copy, order, wrote) => {
+    nextOrder: () => ++order,
+    observed: (copy, wrote) => {
       if (wrote !== undefined) {
-        if (order < wroteOrder) return
-        wroteOrder = order
+        // A write is asked for only after its predecessor has landed.
+        if (wrote.asked < lastWrite) return
+        lastWrite = wrote.asked
       }
       held = entryOf(name, copy)
     },

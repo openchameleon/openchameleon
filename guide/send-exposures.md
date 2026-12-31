@@ -30,7 +30,11 @@ Figure: who does what (expected)
                      in the request, no waiting         a batch every 2 seconds     drops repeats
 ```
 
-It is called for **every** `getVariation` that puts an id in an arm. A user who opens ten pages gives ten events, all with the same `exposureKey`.
+An id put in an arm records one exposure, unless the code asked to look first; then the exposure is
+recorded by the function, or sent from the data, that came with the answer.
+Those are `record()` and `exposure` of `peekVariation` ([Look now, record later](usage.md#look-now-record-later)).
+`onExposure` is called for every `getVariation` that puts an id in an arm, and for the first
+`record()` of a peek that did. A user who opens ten pages gives ten events, all with the same `exposureKey`.
 That is expected: count unique users per variation, or let the table drop the repeats, as [below](#to-a-table).
 
 ## Choose

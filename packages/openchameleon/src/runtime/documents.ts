@@ -13,6 +13,16 @@ export type StoreFailure = 'accessDenied' | 'unreachable' | 'failed'
 export const UNREACHABLE_MESSAGE =
   'the store could not be reached or read: check the bucket name and region, or that the folder exists (the file adapter never creates its folder)'
 
+/**
+ * When the store was asked about an instance and when it answered, as order numbers. What one answer
+ * says is surely newer than another only when it was asked for after the other had come: two
+ * versions are hashes, and do not say which came first.
+ */
+export interface Seen {
+  readonly asked: number
+  readonly answered: number
+}
+
 /** What reading one instance's document came to. */
 export type Loaded =
   | { readonly kind: 'ok'; readonly entry: SnapshotEntry }
@@ -95,6 +105,8 @@ export async function loadDocument(
 ): Promise<Loaded> {
   const fetched = await readDocument(adapter, name, known, limits)
   if (fetched.kind !== 'found') return fetched
+  // An adapter that sends the bytes all the same: nothing has changed.
+  if (fetched.version === known) return { kind: 'unchanged' }
   try {
     return { kind: 'ok', entry: entryOf(name, fetched) }
   } catch (cause) {

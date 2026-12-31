@@ -32,7 +32,7 @@ function render(results) {
     `Measured on ${date}, Node ${node}, ${cpu}, one core, in memory.`,
     '',
     ...table([
-      ['`getVariation` calls per second', '1 instance', '250 instances'],
+      ['Calls per second', '1 instance', '250 instances'],
       ...calls.map((row) => [row.name, whole(row.one), whole(row.many)]),
     ]),
     '',
@@ -182,6 +182,7 @@ async function measure() {
     ['no live experiment', 'draft', (x, i) => x.getVariation(ids[i & (IDS - 1)])],
     ['an invalid id', 'live', (x) => x.getVariation('')],
     ['a forced view', 'live', (x, i) => x.getVariation(ids[i & (IDS - 1)], forced)],
+    ['`peekVariation`, never recorded', 'live', (x, i) => x.peekVariation(ids[i & (IDS - 1)])],
   ]
   const calls = cases.map(([label, set, call]) => {
     const list = sets[set]

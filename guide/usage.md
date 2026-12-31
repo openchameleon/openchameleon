@@ -24,6 +24,11 @@
   - [8. Read the result](#8-read-the-result)
   - [9. Watch it run](#9-watch-it-run)
   - [10. Shut down](#10-shut-down)
+- [Look now, record later](#look-now-record-later)
+  - [Look only](#look-only)
+  - [Record when it is shown](#record-when-it-is-shown)
+  - [A check that only one arm needs](#a-check-that-only-one-arm-needs)
+  - [Send it from another server](#send-it-from-another-server)
 - [Recipe book](#recipe-book)
   - [Drop repeated exposures](#drop-repeated-exposures)
   - [Do not count staff and test accounts](#do-not-count-staff-and-test-accounts)
@@ -40,6 +45,7 @@
   - [Start and stop at a set time](#start-and-stop-at-a-set-time)
   - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
   - [Send something once](#send-something-once)
+  - [One instance for each campaign](#one-instance-for-each-campaign)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -386,7 +392,8 @@ What to know about it:
 
 - It is called **every time** `getVariation` puts an id in an arm, so a user served on every request
   produces one call per request. All of them carry the same `exposureKey`. The library keeps no record
-  of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
+  of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe. To ask first and record only once
+  the variation is shown, see [Look now, record later](#look-now-record-later).
 - It is never called for the default, for a forced (QA) view or for an invalid id.
 - It never carries the payload, the locale or anything about the user beyond the id you passed.
 - If it throws or rejects, the error is caught and logged as `ON_EXPOSURE_FAILED`; it never reaches the
@@ -611,7 +618,7 @@ chameleon.on('error', ({ code, instance }) => {
 
 Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
 `REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
-`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED` and `NOT_READY` (a request got the default before everything
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED`, `INSTANCE_NOT_LOADED` (an instance is used that the `instances` option leaves out) and `NOT_READY` (a request got the default before everything
 was loaded: [start and deploy](start-and-deploy.md)).
 
 | Code                 | What it means                                                                                                                                             | What to do                                                                                  |
@@ -675,6 +682,9 @@ that is repaired. If serving the default is acceptable, do not gate traffic on `
 
 ### 10. Shut down
 
+A `record()` of a [peek](#look-now-record-later) still calls `onExposure` after `close()`, so record before you close
+whatever `onExposure` sends with.
+
 `close()` stops the refresh timer, so a script or a test exits cleanly. The timer never holds a process
 open on its own, but close it anyway when you shut down. If your app already has a shutdown path, call
 `close()` there, after the server stops taking requests; the handler below is for an app with none, since
@@ -690,13 +700,189 @@ process.on('SIGTERM', () => {
 })
 ```
 
+## Look now, record later
+
+`getVariation` records an exposure in the same call that puts the id in an arm. `peekVariation` answers the same, and
+records nothing until your code says so. Use it where the user is not shown the variation at the moment you ask.
+
+It takes the arguments of `getVariation` and returns three things:
+
+| Field      | What it is                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| `view`     | what `getVariation` would have returned                                                                            |
+| `exposure` | the event as plain data, stamped with the time of the peek; `null` for the default, a forced view or an invalid id |
+| `record()` | calls `onExposure` with that event, stamped with the time of this call; at most once for each peek; never throws   |
+
+`record()` records what was served at the peek (that experiment, arm, revision and `configVersion`), even when the
+experiment has been stopped, changed or replaced in between.
+
+Two rules keep the result true:
+
+- **A user who is peeked and never recorded, by this or any other call, is left out of the result.** Look only where
+  nothing is tested by looking.
+- **Recording must not depend on the arm.** Record in every arm at the same moment, the control included, or the groups
+  are no longer comparable. "Record when the new layout is drawn" counts one group and not the other.
+
+### Look only
+
+A help text says where a button is, to a user who may be in a test of it. Reading the help is not seeing the test, so
+nothing is recorded:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function helpText(menu: Instance<{ place: string }>, userId: string): string {
+  const { view } = menu.peekVariation(userId)
+  return `You find Export in the ${view.data.place}.`
+}
+```
+
+### Record when it is shown
+
+A product page asks before it knows whether it will show the button. A product that is sold out has no button in any
+arm, so no arm counts that visit:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function buyButton(
+  page: Instance<{ label: string }>,
+  userId: string,
+  product: { inStock: boolean },
+): string | null {
+  const { view, record } = page.peekVariation(userId)
+  if (!product.inStock) return null
+  record()
+  return view.data.label
+}
+```
+
+The condition is the same for every arm. A condition that reads `view` to decide would not be.
+
+### A check that only one arm needs
+
+One-click payment needs a saved card; the old button does not. If only the arm with one-click runs that check, the
+visits without a card drop out of that arm alone. It is then left with the users who have saved a card, who buy more
+anyway, and the result is biased. Run the same check in every arm, before looking at which arm it is, and record on its
+result in every arm.
+
+Right:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function payButton(
+  page: Instance<{ oneClick: boolean }>,
+  user: { id: string; hasSavedCard: boolean },
+): string {
+  const { view, record } = page.peekVariation(user.id)
+  if (!user.hasSavedCard) return 'Checkout' // asked of everybody: no arm counts this visit
+  record()
+  return view.data.oneClick ? 'Pay now' : 'Checkout'
+}
+```
+
+Wrong:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function payButton(
+  page: Instance<{ oneClick: boolean }>,
+  user: { id: string; hasSavedCard: boolean },
+): string {
+  const { view, record } = page.peekVariation(user.id)
+  if (view.data.oneClick && !user.hasSavedCard) return 'Checkout' // only one arm loses this visit
+  record()
+  return view.data.oneClick ? 'Pay now' : 'Checkout'
+}
+```
+
+### Send it from another server
+
+An email campaign picks the arm on one server, and another one sends the email later. `record()` works only where the
+peek was made, so keep `exposure` with the email: it is plain JSON.
+
+A queued exposure does not pass through `onExposure` by itself. Put what you do with an exposure in one function, such
+as leaving out staff or users without consent, and have both `onExposure` and the mail worker call it. Otherwise the
+queued ones skip your filters.
+
+```text
+Figure: an exposure that travels with its email (expected)
+
+ server A: builds the email                        server B: sends it
+ peekVariation(userId) ─► view ─► subject
+          └─ exposure ─► queued with the email ──► send the mail ─► exposure + timestamp = now ─┐
+                         (nothing is recorded yet)                                              ▼
+ onExposure, on any server ──────────────────────────────────────────────────────► handle ─► your analytics
+```
+
+```ts
+import type { ExposureEvent, Instance } from 'openchameleon'
+
+export type Handle = (event: ExposureEvent) => Promise<void>
+
+/** Everything that happens to an exposure. Give it to `create` as `onExposure`, and call it for queued ones. */
+export function exposureHandler(
+  staff: ReadonlySet<string>,
+  analytics: { send(event: ExposureEvent): Promise<void> },
+): Handle {
+  return async (event) => {
+    if (staff.has(event.unitId)) return
+    await analytics.send(event)
+  }
+}
+
+export interface Email {
+  readonly to: string
+  readonly subject: string
+  readonly exposure: ExposureEvent | null
+}
+
+/** On the server that builds the email. */
+export async function queueEmail(
+  campaign: Instance<{ subject: string }>,
+  user: { id: string; email: string },
+  queue: { add(email: Email): Promise<void> },
+): Promise<void> {
+  const { view, exposure } = campaign.peekVariation(user.id)
+  await queue.add({ to: user.email, subject: view.data.subject, exposure })
+}
+
+/** On the server that sends it. It needs the email from the queue, and no `openchameleon` object. */
+export async function sendQueuedEmail(
+  email: Email,
+  mailer: { send(to: string, subject: string): Promise<void> },
+  handle: Handle,
+): Promise<void> {
+  await mailer.send(email.to, email.subject)
+  if (email.exposure === null) return
+  try {
+    await handle({ ...email.exposure, timestamp: new Date().toISOString() })
+  } catch (error) {
+    // The mail has gone: failing the job here would send it again.
+    console.error('exposure not sent', (error as Error).name)
+  }
+}
+```
+
+- **When to record.** When the variation can change whether the mail arrives (a subject line and a spam filter), record
+  when you send, as above. Counted on delivery, the arms would be counted differently, and the lost mails would be
+  missing from the result. Record on delivery, by calling `handle` when your mail provider reports it, only when the
+  variation cannot change the delivery.
+- Set `timestamp` to the time you record. Left as it is, it says when the email was built.
+- A job that runs twice gives two events with one `exposureKey`, to be
+  [dropped like any repeat](#drop-repeated-exposures).
+- The event holds the id you passed. Keep it in the queue only as your privacy rules allow.
+
 ## Recipe book
 
 The library stays light and keeps no per-user state, so these are left to your code. Each is a few lines.
 
 ### Drop repeated exposures
 
-`onExposure` is called on every `getVariation` that puts an id in an arm, and every repeat carries the
+`onExposure` is called on every `getVariation` that puts an id in an arm, and by every `record()` of a
+[peek](#look-now-record-later). Every repeat carries the
 same `exposureKey` (a JSON array of instance, experiment, variation and unit id, with no time or
 revision). Three ways to drop repeats, from the least to the most shared.
 
@@ -1301,14 +1487,76 @@ export async function subjects(campaign: string, configVersion: string, userIds:
     throw new Error('the campaign changed after the send began: stop, and look at it')
   }
   const instance = chameleon.getInstance(campaign, { default: { subject: 'News for you' } })
-  return userIds.map((id) => ({ id, subject: instance.getVariation(id).data.subject }))
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    // The right document, and still the default: the test was stopped, or its payload does not fit this code.
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
 }
 ```
 
+- Whoever starts the send can also read the version later: `(await admin.readExperiments()).configVersion`.
 - Calling it for every group of people costs nothing: once a server holds the version, no request is made.
 - Any change to the instance makes a new version, a label included. Make them before the send or after it.
 - When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
-- `getVariation` records the exposure when the subject is chosen, not when the email arrives.
+- `getVariation` records the exposure when the subject is chosen. To record it when the email is sent, on whichever server sends it, use
+  [`peekVariation`](#look-now-record-later).
+
+### One instance for each campaign
+
+Each campaign that has a test gets an instance of its own, so their results never mix. After a year there are thousands, and a server needs only the ones being sent. Keep them apart from
+the instances of the product, under a prefix (or in a folder) of their own, and let the servers that send hold only what they are sending:
+
+```text
+Figure: two places, two ways to load (expected)
+
+ experiments/            checkout.json  search.json  …          the product's servers: create({ storage })
+ experiments-campaigns/  campaign-1.json … campaign-6000.json   the ones that send:    create({ storage, instances: [] })
+                                                                  refreshInstance ─► send ─► releaseInstance
+```
+
+```ts
+import { file, OpenChameleon } from 'openchameleon'
+
+const campaigns = await OpenChameleon.create({
+  storage: file({ dir: './experiments-campaigns' }),
+  instances: [],
+  onExposure: (event) => console.log(event),
+})
+
+/** When each campaign was last used on this server. */
+const lastUsed = new Map<string, number>()
+
+/** For each group of people, on whichever server gets it. */
+export async function subjectsFor(campaign: string, configVersion: string, userIds: string[]) {
+  lastUsed.set(campaign, Date.now())
+  const held = await campaigns.refreshInstance(campaign, { configVersion })
+  if (held.configVersion !== configVersion) throw new Error('the campaign changed: stop')
+  const instance = campaigns.getInstance(campaign, { default: { subject: 'News for you' } })
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
+}
+
+/** Every minute: let go of the campaigns that nobody has asked for in an hour. */
+setInterval(() => {
+  for (const [campaign, at] of lastUsed) {
+    if (Date.now() - at < 3_600_000) continue
+    campaigns.releaseInstance(campaign)
+    lastUsed.delete(campaign)
+  }
+}, 60_000).unref()
+```
+
+- **Each server lets go by itself**, after a time without work. A message "this campaign is finished" would reach one server behind a load balancer, not all of them. A group that comes later takes the campaign on again.
+- Do not call `releaseInstance` after each group: another group may be in the middle of using the campaign.
+- What is never let go is read at every refresh until the server restarts. A thousand forgotten campaigns cost each server about $35 a month in requests on Amazon S3
+  ([derived](limits-and-scale.md#all-instances-or-only-some): 1,000 reads × 86,400 refreshes).
+- Do not delete the documents of finished campaigns: they are the record of what was sent, and they cost nothing while nobody holds them.
+- With thousands of names, `openchameleon list` still reads them all: it is meant for people.
 
 ## When something goes wrong
 

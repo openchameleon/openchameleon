@@ -17,6 +17,7 @@ import { shapeMessage } from '../shape-mismatch.js'
 import { isLeft, servedLeft, type Theirs } from './skips.js'
 import { readExisting } from './target.js'
 import { prove, type Checkable } from './verify.js'
+import type { Wording } from './wording.js'
 
 /** The library's message names an option the import does not have, for a document over its limit. */
 const sayable = (code: string, message: string): Reason => ({
@@ -72,6 +73,8 @@ function applyOutcome(
   converted: ConvertedExperiment,
   outcome: BuildOutcome | undefined,
   defaultValue: JsonValue,
+  words: Wording,
+  entry: Entry,
 ): ReportExperiment {
   if (converted.refused !== undefined) return experimentOf(converted, 'skipped', converted.refused)
   if (outcome === undefined || outcome.status === 'ready') return experimentOf(converted, 'ready')
@@ -79,13 +82,13 @@ function applyOutcome(
   if (outcome.status === 'exists' && outcome.other === 'notThisOne') {
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: `the target already has a different experiment '${converted.newName}', which was not made from this old one (it was created at another time), so it may be correct. Import into a new empty prefix`,
+      message: `the target already has a different experiment '${converted.newName}', which was not made from this old one (it was created at another time), so it may be correct. ${sentence(words.unlessServed(words.instead(entry.made.key, true)))}`,
     })
   }
   if (outcome.status === 'exists' && outcome.other === 'sharedName') {
     return experimentOf(converted, 'exists', {
       code: 'NAME_SHARED',
-      message: `the target already has a different experiment '${converted.newName}', and more than one old experiment can take that name: what is there may be another one, and correct. Import into a new empty prefix`,
+      message: `the target already has a different experiment '${converted.newName}', and more than one old experiment can take that name: what is there may be another one, and correct. ${sentence(words.unlessServed(words.instead(entry.made.key, true)))}`,
     })
   }
   if (outcome.status === 'exists') {
@@ -94,7 +97,7 @@ function applyOutcome(
       : 'delete it there (archiving it first, if it is not archived), then run again'
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: `the target already has a different experiment '${converted.newName}': the old one or the new one changed after your first import. Import into a new empty prefix, or replace it in place: ${replace}`,
+      message: `the target already has a different experiment '${converted.newName}': the old one or the new one changed after your first import. ${sentence(words.unlessServed(words.changed(replace, entry.made.key, entry.shared)))}`,
     })
   }
   return experimentOf(
@@ -108,6 +111,8 @@ function applyOutcome(
     ),
   )
 }
+
+const sentence = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 
 /** One instance, worked out but not written. */
 export interface Planned {
@@ -140,6 +145,7 @@ export interface Planning {
   readonly ownValidate: ReadonlySet<string>
   /** Per old instance, the records left out with `--skip`, as `recordOf` names them. */
   readonly leftOut: ReadonlyMap<string, ReadonlySet<string>>
+  readonly words: Wording
 }
 
 export interface Entry {
@@ -430,7 +436,8 @@ export async function plan(planning: Planning, entry: Entry): Promise<Planned> {
     if (isLeft(left, experiment.oldKey, inArchive)) {
       return experimentOf(experiment, 'leftOut', onPurpose(converted, experiment.oldKey, inArchive))
     }
-    const one = applyOutcome(experiment, built.outcomes.get(experiment.oldKey), defaultValue)
+    const outcome = built.outcomes.get(experiment.oldKey)
+    const one = applyOutcome(experiment, outcome, defaultValue, planning.words, entry)
     const served = one.status === 'exists' || one.status === 'skipped'
     // The new store serves it: the blocker says what to do about it.
     return served && elsewhere !== undefined && one.newName === theirs?.experiment

@@ -1,6 +1,8 @@
 import { UsageError } from '../errors.js'
+import { notAsked } from './only.js'
 import type { ReadInstance } from './read-old.js'
 import { quoteFlag } from './report.js'
+import type { Wording } from './wording.js'
 
 /** One record of an old instance: the same name-id can be filed in `index.json` and in `archive.json`. */
 export interface OldRecord {
@@ -26,8 +28,10 @@ export const servedLeft = (left: ReadonlySet<string> | undefined, key: string | 
 export interface OldNames {
   readonly folders: ReadonlySet<string>
   readonly instances: readonly ReadInstance[]
-  /** Paths of a folder copy that are not read: see `Unread`. */
-  readonly paths: ReadonlySet<string>
+  /** Paths of a folder copy that are not read (see `Unread`), each with the instance it is in. */
+  readonly paths: ReadonlyMap<string, string | undefined>
+  /** Instances that cannot be read and are not asked for, so what is in them cannot be looked up. */
+  readonly unchecked: readonly string[]
 }
 
 interface Meaning {
@@ -82,13 +86,37 @@ export const skipsSomethingElse = (path: string, names: OldNames): boolean =>
   names.folders.has(path) || meaningsOf(path, names).length > 0
 
 /**
+ * What one value is about: an instance, and the record when it names one record. A value that names
+ * nothing in the old store, or two experiments, is a usage error.
+ */
+function targetOf(
+  value: string,
+  names: OldNames,
+): { readonly instance: string; readonly meaning?: Meaning } {
+  if (names.folders.has(value)) return { instance: value }
+  const [meaning, other] = meaningsOf(value, names)
+  if (other !== undefined && meaning !== undefined) {
+    const said = ({ folder, key }: Meaning): string => `experiment '${key}' of '${folder}'`
+    throw new UsageError(
+      `--skip '${value}' could mean ${said(meaning)} or ${said(other)}: leave out a whole instance, or edit a copy of the old bucket`,
+    )
+  }
+  if (meaning !== undefined) return { instance: meaning.folder, meaning }
+  if (names.paths.has(value)) return { instance: names.paths.get(value) ?? value }
+  const unchecked = names.unchecked.find((folder) => value.startsWith(`${folder}/`))
+  if (unchecked !== undefined) return { instance: unchecked }
+  throw new UsageError(`--skip names nothing in the old store: '${value}'`)
+}
+
+/**
  * What `--skip` names: whole instances, and single records as `<instance>/<name-id>`. The exact
- * name of an instance always means that instance. A value that names nothing in the old store, or
- * two experiments, is a usage error.
+ * name of an instance always means that instance. A value about an instance the run does not ask
+ * for is ignored with a note.
  */
 export function skipsOf(
   values: readonly string[],
   names: OldNames,
+  asks: (instance: string) => boolean,
 ): {
   readonly instances: ReadonlySet<string>
   /** Per instance, the records left out, for {@link isLeft}. */
@@ -99,23 +127,17 @@ export function skipsOf(
   const records = new Map<string, Set<string>>()
   const notes: string[] = []
   for (const value of new Set(values)) {
-    if (names.folders.has(value)) {
+    const { instance, meaning } = targetOf(value, names)
+    if (!asks(instance)) {
+      notes.push(notAsked('skip', value))
+      continue
+    }
+    if (meaning !== undefined) {
+      const held = records.get(instance) ?? new Set<string>()
+      records.set(instance, held)
+      for (const one of meaning.records) held.add(recordOf(one.key, one.inArchive))
+    } else if (names.folders.has(value)) {
       whole.add(value)
-    } else {
-      const [meaning, other] = meaningsOf(value, names)
-      if (other !== undefined && meaning !== undefined) {
-        const said = ({ folder, key }: Meaning): string => `experiment '${key}' of '${folder}'`
-        throw new UsageError(
-          `--skip '${value}' could mean ${said(meaning)} or ${said(other)}: leave out a whole instance, or edit a copy of the old bucket`,
-        )
-      }
-      if (meaning !== undefined) {
-        const held = records.get(meaning.folder) ?? new Set<string>()
-        records.set(meaning.folder, held)
-        for (const one of meaning.records) held.add(recordOf(one.key, one.inArchive))
-      } else if (!names.paths.has(value)) {
-        throw new UsageError(`--skip names nothing in the old store: '${value}'`)
-      }
     }
     notes.push(`left out on purpose (--skip): '${value}'`)
   }
@@ -131,12 +153,22 @@ export interface Theirs {
   readonly shared?: boolean
 }
 
-/** What must be known to offer a `--skip` honestly. */
+/** The new document of an old instance. */
+export interface NewDocument {
+  readonly name: string
+  /** True when what is held under the name may be another old instance's. */
+  readonly shared: boolean
+}
+
+/** What must be known to offer a `--skip` honestly, and to advise on what is in the way. */
 export interface OfferFacts {
   readonly names: OldNames
   /** Per old instance that served an experiment: its name-id, `null` when it cannot be read. */
   readonly served: ReadonlyMap<string, string | null>
   readonly theirs: ReadonlyMap<string, Theirs>
+  /** Per old folder. */
+  readonly documents: ReadonlyMap<string, NewDocument>
+  readonly words: Wording
 }
 
 /** What a flag that takes the live experiment with it has to say. */
@@ -146,7 +178,7 @@ function alsoLeavesOut(facts: OfferFacts, instance: string): string {
   const live = key === null ? 'the live experiment, which cannot be read' : `the live '${key}'`
   const theirs = facts.theirs.get(instance)
   return theirs === undefined
-    ? ` (this also leaves out ${live}: its users get the default)`
+    ? ` (this also leaves out ${live}: ${facts.words.leftOutUsers})`
     : ` (this also leaves out ${live}: '${theirs.experiment}' stays live in the new store)`
 }
 
