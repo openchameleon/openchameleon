@@ -99,6 +99,7 @@ otherwise a draft (never activated) or stopped. `getVariation` served from the i
 | `old-json.ts`          | one old file as parsed JSON or why not (also when nested over 100 levels); the root index's `activeInstances`; `isTree`                                          |
 | `read-old.ts`          | `readOldStore`: every instance, every one that should be there and is not, and what a folder copy holds that is not read                                         |
 | `only.ts`              | `--only`: which instances are asked for and which are read, the part of the old store the run is about, and the flags that name instances                        |
+| `wording.ts`           | the advice that differs with `--only`, so that none of it leaves the prefix                                                                                      |
 | `old-format.ts`        | `readOldInstance`: the old files as `OldInstance` (seed, served translations, records), every field checked                                                      |
 | `keys.ts`              | `toKey`, `uniqueKey`, `uniqueKeys` and `sharedKeys`: the one key rule                                                                                            |
 | `locale-tag.ts`        | a tag in the form the library matches on (`_` read as `-`), none over 35 characters                                                                              |
@@ -236,9 +237,18 @@ that instance's files read so the value can be checked, then is ignored with a n
 In an unreadable instance that is not asked for, such a value cannot be checked and is ignored.
 
 The map gains the entries of each run (`addTo`), sorted as a full import lists them: folders that could not be read
-first, then by old name, so moving every instance one at a time gives the same bytes as one full import. An entry is not
-replaced by one that imported less of what it says is in the store: a blocked rerun must not erase the old names an
-application reads. The map is read before anything else is, and again when it is written.
+first, then by old name, so moving every instance one at a time gives the same bytes as one full import. It is merged per
+experiment: an imported row a run does not import is kept and named, so no entry vanishes without a word. The map names
+both stores, and one of another source or target is refused. The map is read before anything else is, and again when it
+is written.
+
+```text
+ held map: old instance ─► new name it is in the new store under
+                              │
+ planRun ── same name, another old instance? / same instance, another name? ──► NAME_IN_MAP, nothing written
+```
+
+The advice that would lead to another prefix is different with `--only`; all of it is in `wording.ts`.
 
 ## Key rules and conversion rules
 
@@ -349,7 +359,9 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
 | `--skip` names two experiments                                                                       | `USAGE`, naming both                                                                                                                                                                                                              | 64                                   |
 | a folder copy holds an unlisted experiment folder or a symbolic link                                 | a `WARNING` in `SUMMARY` with a `do:` line; the rest is written                                                                                                                                                                   | 1                                    |
 | `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                                                       | 64                                   |
-| with `--only`, what is at the map path is not a map of this old store                                | `USAGE`: cannot add to the map file, with why (not a map, another old store, not the CSV of a map, not a file)                                                                                                                    | 64                                   |
+| with `--only`, what is at the map path is not a map of this old store                                | `USAGE`: cannot add to the map file, with why (not a map, another old store, another target, not the CSV of a map, not a file, a folder that cannot be written to)                                                                | 64                                   |
+| with `--only --map`, the map says the new name is another old instance's, or this one's is another   | a blocker `NAME_IN_MAP`; nothing written                                                                                                                                                                                          | 1                                    |
+| a map added to gets its JSON file and not its CSV                                                    | a warning and a `SUMMARY` line saying that; the next run writes the CSV                                                                                                                                                           | 1, or the run's own if not 0         |
 | `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                                                     | 64                                   |
 | `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                                                    | 1                                    |
 | the old store refuses, cannot be reached or listed                                                   | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` or `STORAGE_FAILED`, the message saying "old store"                                                                                                                                    | 4                                    |
@@ -374,7 +386,8 @@ None. The command runs when a person or a job runs it. A script should treat exi
 ## Tests
 
 `tests/commands/import-only.test.ts` (`--only`: one at a time against a full import, what is not asked for, the
-flags, the map added to and refused), `tests/commands/import-one-at-a-time-guide.test.ts` (the guide's section followed),
+flags, the map added to and refused), `tests/commands/import-only-advice.test.ts` (no advice leads to another
+prefix), `tests/import/map.test.ts` (a half-written map), `tests/commands/import-one-at-a-time-guide.test.ts` (the guide's section followed),
 `tests/commands/import-rerun.test.ts` (reruns after a change, the exit rule with the dry run against the real run,
 `--skip`, a name-id filed twice, the summary, the map,
 writes that fail), `tests/import/library-rules.test.ts` (the two library rules the import repeats, the

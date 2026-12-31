@@ -2,16 +2,18 @@
  * "Moving one instance at a time" in the migration guide, followed from start to end: the commands
  * and the function that picks a library are taken from the page, and users keep their arms.
  */
+import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OpenChameleon, type Logger } from 'openchameleon'
 import { oldArmIndex } from '@/import/old-assign.js'
 import { createStorage } from '@/storage.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
-import { T, seedOld } from '../helpers/old-bucket.js'
+import { T, oldFiles, seedOld } from '../helpers/old-bucket.js'
 
 const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
 const IDS = Array.from({ length: 1000 }, (_, i) => `person${i}@example.com`)
@@ -39,24 +41,34 @@ const blocks = (text: string, language: string): string[] =>
     (found) => found[1] as string,
   )
 
-/** The words of each `npx openchameleon` command of the page, with the test's bucket for theirs. */
-const commands = (text: string): string[][] =>
-  blocks(text, 'sh').map((block) => {
-    const words = block.replaceAll('\\\n', ' ').trim().split(/\s+/)
-    expect(words.slice(0, 2)).toEqual(['npx', 'openchameleon'])
-    return words.slice(2).map((word) => (word === 'old-experiments' ? FAKE_BUCKET : word))
-  })
+const subsection = (text: string, heading: string): string => {
+  const start = text.indexOf(`\n### ${heading}\n`)
+  expect(start, heading).toBeGreaterThan(-1)
+  const end = text.indexOf('\n### ', start + 1)
+  return text.slice(start, end === -1 ? undefined : end)
+}
+
+/** The words of each `npx openchameleon` command under a heading, with the test's bucket for theirs. */
+const commands = (text: string, heading: string): string[][] =>
+  blocks(subsection(text, heading), 'sh')
+    .map((block) => block.replaceAll('\\\n', ' ').trim().split(/\s+/))
+    .filter((words) => words[0] === 'npx')
+    .map((words) => words.slice(2).map((word) => (word === 'old-experiments' ? FAKE_BUCKET : word)))
 
 let h: Harness
 let folder: string
 let libraries: Libraries
+let text: string
+let init: string[]
+/** The dry run, the check, the write and the listing. */
 let steps: string[][]
 
 beforeEach(async () => {
   h = await harness()
   folder = await mkdtemp(join(tmpdir(), 'oc-one-at-a-time-'))
-  const text = await section()
-  steps = commands(text)
+  text = await section()
+  init = commands(text, 'Before the first instance')[0] as string[]
+  steps = commands(text, 'The steps for one instance')
   const path = join(folder, 'libraries.ts')
   await writeFile(path, blocks(text, 'ts')[0] as string)
   libraries = (await import(/* @vite-ignore */ pathToFileURL(path).href)) as Libraries
@@ -79,6 +91,7 @@ beforeEach(async () => {
     })
   }
   await h.config({ production: { bucket: FAKE_BUCKET } })
+  seedOld(h, '', 'search', { experiments: [] })
   await h.write(
     'defaults.json',
     JSON.stringify({ paywall: { layout: 'classic' }, checkout: { layout: 'classic' } }),
@@ -90,19 +103,45 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
-/** The page's commands for `paywall`, or the same for another instance. */
+const run = async (words: readonly string[], code = 0): Promise<string> => {
+  const outcome = await h.run(...words)
+  expect(outcome.code, `${words.join(' ')}\n${outcome.stdout}${outcome.stderr}`).toBe(code)
+  return outcome.stdout
+}
+
+/** The page's command for `paywall`, or the same for another instance. */
+const forInstance = (words: readonly string[], name: Name): string[] =>
+  words.map((word) => word.replaceAll('paywall', name))
+
+/** The steps of the page, then the switch. */
 async function follow(name: Name): Promise<void> {
   await h.write(`ids-${name}.txt`, IDS.join('\n'))
-  for (const words of steps.slice(1)) {
-    const outcome = await h.run(...words.map((word) => word.replaceAll('paywall', name)))
-    expect(outcome.code, `${words.join(' ')}\n${outcome.stdout}${outcome.stderr}`).toBe(0)
-  }
+  const [dry, check, apply, list] = steps.map((words) => forInstance(words, name))
+  for (const words of [dry, check, apply]) await run(words as string[])
+  // Just before the switch the page runs the check again.
+  expect(await run(check as string[])).toContain('to be written: 0 experiments in 0 instances')
+  expect(await run(list as string[])).toContain(name)
   libraries.moved.add(name)
 }
 
-const init = async (): Promise<void> => {
-  const outcome = await h.run(...(steps[0] as string[]))
-  expect(outcome.code, outcome.stderr).toBe(0)
+/** What the old library serves, read from the old bucket. */
+function oldServes(name: Name): (id: string) => string {
+  const index = JSON.parse(new TextDecoder().decode(h.fake.stored(`${name}/index.json`))) as {
+    activeExperiment: string
+    hashSeed: number
+    experiments: Record<
+      string,
+      {
+        splits: number[]
+        control: { data: { layout: string } }
+        variations: { data: { layout: string } }[]
+      }
+    >
+  }
+  const live = index.experiments[index.activeExperiment]
+  const arms = [live?.control, ...(live?.variations ?? [])].map((one) => one?.data.layout as string)
+  return (id) =>
+    arms[oldArmIndex(id, arms.length, live?.splits ?? [], index.hashSeed) as number] as string
 }
 
 /** The layout every id gets, from whichever library the page's function picks. */
@@ -112,11 +151,11 @@ async function served(name: Name): Promise<string[]> {
     logger: SILENT,
     onExposure: () => undefined,
   })
+  const old = oldServes(name)
   try {
     return IDS.map((id) =>
       libraries.fromLibraryOf(name, {
-        old: () =>
-          oldArmIndex(id, 2, [50, 50], INSTANCES[name]) === 0 ? 'classic' : ('new' as string),
+        old: () => old(id),
         openchameleon: () => {
           const instance = chameleon.getInstance<{ layout: string }>(name, {
             default: { layout: 'none' },
@@ -130,14 +169,48 @@ async function served(name: Name): Promise<string[]> {
   }
 }
 
+/** The old library's owner starts another experiment in place of the running one. */
+function changeOld(name: Name): void {
+  const experiment = (title: string, splits: number[], more: object) => ({
+    name: title,
+    id: 1,
+    control: { name: 'Control', id: 1, data: { layout: 'classic' } },
+    variations: [{ name: 'New', id: 2, data: { layout: 'new' } }],
+    splits,
+    ...more,
+  })
+  const files = oldFiles(name, {
+    hashSeed: INSTANCES[name],
+    active: 'Next-1',
+    experiments: [
+      experiment('Test', [50, 50], { activations: { [String(T.activated)]: T.deactivated } }),
+      experiment('Next', [20, 80], {
+        activations: { [String(T.activatedAgain)]: null },
+        activatedAt: T.activatedAgain,
+      }),
+    ],
+  })
+  for (const [key, content] of Object.entries(files)) {
+    h.fake.seed(key, new TextEncoder().encode(content))
+  }
+}
+
+const mapped = async (): Promise<string[]> => {
+  const map = JSON.parse(await readFile(join(h.dir, 'migration.json'), 'utf8')) as {
+    instances: { oldName: string; status: string }[]
+  }
+  return map.instances.map((one) => `${one.oldName}:${one.status}`)
+}
+
 describe('the guide: moving one instance at a time', () => {
-  it('has a command for init, the dry run, the check and the write', () => {
-    expect(steps.map((words) => words[0])).toEqual(['init', 'import', 'import', 'import'])
-    expect(steps.slice(1).map((words) => words.includes('--apply'))).toEqual([false, false, true])
+  it('gives --map on every run of the import, and --apply on one', () => {
+    const imports = steps.slice(0, 3)
+    expect(imports.every((words) => words[0] === 'import' && words.includes('--map'))).toBe(true)
+    expect(imports.map((words) => words.includes('--apply'))).toEqual([false, false, true])
   })
 
   it('keeps every user in their arm, whichever instance moves first', async () => {
-    await init()
+    await run(init)
     const before = { paywall: await served('paywall'), checkout: await served('checkout') }
     expect(new Set(before.paywall).size).toBe(2)
 
@@ -149,26 +222,48 @@ describe('the guide: moving one instance at a time', () => {
     // The second instance adds to the map the first one made.
     await follow('paywall')
     expect(await served('paywall')).toEqual(before.paywall)
-    const map = JSON.parse(await readFile(join(h.dir, 'migration.json'), 'utf8')) as {
-      instances: { oldName: string; status: string }[]
-    }
-    expect(map.instances.map((one) => `${one.oldName}:${one.status}`)).toEqual([
-      'checkout:created',
-      'paywall:created',
-    ])
+    expect(await mapped()).toEqual(['checkout:alreadyImported', 'paywall:alreadyImported'])
   })
 
-  it('goes back for one instance and moves it again, leaving the other where it is', async () => {
-    await init()
+  it('goes back, deletes the one document and moves the changed instance again', async () => {
+    await run(init)
     await follow('checkout')
     await follow('paywall')
-    const after = await served('paywall')
+    const before = await served('paywall')
 
     libraries.moved.delete('paywall')
-    expect(await served('paywall')).toEqual(after)
-    expect([...libraries.moved]).toEqual(['checkout'])
+    changeOld('paywall')
+    const old = await served('paywall')
+    expect(old).not.toEqual(before)
 
+    // The first document is in the way, and the report does not send the operator elsewhere.
+    const stopped = await run(forInstance(steps[2] as string[], 'paywall'), 1)
+    expect(stopped).not.toMatch(/new (empty )?prefix/i)
+    await run(commands(text, 'Going back for one instance')[0] as string[])
+    h.fake.remove('live/paywall.json')
+
+    const checkout = h.fake.stored('live/checkout.json')
     await follow('paywall')
-    expect(await served('paywall')).toEqual(after)
+    expect(await served('paywall')).toEqual(old)
+    expect(h.fake.stored('live/checkout.json')).toEqual(checkout)
+    expect(await mapped()).toEqual(['checkout:alreadyImported', 'paywall:alreadyImported'])
+  })
+
+  it('lists with its script every instance that has not moved', async () => {
+    await run(init)
+    await follow('checkout')
+    // Only tried: it is in the map and has not moved.
+    await run(steps[0] as string[])
+    const heading = 'When the old library can go'
+    const all = await h.run(...(commands(text, heading)[0] as string[]).slice(0, -2))
+    await h.write('every-instance.json', all.stdout)
+    const script = blocks(subsection(text, heading), 'sh')[1] as string
+    const program = /--slurpfile map migration\.json '([\s\S]*?)' every-instance\.json/.exec(script)
+    const { stdout } = await promisify(execFile)(
+      'jq',
+      ['-r', '--slurpfile', 'map', 'migration.json', program?.[1] as string, 'every-instance.json'],
+      { cwd: h.dir },
+    )
+    expect(stdout.trim().split('\n').sort()).toEqual(['paywall', 'search'])
   })
 })

@@ -8,7 +8,7 @@ import { dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { UsageError } from '../errors.js'
 import { jsonText, safe } from '../text.js'
-import { addTo, mapOf, parseMap, type ImportMap } from './map-model.js'
+import { addTo, mapOf, namesIn, parseMap, type ImportMap, type MapStores } from './map-model.js'
 import type { Report, Status } from './report.js'
 
 /** One row of the map: an instance, an experiment or an arm, old names beside new ones. */
@@ -152,7 +152,12 @@ export interface ReservedMap {
   readonly csv: string
   /** True when the run adds to the map at these paths, as `--only` does. */
   readonly adds: boolean
+  /** The new name under which that map says each old instance is in the new store. */
+  readonly names: ReadonlyMap<string, string>
 }
+
+/** The JSON file of a map was replaced and the CSV file could not be. */
+export class CsvNotWritten extends Error {}
 
 /** Whether anything, a link included, is at `path`. */
 async function exists(path: string): Promise<boolean> {
@@ -188,11 +193,11 @@ async function heldText(path: string): Promise<string | undefined> {
 
 /**
  * The map at these paths, to add to; `undefined` when neither file is there. Anything but a map of
- * this command, made from the same old store, is refused.
+ * this command, made from the same old store for the same target, is refused.
  */
 async function heldMap(
   paths: Pick<ReservedMap, 'json' | 'csv'>,
-  source: Report['source'],
+  { source, target }: MapStores,
 ): Promise<ImportMap | undefined> {
   const json = await heldText(paths.json)
   const csv = await heldText(paths.csv)
@@ -205,18 +210,24 @@ async function heldMap(
   if (!isDeepStrictEqual(map.source, source)) {
     throw notAdded(paths.json, 'it was made from another old store')
   }
+  if (!isDeepStrictEqual(map.target, target)) {
+    throw notAdded(
+      paths.json,
+      'it was made for another store that the documents went to (use one map for each target)',
+    )
+  }
   return map
 }
 
 /**
  * Check, before anything is read or written, that `<path>.json` and `<path>.csv` can be made: the
  * folder is there and can be written to, and neither file exists, since a new map never
- * overwrites. With `addsTo`, the old store of the run, the files may instead hold its map.
+ * overwrites. With `addsTo`, the stores of the run, the files may instead hold their map.
  */
 export async function reserveMap(
   cwd: string,
   base: string,
-  addsTo?: Report['source'],
+  addsTo?: MapStores,
 ): Promise<ReservedMap> {
   const stem = resolve(cwd, base.replace(/\.(json|csv)$/i, ''))
   const folder = dirname(stem)
@@ -228,22 +239,27 @@ export async function reserveMap(
       `cannot create the map file '${path}': it already exists or cannot be created, and the map never overwrites, so remove it or pick another --map`,
     )
   const paths = { json: `${stem}.json`, csv: `${stem}.csv` }
+  let held: ImportMap | undefined
   if (addsTo === undefined) {
     for (const path of [paths.json, paths.csv]) {
       if (await exists(path)) throw refuse(path)
     }
   } else {
-    await heldMap(paths, addsTo)
+    held = await heldMap(paths, addsTo)
   }
   const probe = `${stem}.${process.pid}.probe`
   try {
     // `wx`: a file or link already at this name is never written through.
     await writeFile(probe, '', { flag: 'wx' })
   } catch {
-    throw refuse(paths.json)
+    if (held === undefined) throw refuse(paths.json)
+    throw new UsageError(
+      `cannot add to the map file '${paths.json}': its folder cannot be written to; keep the map, make the folder writable and run again`,
+    )
   }
   await rm(probe, { force: true })
-  return { ...paths, adds: addsTo !== undefined }
+  const names = held === undefined ? new Map<string, string>() : namesIn(held)
+  return { ...paths, adds: addsTo !== undefined, names }
 }
 
 /**
@@ -261,15 +277,17 @@ async function moveInto(temporary: string, path: string): Promise<void> {
 
 /**
  * Write each map file under a temporary name beside it, then give both their names. A map added to
- * is read again here, so that what was written to it during the run is kept.
+ * is read again here, so that what was written to it during the run is kept. Returns what is to be
+ * said of the entries that were there.
  */
 export async function writeMap(
-  paths: ReservedMap,
-  report: Pick<Report, 'source' | 'instances'>,
-): Promise<void> {
-  const run = mapOf(report)
-  const held = paths.adds ? await heldMap(paths, run.source) : undefined
-  const map = held === undefined ? run : addTo(held, run)
+  paths: Pick<ReservedMap, 'json' | 'csv' | 'adds'>,
+  stores: MapStores,
+  instances: Report['instances'],
+): Promise<readonly string[]> {
+  const run = mapOf(stores, instances)
+  const held = paths.adds ? await heldMap(paths, stores) : undefined
+  const { map, notes } = held === undefined ? { map: run, notes: [] } : addTo(held, run)
   const files = [
     { path: paths.json, text: `${jsonText(map)}\n` },
     { path: paths.csv, text: mapCsv(map) },
@@ -288,18 +306,18 @@ export async function writeMap(
       }
     }
     for (const { temporary, path } of files) {
-      if (held === undefined) {
-        await moveInto(temporary, path)
-        named.push(path)
-      } else {
-        // A rename replaces the file whole: a reader sees the earlier map or the new one.
-        await rename(temporary, path)
-      }
+      if (held === undefined) await moveInto(temporary, path)
+      // A rename replaces the file whole: a reader sees the earlier map or the new one.
+      else await rename(temporary, path)
+      named.push(path)
     }
   } catch (error) {
+    // A file that replaced an earlier one stays: removing it would lose the earlier map too.
+    if (held !== undefined && named.length > 0) throw new CsvNotWritten()
     await Promise.all(named.map((path) => rm(path, { force: true })))
     throw error
   } finally {
     await Promise.all(made.map((temporary) => rm(temporary, { force: true })))
   }
+  return notes
 }

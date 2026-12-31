@@ -2,6 +2,7 @@ import { UsageError } from '../errors.js'
 import { notAsked } from './only.js'
 import type { ReadInstance } from './read-old.js'
 import { quoteFlag } from './report.js'
+import type { Wording } from './wording.js'
 
 /** One record of an old instance: the same name-id can be filed in `index.json` and in `archive.json`. */
 export interface OldRecord {
@@ -158,6 +159,7 @@ export interface OfferFacts {
   /** Per old instance that served an experiment: its name-id, `null` when it cannot be read. */
   readonly served: ReadonlyMap<string, string | null>
   readonly theirs: ReadonlyMap<string, Theirs>
+  readonly words: Wording
 }
 
 /** What a flag that takes the live experiment with it has to say. */
@@ -167,7 +169,7 @@ function alsoLeavesOut(facts: OfferFacts, instance: string): string {
   const live = key === null ? 'the live experiment, which cannot be read' : `the live '${key}'`
   const theirs = facts.theirs.get(instance)
   return theirs === undefined
-    ? ` (this also leaves out ${live}: its users get the default)`
+    ? ` (this also leaves out ${live}: ${facts.words.leftOutUsers})`
     : ` (this also leaves out ${live}: '${theirs.experiment}' stays live in the new store)`
 }
 

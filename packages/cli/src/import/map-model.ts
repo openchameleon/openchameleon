@@ -32,15 +32,28 @@ export interface MapInstance {
   readonly experiments: readonly MapExperiment[]
 }
 
-export interface ImportMap {
-  /** The old store the map was made from, as the report names it. */
+/** The store the documents go to. */
+export interface MapTarget {
+  readonly bucket: string
+  readonly prefix: string
+  readonly endpoint?: string
+}
+
+/** The old store a map was made from and the store it was made for. */
+export interface MapStores {
+  /** As the report names it. */
   readonly source: Report['source']
+  readonly target: MapTarget
+}
+
+export interface ImportMap extends MapStores {
   readonly instances: readonly MapInstance[]
 }
 
-export function mapOf({ source, instances }: Pick<Report, 'source' | 'instances'>): ImportMap {
+export function mapOf({ source, target }: MapStores, instances: Report['instances']): ImportMap {
   return {
     source,
+    target,
     instances: instances.map((instance) => ({
       oldName: instance.oldName,
       newName: instance.newName,
@@ -100,7 +113,7 @@ const INSTANCE = shaped({
   status: text,
   experiments: listOf(EXPERIMENT),
 })
-const MAP = shaped({ source: isTree, instances: listOf(INSTANCE) })
+const MAP = shaped({ source: isTree, target: isTree, instances: listOf(INSTANCE) })
 
 /** The map a JSON file holds, or `undefined` when it holds none. */
 export function parseMap(json: string): ImportMap | undefined {
@@ -112,19 +125,60 @@ export function parseMap(json: string): ImportMap | undefined {
   }
 }
 
-/** The old names of the experiments an entry says are in the new store. */
-const imported = ({ experiments }: MapInstance): readonly string[] =>
-  experiments.flatMap(({ status, oldComposite }) =>
-    status === 'created' || status === 'alreadyImported' ? [oldComposite] : [],
+const isImported = ({ status }: { readonly status: Status }): boolean =>
+  status === 'created' || status === 'alreadyImported'
+
+/** Whether an entry says something of its instance is in the new store. */
+const holds = (entry: MapInstance): boolean =>
+  isImported(entry) || entry.experiments.some(isImported)
+
+/** The new name under which the map says each old instance is in the new store. */
+export const namesIn = ({ instances }: ImportMap): ReadonlyMap<string, string> =>
+  new Map(
+    instances.flatMap((one) =>
+      holds(one) && one.newName !== null ? [[one.oldName, one.newName] as const] : [],
+    ),
   )
 
+const same = (a: MapExperiment, b: MapExperiment): boolean =>
+  a.oldComposite === b.oldComposite && a.newName === b.newName
+
+interface Added {
+  readonly entry: MapInstance
+  /** What became of each earlier imported experiment the run did not import. */
+  readonly notes: readonly string[]
+}
+
 /**
- * Whether a later entry may take an earlier one's place: not when it would forget that an experiment
- * is in the new store, as the entry of a run that was blocked or left it out would.
+ * The entry after a run: the run's, and each experiment imported earlier that this run did not
+ * import. One whose new name the run now gives to another is dropped, since the store holds the
+ * other under it. Each of both is named in a note.
  */
-function replaces(later: MapInstance, earlier: MapInstance): boolean {
-  const kept = new Set(imported(later))
-  return imported(earlier).every((one) => kept.has(one))
+function addEntry(earlier: MapInstance, later: MapInstance): Added {
+  const now = later.experiments.filter(isImported)
+  const notes: string[] = []
+  const kept: MapExperiment[] = []
+  for (const row of earlier.experiments.filter(isImported)) {
+    if (now.some((one) => same(one, row))) continue
+    const taken = now.find((one) => one.newName === row.newName)
+    const named = `'${earlier.oldName}' experiment '${row.oldComposite}'`
+    if (taken === undefined) {
+      kept.push(row)
+      notes.push(`kept in the map from an earlier import: ${named}`)
+    } else {
+      notes.push(
+        `no longer in the map: ${named}, since the name '${row.newName}' is now that of '${taken.oldComposite}'`,
+      )
+    }
+  }
+  const experiments = [
+    ...later.experiments.map((row) => kept.find((one) => same(one, row)) ?? row),
+    ...kept.filter((row) => !later.experiments.some((one) => same(one, row))),
+  ]
+  // A run that imported nothing of the instance does not change what it is known by.
+  const known = !holds(later) && holds(earlier) ? earlier : later
+  const { newName, status } = known
+  return { entry: { oldName: later.oldName, newName, status, experiments }, notes }
 }
 
 /** The order of a full import: the folders that could not be read first, then by old name. */
@@ -134,12 +188,19 @@ function order(a: MapInstance, b: MapInstance): number {
   return a.oldName < b.oldName ? -1 : 1
 }
 
-/** `held` with the instances of `run` added, each in the place of its earlier entry. */
-export function addTo(held: ImportMap, run: ImportMap): ImportMap {
+/** `held` with the instances of `run` added, and what is to be said of what was there. */
+export function addTo(
+  held: ImportMap,
+  run: ImportMap,
+): { readonly map: ImportMap; readonly notes: readonly string[] } {
   const entries = new Map(held.instances.map((one) => [one.oldName, one]))
+  const notes: string[] = []
   for (const one of run.instances) {
     const earlier = entries.get(one.oldName)
-    if (earlier === undefined || replaces(one, earlier)) entries.set(one.oldName, one)
+    const added = earlier === undefined ? { entry: one, notes: [] } : addEntry(earlier, one)
+    entries.set(one.oldName, added.entry)
+    notes.push(...added.notes)
   }
-  return { source: run.source, instances: [...entries.values()].sort(order) }
+  const instances = [...entries.values()].sort(order)
+  return { map: { source: run.source, target: run.target, instances }, notes }
 }

@@ -5,7 +5,8 @@ import { endpointAdvice, type Target } from '../config/load.js'
 import { EXIT, RefusedError, UsageError } from '../errors.js'
 import { readJson } from '../experiment-file.js'
 import { leftOutAction, unreadAction } from '../import/advice.js'
-import { reserveMap, writeMap, type ReservedMap } from '../import/map.js'
+import type { MapStores } from '../import/map-model.js'
+import { CsvNotWritten, reserveMap, writeMap, type ReservedMap } from '../import/map.js'
 import { isTree } from '../import/old-json.js'
 import { readOldLive, type Expected } from '../import/old-live.js'
 import { askedPart, notAsked, requireInstances, selectionOf } from '../import/only.js'
@@ -18,6 +19,7 @@ import { sourceOfBucket } from '../import/s3-source.js'
 import { servedLeft, skipsOf } from '../import/skips.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
 import { checkIds, type Check } from '../import/verify.js'
+import { wordingFor } from '../import/wording.js'
 import { checkWritten, failureOfError, writeAll, type WriteFailure } from '../import/write.js'
 import { safe } from '../text.js'
 import type { Command, Context, Result } from './command.js'
@@ -47,6 +49,14 @@ function describeSource(flags: Flags): Report['source'] {
   return flags.fromDir !== undefined
     ? { kind: 'folder', path: flags.fromDir }
     : { kind: 'bucket', bucket: flags.fromBucket as string, prefix: flags.fromPrefix ?? '' }
+}
+
+async function storesOf({ flags, target }: Context): Promise<MapStores> {
+  const { bucket, prefix, endpoint } = await target()
+  return {
+    source: describeSource(flags),
+    target: { bucket, prefix, ...(endpoint === undefined ? {} : { endpoint }) },
+  }
 }
 
 function openSource(context: Context): OldSource {
@@ -90,10 +100,15 @@ export const importCommand: Command = {
     if (idsFile !== undefined && !(await isFile(idsFile))) {
       throw new UsageError(`cannot read the file '${flags.checkIds}'`)
     }
-    // With --only, the map that is there is added to.
-    const addsTo = flags.only === undefined ? undefined : describeSource(flags)
     const reserved =
-      flags.map === undefined ? undefined : await reserveMap(io.cwd, flags.map, addsTo)
+      flags.map === undefined
+        ? undefined
+        : await reserveMap(
+            io.cwd,
+            flags.map,
+            // With --only, the map that is there is added to.
+            flags.only === undefined ? undefined : await storesOf(context),
+          )
     return await doImport(context, idsFile, reserved)
   },
 }
@@ -151,6 +166,7 @@ async function doImport(
     served: new Map(expected.map((one) => [one.folder, one.live])),
     ownValidate,
     leftOut: skipping.records,
+    words: wordingFor(only !== undefined),
   }
 
   const notes: string[] = []
@@ -165,7 +181,17 @@ async function doImport(
   }
   if (expected.length > 0) notes.push(NUMBER_IDS)
 
-  const run = await planRun({ planning, old, expected, skip, isLeftOut, nowIso, names, served })
+  const run = await planRun({
+    planning,
+    old,
+    expected,
+    skip,
+    isLeftOut,
+    nowIso,
+    names,
+    served,
+    mapped: reserved?.names ?? new Map(),
+  })
   const live = run.instances.flatMap(({ plan }) => (plan.live === undefined ? [] : [plan.live]))
   let check: Check | undefined
   if (idsFile !== undefined && run.failure === undefined) check = await checkIds(live, idsFile)
@@ -192,14 +218,18 @@ async function doImport(
   }
   const instances = [...run.unreadable, ...reports]
   // The map is written before the summary is made, so the report's exit code is the process's.
-  let mapFailed = false
+  let mapFailed: boolean | 'csv' = false
   if (reserved !== undefined) {
     try {
-      await writeMap(reserved, { source: describeSource(flags), instances })
-    } catch {
+      notes.push(...(await writeMap(reserved, await storesOf(context), instances)))
+    } catch (error) {
       // What was written is already written: the report must still reach the operator.
-      mapFailed = true
-      io.stderr.write('warning: the map files could not be written\n')
+      mapFailed = error instanceof CsvNotWritten ? 'csv' : true
+      io.stderr.write(
+        mapFailed === 'csv'
+          ? 'warning: the JSON map was written and the CSV was not\n'
+          : 'warning: the map files could not be written\n',
+      )
     }
   }
   const facts = {
@@ -220,7 +250,7 @@ async function doImport(
     totals: totalsOf(instances),
   } as const
   const judged = exitCodeOf(facts, failure, unread.length)
-  const late = checkFailed?.exitCode ?? (mapFailed ? EXIT.refused : EXIT.ok)
+  const late = checkFailed?.exitCode ?? (mapFailed === false ? EXIT.ok : EXIT.refused)
   const exitCode = judged === EXIT.ok ? late : judged
   const report: Report = {
     ...facts,
@@ -242,7 +272,11 @@ async function doImport(
           ? [{ oldName: read.old.folder, newName: made.key }]
           : [],
       ),
-      unread: unread.map(({ path, kind }) => ({ path, kind, do: unreadAction(path, names) })),
+      unread: unread.map(({ path, kind }) => ({
+        path,
+        kind,
+        do: unreadAction(path, names, planning.words),
+      })),
       mapFailed,
       idle: idle.filter((folder) => !skip.has(folder)),
       doFor: (code, instance, one) =>

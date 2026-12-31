@@ -257,7 +257,8 @@ describe('files on the local disk', () => {
     await symlink(victim, temporary)
     const paths = await reserveMap(dir, 'other')
     const source = { kind: 'folder', path: 'old' } as const
-    await expect(writeMap(paths, { source, instances: [] })).rejects.toThrow('EEXIST')
+    const stores = { source, target: { bucket: 'new', prefix: '' } }
+    await expect(writeMap(paths, stores, [])).rejects.toThrow('EEXIST')
     expect(await readFile(victim, 'utf8')).toBe('kept')
     // The link was not this run's to remove.
     expect(await readFile(temporary, 'utf8')).toBe('kept')

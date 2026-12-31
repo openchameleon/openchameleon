@@ -7,6 +7,7 @@ import { storageFailure, type IStorageAdapter } from 'openchameleon/adapter-kit'
 import { actionOf, leftOutAction } from '@/import/advice.js'
 import { exitCodeOf } from '@/import/outcome.js'
 import { createStorage } from '@/storage.js'
+import { wordingFor } from '@/import/wording.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldExperimentSpec, type OldInstanceSpec } from '../helpers/old-bucket.js'
 import { arm } from '../helpers/seed.js'
@@ -594,6 +595,7 @@ describe('import: the exit rule and the advice', () => {
       names: { folders: new Set(['a']), instances: [], paths: new Map(), unchecked: [] },
       served: new Map(),
       theirs: new Map(),
+      words: wordingFor(false),
     }
     for (const code of ['ASSIGNMENT_DIFFERS', 'LIVE_NOT_PROVEN']) {
       expect(actionOf(code, 'a', facts)).toContain('This is a bug in the import')

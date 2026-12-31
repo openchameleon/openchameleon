@@ -45,6 +45,29 @@ export interface Run {
   readonly nowIso: string
   readonly names: OfferFacts['names']
   readonly served: OfferFacts['served']
+  /** The new name under which the map added to says each old instance is in the new store. */
+  readonly mapped: ReadonlyMap<string, string>
+}
+
+/**
+ * Why writing under `name` would put one instance into another's document, or a second document
+ * beside the one the application reads: the map says so. Nothing is written while it does.
+ */
+function mapConflict(mapped: Run['mapped'], folder: string, name: string): Reason | undefined {
+  const own = mapped.get(folder)
+  if (own !== undefined && own !== name) {
+    return {
+      code: 'NAME_IN_MAP',
+      message: `the map says this instance is in the new store as '${own}', and this run would name it '${name}': the names in the old store changed since`,
+    }
+  }
+  const other = [...mapped].find(([old, taken]) => taken === name && old !== folder)?.[0]
+  return other === undefined
+    ? undefined
+    : {
+        code: 'NAME_IN_MAP',
+        message: `the map says '${name}' is the document of the old instance '${other}', and this run would write this one into it`,
+      }
 }
 
 /**
@@ -182,8 +205,13 @@ export async function planRun(run: Run): Promise<RunPlan> {
       ),
     }
     let planned: Planned
+    const conflict = mapConflict(run.mapped, folder, name.key)
     if (skip.has(folder)) {
       planned = notBuilt(entry, 'leftOut', ON_PURPOSE)
+    } else if (conflict !== undefined) {
+      // Blocked whether or not it has a live experiment: any write would go to the wrong place.
+      const blocker = foundOf(folder, null, conflict)
+      planned = { ...notBuilt(entry, 'skipped', conflict), blockers: [blocker] }
     } else if (failure !== undefined) {
       planned = notBuilt(entry, 'notAttempted', NOT_ATTEMPTED)
     } else {
@@ -218,7 +246,8 @@ export async function planRun(run: Run): Promise<RunPlan> {
     plan: changed.has(entry.read.old.folder) ? { ...one, proven: false } : one,
   }))
   const coverage = coverageOf(expected, read, isLeftOut, settled)
-  const facts: OfferFacts = { names: run.names, served: run.served, theirs }
+  const { words } = planning
+  const facts: OfferFacts = { names: run.names, served: run.served, theirs, words }
   // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
   const found = [...settled, ...(failure === undefined ? coverage.blockers : [])]
   return {

@@ -2,6 +2,7 @@ import { safe } from '../text.js'
 import type { ArmMap, OldState } from './convert.js'
 import type { NewState } from './history-plan.js'
 import type { Check, CheckedExperiment, PayloadDifference } from './verify.js'
+import { wordingFor } from './wording.js'
 
 /** One thing an operator has to act on. */
 export interface SummaryEntry {
@@ -40,8 +41,8 @@ export interface Summary {
   }[]
   /** Instances the old root index lists as live whose own index names no live experiment. */
   readonly idle?: readonly string[]
-  /** Present when `--map` was asked for and could not be written. */
-  readonly mapFailed?: true
+  /** Present when `--map` could not be written: `csv` when the JSON file was and the CSV was not. */
+  readonly mapFailed?: true | 'csv'
   /** Every instance with a payload that does not fit its default, live or not. */
   readonly customValidate: readonly string[]
   readonly exitCode: number
@@ -177,7 +178,7 @@ export function summaryOf(
     readonly liveLeftOut: Summary['liveLeftOut']
     readonly renamed: Summary['renamed']
     readonly unread: Summary['unread']
-    readonly mapFailed: boolean
+    readonly mapFailed: boolean | 'csv'
     readonly idle: NonNullable<Summary['idle']>
     readonly doFor: (code: string, instance: string, record?: ReportExperiment) => string
   },
@@ -233,7 +234,7 @@ export function summaryOf(
     ...(more.idle.length === 0 ? {} : { idle: more.idle }),
     renamed: more.renamed,
     unread: more.unread,
-    ...(more.mapFailed ? { mapFailed: true as const } : {}),
+    ...(more.mapFailed === false ? {} : { mapFailed: more.mapFailed }),
     customValidate: more.needsValidate,
     exitCode: more.exitCode,
   }
@@ -352,7 +353,7 @@ function checkLines(check: NonNullable<Report['check']>): string[] {
 const named = (one: SummaryEntry): string =>
   `${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}`
 
-function blockerLines(blockers: readonly Blocker[]): string[] {
+function blockerLines(blockers: readonly Blocker[], wayForward: string): string[] {
   if (blockers.length === 0) return []
   return [
     '',
@@ -361,13 +362,9 @@ function blockerLines(blockers: readonly Blocker[]): string[] {
       `  ${quoted(one.instance)}${one.experiment === null ? '' : ` ${quoted(one.experiment)}`}: ${safe(one.message)} (${safe(one.code)})`,
       `    do: ${advice(one.action)}`,
     ]),
-    `  ${WAY_FORWARD}`,
+    `  ${wayForward}`,
   ]
 }
-
-/** The one way forward that always works. */
-const WAY_FORWARD =
-  'to change anything old: copy the old bucket to a folder (on a disk that keeps upper and lower case), edit the copy, and import it with --from-dir; the old store stays as it is'
 
 function proofLines(report: Report): string[] {
   const { live, proven, leftOut } = report.proof
@@ -394,7 +391,7 @@ function customLines(report: Report): string[] {
 }
 
 /** The live experiments left out, apart by what their users get. */
-function liveLeftOutLines(left: Summary['liveLeftOut']): string[] {
+function liveLeftOutLines(left: Summary['liveLeftOut'], heading: string): string[] {
   const line = (one: Summary['liveLeftOut'][number]): string =>
     one.experiment === null
       ? `  ${quoted(one.instance)} (which one cannot be read)`
@@ -402,13 +399,7 @@ function liveLeftOutLines(left: Summary['liveLeftOut']): string[] {
   const toDefault = left.filter((one) => one.newStoreServes === undefined)
   const toTheirs = left.filter((one) => one.newStoreServes !== undefined)
   return [
-    ...(toDefault.length === 0
-      ? []
-      : [
-          '',
-          'live experiments left out with --skip: their users will get the default',
-          ...toDefault.map(line),
-        ]),
+    ...(toDefault.length === 0 ? [] : ['', heading, ...toDefault.map(line)]),
     ...(toTheirs.length === 0
       ? []
       : [
@@ -446,6 +437,7 @@ function unreadLines(unread: Summary['unread']): string[] {
 
 function summaryLines(report: Report): string[] {
   const { summary } = report
+  const words = wordingFor(report.notAsked !== undefined)
   const stopped = report.blockers.length > 0 || report.check?.differs === true
   const label = report.mode === 'apply' ? 'written' : 'to be written'
   const written =
@@ -461,8 +453,8 @@ function summaryLines(report: Report): string[] {
     `${written}; already there: ${summary.alreadyImported}`,
     `live experiments: ${live} in the old store, ${proven} proven, ${live - proven - leftOut} blocked, ${leftOut} left out with --skip`,
     ...(elsewhere === 0 ? [] : [`live only in the new store: ${elsewhere}, each stopping the run`]),
-    ...liveLeftOutLines(summary.liveLeftOut),
-    ...blockerLines(report.blockers),
+    ...liveLeftOutLines(summary.liveLeftOut, words.leftOutHeading),
+    ...blockerLines(report.blockers, words.wayForward),
     ...(summary.leftOut.length === 0
       ? []
       : [
@@ -502,7 +494,13 @@ function summaryLines(report: Report): string[] {
       : [`${some(report.notAsked, 'instance')} not asked for (--only)`]),
     `instances: ${describe(report.totals.instances)}`,
     `experiments: ${describe(report.totals.experiments)}`,
-    ...(summary.mapFailed ? ['the map could not be written'] : []),
+    ...(summary.mapFailed === undefined
+      ? []
+      : [
+          summary.mapFailed === 'csv'
+            ? 'the JSON map was written and the CSV was not'
+            : 'the map could not be written',
+        ]),
     `exit: ${summary.exitCode}`,
   ]
 }

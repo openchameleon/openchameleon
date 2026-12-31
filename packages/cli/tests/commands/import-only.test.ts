@@ -2,7 +2,7 @@
  * `import --only` moves the instances named and no others: everything the import promises applies to
  * them, and moving every instance one at a time ends where one full import ends.
  */
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { IStorageAdapter } from 'openchameleon/adapter-kit'
@@ -80,7 +80,13 @@ const breakOne = () => h.fake.seed(BROKEN, new TextEncoder().encode('{'))
 
 interface MapFile {
   source: unknown
-  instances: { oldName: string; newName: string | null; status: string }[]
+  target: unknown
+  instances: {
+    oldName: string
+    newName: string | null
+    status: string
+    experiments: { oldComposite: string; newName: string; status: string; counts: number[] }[]
+  }[]
 }
 const mapFile = async (name = 'map.json') => JSON.parse(await file(name)) as MapFile
 const statuses = async () =>
@@ -99,20 +105,29 @@ describe('import --only: moving every instance one at a time ends where a full i
   it('writes the same documents and, byte for byte, the same two map files', async () => {
     breakOne()
     const fixed = ['--skip', 'broken', '--apply']
-    const full = await h.run(...args('full/', '--map', 'full', ...fixed))
+    const full = await h.run(...args('new/', '--map', 'map', ...fixed))
     expect(full.code, full.stdout).toBe(0)
 
-    for (const name of ['search', 'pay-wall', 'broken', 'checkout', 'Pay Wall']) {
-      const outcome = await h.run(...args('one/', '--only', name, '--map', 'one', ...fixed))
-      expect(outcome.code, outcome.stdout).toBe(0)
+    // A second store like the first: the map names the store the documents went to.
+    const one = await harness()
+    try {
+      for (const [name, spec] of Object.entries(STORE)) seedOld(one, 'old/', name, spec)
+      one.fake.seed(BROKEN, new TextEncoder().encode('{'))
+      await one.write('defaults.json', JSON.stringify(DEFAULTS))
+      for (const name of ['search', 'pay-wall', 'broken', 'checkout', 'Pay Wall']) {
+        const outcome = await one.run(...args('new/', '--only', name, '--map', 'map', ...fixed))
+        expect(outcome.code, outcome.stdout).toBe(0)
+      }
+      for (const key of ['pay-wall', 'pay-wall-2', 'checkout', 'search']) {
+        expect(one.fake.stored(`new/${key}.json`), key).toBeDefined()
+        expect(one.fake.stored(`new/${key}.json`), key).toEqual(h.fake.stored(`new/${key}.json`))
+      }
+      for (const map of ['map.json', 'map.csv']) {
+        expect(await readFile(join(one.dir, map), 'utf8'), map).toBe(await file(map))
+      }
+    } finally {
+      await one.cleanup()
     }
-
-    for (const key of ['pay-wall', 'pay-wall-2', 'checkout', 'search']) {
-      expect(h.fake.stored(`one/${key}.json`), key).toBeDefined()
-      expect(h.fake.stored(`one/${key}.json`), key).toEqual(h.fake.stored(`full/${key}.json`))
-    }
-    expect(await file('one.json')).toBe(await file('full.json'))
-    expect(await file('one.csv')).toBe(await file('full.csv'))
   })
 
   it('gives an instance the new name a full import gives it', async () => {
@@ -348,7 +363,8 @@ describe('import --only: the map is added to', () => {
 
   it('refuses a map of this old store with an entry it could not have written', async () => {
     const source = { kind: 'bucket', bucket: FAKE_BUCKET, prefix: 'old/' }
-    const text = JSON.stringify({ source, instances: [{ oldName: 'a' }] })
+    const target = { bucket: FAKE_BUCKET, prefix: 'new/' }
+    const text = JSON.stringify({ source, target, instances: [{ oldName: 'a' }] })
     await h.write('map.json', text)
     const outcome = await only('checkout', '--apply', '--map', 'map')
     expect(outcome.code).toBe(64)
@@ -380,12 +396,132 @@ describe('import --only: the map is added to', () => {
     expect(outcome.stderr).toContain('the map never overwrites')
   })
 
-  it('names the old store it was made from', async () => {
+  it('names the old store it was made from and the store it was made for', async () => {
     await only('checkout', '--map', 'map')
-    expect((await mapFile()).source).toEqual({
-      kind: 'bucket',
-      bucket: FAKE_BUCKET,
-      prefix: 'old/',
+    const map = await mapFile()
+    expect(map.source).toEqual({ kind: 'bucket', bucket: FAKE_BUCKET, prefix: 'old/' })
+    expect(map.target).toEqual({ bucket: FAKE_BUCKET, prefix: 'new/' })
+  })
+
+  it('refuses a map made for another target, before anything is read or written', async () => {
+    await h.run(...args('staging/', '--only', 'checkout', '--apply', '--map', 'map'))
+    const [json, csv] = [await file('map.json'), await file('map.csv')]
+    const calls = h.fake.calls.length
+    const outcome = await h.run(...args('prod/', '--only', 'checkout', '--apply', '--map', 'map'))
+    expect(outcome.code).toBe(64)
+    expect(outcome.stderr).toContain('use one map for each target')
+    expect(h.fake.calls).toHaveLength(calls)
+    expect([await file('map.json'), await file('map.csv')]).toEqual([json, csv])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'says a folder that cannot be written to is that, and to keep the map',
+    async () => {
+      await mkdir(join(h.dir, 'maps'))
+      await only('checkout', '--map', 'maps/map')
+      await chmod(join(h.dir, 'maps'), 0o500)
+      try {
+        const outcome = await only('search', '--map', 'maps/map')
+        expect(outcome.code).toBe(64)
+        expect(outcome.stderr).toContain('its folder cannot be written to; keep the map')
+        expect(outcome.stderr).not.toContain('remove it')
+      } finally {
+        await chmod(join(h.dir, 'maps'), 0o700)
+      }
+    },
+  )
+})
+
+describe('import --only: an entry of the map never vanishes without a word', () => {
+  const reimport = async (second: readonly OldExperimentSpec[]) => {
+    const first = [experiment('Alpha', running), experiment('Beta', { id: 2 })]
+    seedOld(h, 'old/', 'shop', { active: 'Alpha-1', experiments: first })
+    await defaults({ shop: { title: '' } })
+    expect((await only('shop', '--apply', '--map', 'map')).code).toBe(0)
+    // The old store changed, and the place it was imported into was emptied.
+    seedOld(h, 'old/', 'shop', {
+      active: `${second[0]?.name}-${second[0]?.id}`,
+      experiments: second,
     })
+    h.fake.remove('new/shop.json')
+    const outcome = await only('shop', '--apply', '--map', 'map', '--json')
+    expect(outcome.code, outcome.stdout).toBe(0)
+    const entry = (await mapFile()).instances[0]
+    return { notes: (outcome.json() as Json).notes, rows: entry?.experiments ?? [], entry }
+  }
+
+  it('keeps and names what a run did not import, replaces what it did and adds what is new', async () => {
+    const { notes, rows } = await reimport([
+      experiment('Gamma', { id: 3, ...running }),
+      experiment('Beta', { id: 2, splits: [70, 30] }),
+    ])
+    expect(rows.map((row) => `${row.oldComposite}:${row.status}:${row.counts.join('/')}`)).toEqual([
+      'Beta-2:created:7001/2999',
+      'Gamma-3:created:5001/4999',
+      'Alpha-1:created:5001/4999',
+    ])
+    expect(notes.filter((note) => note.includes('the map'))).toEqual([
+      "kept in the map from an earlier import: 'shop' experiment 'Alpha-1'",
+    ])
+  })
+
+  it('names an entry it drops because another experiment now has its new name', async () => {
+    const { notes, rows } = await reimport([
+      experiment('Alpha', { id: 9, ...running }),
+      experiment('Beta', { id: 2 }),
+    ])
+    expect(rows.map((row) => `${row.oldComposite}:${row.newName}`)).toEqual([
+      'Alpha-9:alpha',
+      'Beta-2:beta',
+    ])
+    expect(notes).toContain(
+      "no longer in the map: 'shop' experiment 'Alpha-1', since the name 'alpha' is now that of 'Alpha-9'",
+    )
+  })
+})
+
+describe('import --only: a new name the map already tells of', () => {
+  /** `Pay Wall` moved while it was the only one of its key; `pay-wall` appears afterwards. */
+  async function movedThenTaken(spec: OldInstanceSpec, ...first: string[]): Promise<void> {
+    await h.cleanup()
+    h = await harness()
+    seedOld(h, 'old/', 'Pay Wall', live('Big Test'))
+    await defaults({ 'Pay Wall': { title: '' }, 'pay-wall': { title: '' } })
+    expect((await only('Pay Wall', '--map', 'map', ...first)).code).toBe(0)
+    seedOld(h, 'old/', 'pay-wall', spec)
+  }
+
+  it.each([
+    ['with a live experiment', live('Other')],
+    ['with nothing live', { experiments: [experiment('Other')] }],
+  ])('blocks another instance %s that would be written under it', async (_, spec) => {
+    await movedThenTaken(spec, '--apply')
+    const before = h.fake.stored('new/pay-wall.json')
+    const writes = puts().length
+    const outcome = await only('pay-wall', '--apply', '--map', 'map')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("the document of the old instance 'Pay Wall'")
+    expect(outcome.stdout).toContain('NAME_IN_MAP')
+    expect(puts()).toHaveLength(writes)
+    expect(h.fake.stored('new/pay-wall.json')).toEqual(before)
+  })
+
+  it('blocks the moved instance that would now get another name, and keeps its entry', async () => {
+    await movedThenTaken(live('Other'), '--apply')
+    const writes = puts().length
+    const outcome = await only('Pay Wall', '--apply', '--map', 'map')
+    expect(outcome.code).toBe(1)
+    expect(outcome.stdout).toContain("this run would name it 'pay-wall-2'")
+    expect(puts()).toHaveLength(writes)
+    expect((await mapFile()).instances[0]).toMatchObject({
+      newName: 'pay-wall',
+      status: 'created',
+    })
+  })
+
+  it('does not block on the name of an instance that was only tried', async () => {
+    await movedThenTaken(live('Other'))
+    const outcome = await only('pay-wall', '--apply', '--map', 'map')
+    expect(outcome.code, outcome.stdout).toBe(0)
   })
 })

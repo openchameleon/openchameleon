@@ -670,13 +670,23 @@ default) neither stops the run nor changes its exit code.
  this run (paywall) ────────┘
 ```
 
-The JSON file is the one read; the CSV is written from the merged map. The entry of an instance run again replaces its
-earlier one, except when this run did not import every experiment that entry says is in the store (a blocked or failed
-run, or a `--skip`): then the earlier entry stays. A dry run adds its instances too, as `ready`. The map records the
-old store as typed (`source`: the bucket and prefix, or the folder), and a file that is not a map of this command, a
-map made from another old store, or a CSV with no JSON beside it is refused with exit 64 before anything is read or
-written. Each file is written under a temporary name and renamed over the old one. Run one import at a time against a
-map.
+The JSON file is the one read; the CSV is written anew from the merged map. The map is merged per experiment: a run
+replaces what the map says of every experiment it imports, and an experiment the map says was imported and this run did
+not import stays, named in a note (`kept in the map from an earlier import: ...`). One whose new name the run gave to
+another experiment is dropped, and a note says so. A dry run adds its instances too, as `ready`.
+
+The map records the old store as typed (`source`: the bucket and prefix, or the folder) and the store the documents go
+to (`target`: the bucket, prefix and endpoint). A file that is not a map of this command, a map made from another old
+store or for another target (use one map for each), or a CSV with no JSON beside it is refused with exit 64 before
+anything is read or written. Run one import at a time with one map.
+
+The map also protects the names: when it says a new name is another old instance's, or that this instance is in the
+new store under another name, nothing is written and the run exits 1 with `NAME_IN_MAP`. That happens when the old
+store gains or loses an instance whose name makes the same key, and only `--map` can see it, so give it on every run.
+
+With `--only`, no advice leads to another prefix, since the instances moved before are served from this one. Where a
+document is in the way, it says to keep that instance on the old library and, once no server reads it, to delete its
+document and run again.
 
 ### The defaults file
 
@@ -970,7 +980,8 @@ command exits 64 with nothing read and nothing written. The files are written at
 beside it and then given its name, so no half map is left. A run that ends with a report writes the map, a failed one too, so the next run without `--only`
 needs a new `--map` name. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
 again. If the map cannot be written after the import, a warning says so, the `SUMMARY` ends with `the map could not be written`,
-and a run that would have exited 0 exits 1. Keep it under version control until the last row that needs it is
+and a run that would have exited 0 exits 1. When a map that was added to got its new JSON file and the CSV could not be
+replaced, both say that instead; the next run writes the CSV again. Keep it under version control until the last row that needs it is
 gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
 
 ### Errors you can see
@@ -987,7 +998,7 @@ gone: it is how an application that stored `Paywall Test (2020)-1587` finds `pay
 Per instance and experiment, in the report: `NO_DEFAULT`, `INVALID_PAYLOAD` (a payload or an overlay merged over it
 does not match the default; the message names the first differing path and the two kinds), `INDEX_UNREADABLE` (an
 `index.json` that is not valid UTF-8 JSON, is not an instance, is over 32 MiB or is nested more than 100 levels deep),
-`INSTANCE_MISSING`, `ARCHIVE_UNREADABLE` (the same for `archive.json`), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, `NAME_SHARED`, `NO_ROOM`, `OLD_STORE_CHANGED`,
+`INSTANCE_MISSING`, `ARCHIVE_UNREADABLE` (the same for `archive.json`), `EXPERIMENT_UNREADABLE` (a record without the old format's fields), `DUPLICATE_RECORD`, `EXPERIMENT_EXISTS`, `NAME_SHARED`, `NO_ROOM`, `OLD_STORE_CHANGED`, `NAME_IN_MAP` (with `--only --map`),
 `NOT_ATTEMPTED` (an earlier step failed, so this instance was not attempted), `BLOCKED` (nothing was written because of
 a blocker or a failed check), `LEFT_OUT` (`--skip`), the codes under [Nothing by halves](#nothing-by-halves), and the library's
 own codes for what it refuses (`INVALID_DOCUMENT` for a document already in the target that is invalid,
