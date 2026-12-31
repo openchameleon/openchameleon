@@ -444,7 +444,8 @@ version I showed", read with `readExperiments()` and pass its `version` as `expe
 stored document is no longer that version the call rejects with `CONFLICT` and writes nothing, even
 when the change would have been refused or would have changed nothing on the newer document. The
 version is an opaque string; `null` means the instance had no document, so a first `createExperiment`
-with `expectedVersion: null` is refused once someone else has created one. Without the option a call
+with `expectedVersion: null` is refused once someone else has created one. It is not the `configVersion` that
+every result has: the two are equal with the file adapter and never with S3, where passing it is always a `CONFLICT`. Without the option a call
 behaves as it always has.
 
 An experiment moves between states like this. A move that is not in the diagram is refused:
@@ -600,7 +601,7 @@ Figure: one server and a test that starts between two refreshes (expected)
   version it asks for. Such a read may have missed the change.
 - **An older document never comes back.** A scheduled refresh that asked the store earlier, or a late answer to a write of this process, does not replace what was read.
 - **When it fails** it rejects with a `StorageError` (`STORAGE_FAILED`): the store cannot be read, did not answer within 30 seconds, or
-  holds a document that is refused. A call that has to wait for another one's read first can take a minute. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
+  holds a document that is refused. A call that has to wait for another one's read first can take a minute. What this server holds keeps serving. After `close()` it rejects with `CLOSED`, unless the version asked for is the one held.
 - It raises `change` when it brought something new, once the server is ready, and never `refresh`. `lastGoodRefreshAt` does not move, since it says nothing about the
   other instances. On an object from `createInBackground` it works before the store could be listed.
 
@@ -641,7 +642,7 @@ Figure: what a refresh reads (expected)
 - **`refreshInstance` takes an instance on** only when the store has a document for it. When the store cannot be read, it rejects and nothing is held: call it again.
 - **`releaseInstance` forgets everything about an instance** on this server: its document, its refreshes and what `getInstance` returned, which serves its default from
   then on and says so in the log once. Call it when nothing uses the instance any more, not after each request. To use it again, call `refreshInstance` and `getInstance` again. Without the option it throws a `TypeError`.
-- **When every document held is missing at once**, the server keeps what it has and logs `STORE_EMPTY`, as with an emptied store: that is a wrong place, not a clean-up.
+- **When every document held is missing at once**, the server keeps what it has and logs `STORE_EMPTY`, as with an emptied store: that is a wrong place, not a clean-up. It keeps them too when some are missing and none of the others could be read; the log then speaks of the read that failed.
 - On Amazon S3 the servers still need `s3:ListBucket`: without it S3 answers "access denied" for a document that does not exist, and the start fails.
 
 [What each choice costs](../../guide/limits-and-scale.md#all-instances-or-only-some) is in the guide.
@@ -738,7 +739,7 @@ Names only; each is exported as a type.
   `ExperimentChanges`, `ExperimentRef`, `ExperimentSpec`, `ExperimentState`, `ExperimentsRead`, `ExposureEvent`,
   `FileAdapterOptions`, `GetVariationOptions`, `HistoryEntry`, `Instance`, `InstanceOptions`,
   `JsonValue`, `LogCode`, `LogFields`, `LogLevel`, `Logger`, `ManageOptions`, `ManagementHandle`,
-  `NotFoundErrorCode`, `ReadyInfo`, `RefreshInfo`, `StartupErrorCode`,
+  `NotFoundErrorCode`, `PeekedVariation`, `ReadyInfo`, `RefreshInfo`, `RuntimeStatus`, `StartupErrorCode`,
   `StorageErrorCode`, `Swapped`, `ValidationErrorCode`, `Variation`, `VariationKey`, `WriteOptions`.
 - `openchameleon/adapter-kit`: `AdapterCapabilities`, `IStorageAdapter`, `ListEntry`, `ListOptions`,
   `ListResult`, `ListSucceeded`, `ReadFound`, `ReadOptions`, `ReadResult`, `ReadUnchanged`, `StorageFailure`,
@@ -816,7 +817,7 @@ event alike. A logger that throws is ignored.
 | `CONFIG_STALE`           | `error` | the tenth refresh in a row that did not fully succeed, then hourly                                                                                                               | `ageMs` since the last refresh that fully succeeded started (since the library started, if none has), and `instances` when only some are refused or unread |
 | `CONFIG_RECOVERED`       | `info`  | a refresh ends a streak that had a store failure or an emptied store                                                                                                             | `staleMs`: the time from the start of the last refresh that fully succeeded (or of the library) to this recovery                                           |
 | `DOCUMENT_REFUSED`       | `error` | a refresh refused a document (size, JSON, a rule), or the listing skipped one (`not-a-regular-file`); a refused document keeps its old copy, a skipped name is treated as absent | `instance`, `check`, and for the size rule `maxDocumentBytes` and, when read, `sizeBytes`                                                                  |
-| `STORE_EMPTY`            | `error` | a refresh listed no document while some are held; `warn` when a server becomes ready with none                                                                                   | none                                                                                                                                                       |
+| `STORE_EMPTY`            | `error` | a refresh found no document while some are held; `warn` when a server becomes ready with none                                                                                    | none                                                                                                                                                       |
 | `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain: its instance serves its default                                                                                                       | `instance`                                                                                                                                                 |
 | `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                                                       | `instance`                                                                                                                                                 |
 | `INVALID_PAYLOAD`        | `error` | a stored payload fails the check (its experiment is not served), or a merged locale does (that locale is ignored)                                                                | `instance`, `experiment`, `variation`                                                                                                                      |

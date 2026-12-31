@@ -293,10 +293,10 @@ export interface WriteOptions {
   /** Who made the change: recorded in the history as given, unverified. */
   readonly operator?: string
   /**
-   * The version of the document the caller worked from, as `readExperiments` returned it: `null`
-   * for an instance that had no document. The call is refused as `CONFLICT`, and writes nothing,
-   * when the stored document is no longer that version. Absent: the call applies to whatever the
-   * store holds when it reads.
+   * The version of the document the caller worked from, as `readExperiments` returned it in
+   * `version` (not a `configVersion`): `null` for an instance that had no document. The call is
+   * refused as `CONFLICT`, and writes nothing, when the stored document is no longer that version.
+   * Absent: the call applies to whatever the store holds when it reads.
    */
   readonly expectedVersion?: string | null
 }
@@ -481,7 +481,8 @@ export interface Chameleon {
    *
    * Rejects with a `StorageError` (`STORAGE_FAILED`) when the store cannot be read or the document is
    * refused, and what this server holds keeps serving; with a `StartupError` (`CLOSED`) after
-   * `close()`; with `INVALID_NAME` or a `TypeError` for an argument that cannot be right.
+   * `close()`, unless the version asked for is held; with `INVALID_NAME` or a `TypeError` for an
+   * argument that cannot be right.
    */
   refreshInstance(
     name: string,

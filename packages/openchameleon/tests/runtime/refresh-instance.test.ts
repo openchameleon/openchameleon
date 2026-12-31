@@ -329,6 +329,24 @@ describe('refreshInstance', () => {
     )
 
     it.each(refreshes)(
+      'does not bring back a document it created and %s found removed',
+      async (_, refresh) => {
+        const h = await startHarness(async (a) => a.put('paywall', doc()))
+        const late = slowWrite(h)
+        const writing = h.chameleon
+          .manage(NAME)
+          .createExperiment({ name: 'mine' }, control, [slideshow], [50, 50])
+        await settle()
+        await h.chameleon.refreshInstance(NAME)
+        h.adapter.remove(NAME)
+        await refresh(h)
+        late.answer()
+        await writing
+        expect(held(h)).toBeUndefined()
+      },
+    )
+
+    it.each(refreshes)(
       'is served when %s read the store before the write landed',
       async (_, refresh) => {
         const h = await startHarness(async (a) => a.put(NAME, doc()))
@@ -343,9 +361,49 @@ describe('refreshInstance', () => {
         await settle()
         await refresh(h)
         expect(names(h)).toEqual(['base'])
+        const reads = h.adapter.calls.reads.length
+        const changes = h.changes.length
         land()
         const { configVersion } = await writing
         expect(held(h)).toBe(configVersion)
+        // What was held is what the write replaced, so the write is newer: nothing to ask, nor to tell.
+        expect(h.adapter.calls.reads).toHaveLength(reads)
+        expect(h.changes).toHaveLength(changes)
+      },
+    )
+  })
+
+  describe('a refresh that reads what this process wrote during it', () => {
+    it.each([
+      ['a write', (h: Harness) => h.chameleon.manage(NAME).activateExperiment({ name: 'base' }), 0],
+      [
+        'refreshInstance after a change elsewhere',
+        async (h: Harness) => {
+          await h.adapter.put(NAME, doc({ name: 'base', state: 'live' }))
+          await h.chameleon.refreshInstance(NAME)
+        },
+        1,
+      ],
+    ])(
+      'raises no change of its own after %s, and names nothing in refresh',
+      async (_, act, told) => {
+        const h = await startHarness(async (a) => a.put(NAME, doc({ name: 'base' })))
+        const refreshes: unknown[] = []
+        h.chameleon.on('refresh', (info) => refreshes.push(info))
+        const list = h.adapter.list.bind(h.adapter)
+        let listNow: () => void = () => undefined
+        h.adapter.list = async (prefix) => {
+          await new Promise<void>((resolve) => (listNow = resolve))
+          return list(prefix)
+        }
+        await h.clock.advance(INTERVAL + 1000)
+        await act(h)
+        const version = held(h)
+        listNow()
+        await h.clock.advance(0)
+        expect(h.changes).toHaveLength(told)
+        expect(refreshes).toEqual([{ changed: [], removed: [] }])
+        expect(held(h)).toBe(version)
       },
     )
   })

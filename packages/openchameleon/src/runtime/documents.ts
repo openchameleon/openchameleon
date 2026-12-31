@@ -23,6 +23,12 @@ export interface Seen {
   readonly answered: number
 }
 
+/** When a write of this process was asked for and answered, and what it replaced. */
+export interface Wrote extends Seen {
+  /** The version of the document it replaced; `undefined` when there was none. */
+  readonly replaced: string | undefined
+}
+
 /** What reading one instance's document came to. */
 export type Loaded =
   | { readonly kind: 'ok'; readonly entry: SnapshotEntry }
