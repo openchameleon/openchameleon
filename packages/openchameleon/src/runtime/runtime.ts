@@ -153,7 +153,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   readonly check: PayloadCheck
   readonly #read: (name: string) => InstanceView
   readonly #context: ServeContext
-  readonly #hold: Exposures['hold']
+  readonly #holdExposure: Exposures['hold']
 
   constructor(
     name: string,
@@ -176,7 +176,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
       ...(exposure.expose === undefined ? {} : { expose: exposure.expose }),
       ...(beforeReady === undefined ? {} : { beforeReady }),
     }
-    this.#hold = exposure.hold
+    this.#holdExposure = exposure.hold
   }
 
   getVariation(id: string | number, options?: GetVariationOptions): Variation<T> {
@@ -184,7 +184,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   }
 
   peekVariation(id: string | number, options?: GetVariationOptions): PeekedVariation<T> {
-    const peeked = peek(this.#context, this.#hold, this.view(), id, options)
+    const peeked = peek(this.#context, this.#holdExposure, this.view(), id, options)
     return peeked as unknown as PeekedVariation<T>
   }
 
