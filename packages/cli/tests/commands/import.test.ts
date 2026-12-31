@@ -1078,7 +1078,8 @@ describe('import: --apply', () => {
     expect(outcome.code).toBe(0)
     expect(outcome.stdout).toContain('added to the existing document')
     const state = await newState()
-    expect(state.get('hand-made')).toEqual(before)
+    // The document has more experiments now, so its hash is another one; the experiment is the same.
+    expect({ ...state.get('hand-made'), configVersion: before?.configVersion }).toEqual(before)
     expect(state.get('hand-made')?.state).toBe('stopped')
     expect([...state.keys()].sort()).toEqual([
       'big-test',

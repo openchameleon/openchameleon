@@ -23,6 +23,7 @@ type Op =
   | { readonly op: 'refreshHeld' }
   | { readonly op: 'releaseReads' }
   | { readonly op: 'pastDeadline' }
+  | { readonly op: 'refreshOne'; readonly instance: number; readonly slow: boolean }
   | { readonly op: 'otherPut'; readonly instance: number }
   | { readonly op: 'otherRemove'; readonly instance: number }
 
@@ -42,6 +43,14 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   fc.constant({ op: 'refreshHeld' as const }),
   fc.constant({ op: 'releaseReads' as const }),
   fc.constant({ op: 'pastDeadline' as const }),
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      op: fc.constant('refreshOne' as const),
+      instance: fc.nat(INSTANCES.length - 1),
+      slow: fc.boolean(),
+    }),
+  },
   fc.record({ op: fc.constant('otherPut' as const), instance: fc.nat(INSTANCES.length - 1) }),
   fc.record({ op: fc.constant('otherRemove' as const), instance: fc.nat(INSTANCES.length - 1) }),
 )
@@ -111,10 +120,10 @@ async function inStore(h: Harness, name: string): Promise<string> {
 // that the `refresh` event carries are covered by two unit tests in management-memory.test.ts: 'changed
 // leaves out an instance another process changed and this process then wrote' and 'removed leaves
 // out an instance another process deleted and this process then wrote'.
-describe('a refresh and the writes this process makes, in any interleaving', () => {
+describe('a refresh, refreshInstance and the writes this process makes, in any interleaving', () => {
   // A fixed-seed property of 600 runs takes about 0.6 s on a quiet machine, several times that under
   // load: it carries an explicit timeout, so a loaded CI runner does not fail it on time alone.
-  it('the runtime never serves an instance older than its own last write, and ends serving exactly what the store holds', async () => {
+  it('the runtime never serves an instance older than its own last write or refreshInstance, and ends serving exactly what the store holds', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { maxLength: 16 }), async (ops) => {
         // A document no step touches, so that another process's removals never empty the store.
@@ -129,6 +138,7 @@ describe('a refresh and the writes this process makes, in any interleaving', () 
         const own = new Set<number>()
         const gone = new Set<number>()
         let counter = 0
+        const waiting: Promise<unknown>[] = []
 
         const settle = async (): Promise<void> => {
           for (let i = 0; i < 3; i++) await h.clock.advance(0)
@@ -153,7 +163,25 @@ describe('a refresh and the writes this process makes, in any interleaving', () 
             await settle()
             reads.disarm()
           } else if (step.op === 'pastDeadline') await h.clock.advance(3 * INTERVAL)
-          else if (step.op === 'otherPut') {
+          else if (step.op === 'refreshOne') {
+            const name = INSTANCES[step.instance] as string
+            // It may have to wait for a held read, and is rejected when that one passes the deadline.
+            let fresh = false
+            const refresh = async (): Promise<void> => {
+              try {
+                await h.chameleon.refreshInstance(name)
+                fresh = true
+              } catch {
+                // What is served is checked all the same.
+              }
+            }
+            if (step.slow) reads.arm()
+            waiting.push(refresh())
+            await settle()
+            reads.disarm()
+            // Answered within this step, so it brought what the store holds now.
+            if (fresh && !gone.has(step.instance)) own.add(step.instance)
+          } else if (step.op === 'otherPut') {
             await h.adapter.put(INSTANCES[step.instance] as string, doc({ name: `x${++counter}` }))
             own.delete(step.instance)
             gone.delete(step.instance) // the listing re-adds a removed instance
@@ -191,6 +219,7 @@ describe('a refresh and the writes this process makes, in any interleaving', () 
         gate.release()
         reads.release()
         await settle()
+        await Promise.all(waiting)
         await check()
         await h.clock.advance(INTERVAL + 1000)
         await settle()

@@ -39,6 +39,7 @@
   - [Undo a change or restore a deleted file](#undo-a-change-or-restore-a-deleted-file)
   - [Start and stop at a set time](#start-and-stop-at-a-set-time)
   - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
+  - [Send something once](#send-something-once)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -1271,6 +1272,42 @@ hundreds of ids. The answer is for the document as it is now, not as it was on a
 For many ids, or outside Node, compute the assignment yourself from the experiment's seed and split
 (`show paywall --json`) with the [assignment specification](assignment.md), and check your code against its
 vectors. In Node, `getVariation` on a handle created without `onExposure` records nothing either.
+
+### Send something once
+
+A page can show the default for half a minute after a test starts. An email, a push message or a letter cannot be shown again, so whoever sends it must know that
+it answers from the right document. Two calls do that: the one that starts the test says which version of the document has it, and each server makes sure it holds that version.
+
+```text
+Figure: a send that is answered by many servers (expected)
+
+ admin                     the sender                          any server
+ activateExperiment ─────► keeps configVersion "9f1c…" ──────► refreshInstance(name, { configVersion })
+   { configVersion }       asks for the next 1,000 people         held already: no request
+                                                                  not held: one read
+                                                               getVariation for each of the 1,000
+```
+
+```ts
+import type { Chameleon } from 'openchameleon'
+
+declare const chameleon: Chameleon
+
+/** The subject line for each user, from exactly the test this send was started with. */
+export async function subjects(campaign: string, configVersion: string, userIds: string[]) {
+  const held = await chameleon.refreshInstance(campaign, { configVersion })
+  if (held.configVersion !== configVersion) {
+    throw new Error('the campaign changed after the send began: stop, and look at it')
+  }
+  const instance = chameleon.getInstance(campaign, { default: { subject: 'News for you' } })
+  return userIds.map((id) => ({ id, subject: instance.getVariation(id).data.subject }))
+}
+```
+
+- Calling it for every group of people costs nothing: once a server holds the version, no request is made.
+- Any change to the instance makes a new version, a label included. Make them before the send or after it.
+- When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
+- `getVariation` records the exposure when the subject is chosen, not when the email arrives.
 
 ## When something goes wrong
 

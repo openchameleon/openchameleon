@@ -10,6 +10,15 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Read one instance now.** `await chameleon.refreshInstance(name)` reads that instance's document from the store at once and serves it from then on, for something that cannot wait for the next refresh, such as an email that is sent once. With `{ configVersion }` it asks the store only when another version is held. See [Send something once](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#send-something-once).
+- **`configVersion` on every management result.** `readExperiments()`, every experiment and every write now say which version of the document they belong to: the same hash as in `status()` and in the exposure event, so a writer can tell the servers which one to use.
+
+### Fixed
+
+- When a server's own write was answered late by the store, and it had read a newer document of another writer meanwhile, it put its own older document back in memory until the next refresh. It now keeps the newer one. The store was never affected.
+
 ## [0.3.1] — 2026-12-28
 
 ### Added

@@ -13,6 +13,7 @@ expected to change. An item marked planned is intended, not promised.
 - [0.2.0](#020)
 - [0.3.0](#030)
 - [0.3.1](#031)
+- [0.4.0 (in progress)](#040-in-progress)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -76,6 +77,12 @@ A small release: nothing in it breaks, and no document changes.
 - **Examples for `onExposure`.** The library calls `onExposure` when a user is put in a variation and shown it, so
   the team can send it to its analytics, and sends nothing itself. [Send exposures](guide/send-exposures.md) holds small, tested
   examples to copy: a sender with batches and retries, an HTTP address and a table. One becomes a package when two teams ask for the same code.
+
+## 0.4.0 (in progress)
+
+- **Read one instance now.** `chameleon.refreshInstance(name)` brings one instance up to date at once, for something that is sent
+  only once, and every management result says which version of the document it belongs to (`configVersion`). [Send something
+  once](guide/usage.md#send-something-once) shows it.
 
 ## What is next
 

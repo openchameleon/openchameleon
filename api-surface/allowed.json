@@ -1,1 +1,14 @@
-[]
+[
+  {
+    "entry": "openchameleon Chameleon.refreshInstance",
+    "reason": "A new call: read one instance's document from the store now."
+  },
+  {
+    "entry": "openchameleon Experiment.configVersion",
+    "reason": "Every management result says which version of the document it belongs to. The library makes these objects, so no caller has to add it."
+  },
+  {
+    "entry": "openchameleon ExperimentsRead.configVersion",
+    "reason": "The version of the document readExperiments read, comparable with status() and the exposure event."
+  }
+]

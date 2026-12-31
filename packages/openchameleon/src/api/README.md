@@ -2,7 +2,7 @@
 
 The public facade of the `openchameleon` package: `OpenChameleon.create(options)`, which starts the
 runtime with the real clock and the real random source and resolves to a `Chameleon`
-(`getInstance`, `manage`, `getAllInstances`, `getActiveInstances`, `status`, `waitUntilReady`, `on`,
+(`getInstance`, `manage`, `getAllInstances`, `getActiveInstances`, `status`, `refreshInstance`, `waitUntilReady`, `on`,
 `off`, `close`), and `createInBackground(options)`, which returns the same object at once and loads
 behind it. Each instance has `getVariation` and the management calls. It also holds the static `OpenChameleon.manage(name,
 { storage })`, the management handle for code that serves nothing. Everything it does is in

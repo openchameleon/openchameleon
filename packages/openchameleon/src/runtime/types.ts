@@ -66,8 +66,8 @@ export interface ChameleonEvents {
    */
   readonly ready: ReadyInfo
   /**
-   * Once ready, after a refresh that changed what is served from the store. Not for the load that made
-   * it ready, and not for a write this process made itself.
+   * Once ready, after a refresh that changed what is served from the store, a `refreshInstance`
+   * included. Not for the load that made it ready, and not for a write this process made itself.
    */
   readonly change: RefreshInfo
   /**
@@ -243,6 +243,13 @@ export interface Experiment<T> {
   readonly archivedAt: string | null
   /** Every change, oldest first. */
   readonly history: readonly HistoryEntry[]
+  /**
+   * The SHA-256 of the instance document this result was read from or, after a write, of the one the
+   * write left in the store: the `configVersion` of `status()` and of the exposure event once a server
+   * has loaded it. Every change of the document makes a new one, to a label or to another experiment
+   * of the instance too.
+   */
+  readonly configVersion: string
 }
 
 /** Names an experiment on the instance. */
@@ -305,6 +312,11 @@ export interface ExperimentsRead<T> {
    * instance has no document yet.
    */
   readonly version: string | null
+  /**
+   * The SHA-256 of the document, as `status()` shows it on a server that has loaded this document;
+   * `null` when there is none. `version` is the store's own token, which only `expectedVersion` takes.
+   */
+  readonly configVersion: string | null
   /** Every experiment in every state, archived ones included. */
   readonly experiments: readonly Experiment<T>[]
 }
@@ -424,6 +436,25 @@ export interface Chameleon {
   getActiveInstances(): readonly string[]
   /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
   status(): RuntimeStatus
+  /**
+   * Read the document of the instance called `name` from the store now, with one request, and serve
+   * it from here on, for code that cannot wait for the next refresh. Resolves to the version this
+   * server then holds, `null` when the store has no document for the name: the instance then serves
+   * its default.
+   *
+   * With `configVersion`, as a management call returned it, nothing is read when that is the version
+   * held. Otherwise the document is read, and what is held then can be another version: compare.
+   * Calls that wait at the same time share a read, but never one that began before the call, unless it
+   * brought the version asked for.
+   *
+   * Rejects with a `StorageError` (`STORAGE_FAILED`) when the store cannot be read or the document is
+   * refused, and what this server holds keeps serving; with a `StartupError` (`CLOSED`) after
+   * `close()`; with `INVALID_NAME` or a `TypeError` for an argument that cannot be right.
+   */
+  refreshInstance(
+    name: string,
+    options?: { readonly configVersion?: string },
+  ): Promise<{ readonly configVersion: string | null }>
   /**
    * Resolves when `status().ready` is true: everything the store lists is loaded. Without
    * `timeoutMs` it waits as long as it takes. With it, it rejects with a `StartupError`

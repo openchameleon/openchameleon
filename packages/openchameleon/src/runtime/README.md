@@ -25,6 +25,7 @@ src/runtime/
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
 ├── management.ts  Management: the management calls (read, apply, compare-and-set write); openManagement, the static manage
 ├── experiment.ts  toExperiment: a stored experiment and its replayed view as the result a management call returns
+├── shared-reads.ts reads of one instance, shared by the callers that wait at the same time
 ├── staleness.ts   the streak of refreshes that did not fully succeed, and which line each earns
 ├── reporter.ts    the one place a line leaves: logger, the error event, the rate limit, LISTENER_FAILED
 ├── clock.ts       Clock and Random, and the real clock (timers hold the process open only when asked)
@@ -38,6 +39,7 @@ src/runtime/
 - [Events and waitUntilReady](#events-and-waituntilready)
 - [An emptied store, a missing document, a refused or unread one](#an-emptied-store-a-missing-document-a-refused-or-unread-one)
 - [One refresh](#one-refresh)
+- [One instance now](#one-instance-now)
 - [The last good copy](#the-last-good-copy)
 - [What `status()` answers](#what-status-answers)
 - [The snapshot and what `getVariation` reads](#the-snapshot-and-what-getvariation-reads)
@@ -138,12 +140,12 @@ Worked example, store down at 12:00:00 with a 30 s interval:
 `error` event nobody listens to. `on` and `off` return the object; an unknown event or a listener that
 is not a function is a `TypeError`.
 
-| Event     | Raised                                                                          | Payload                                    |
-| --------- | ------------------------------------------------------------------------------- | ------------------------------------------ |
-| `ready`   | once, when `status().ready` turns true; a later listener is told in a microtask | `{ instances: [{ name, configVersion }] }` |
-| `change`  | once ready, after a refresh that changed or removed something served            | `{ changed, removed }`                     |
-| `refresh` | after each pass that read what it had to, except the first listing that answers | `{ changed, removed }`                     |
-| `error`   | with each `warn` or `error` line, except `LISTENER_FAILED`                      | `{ code, level, instance?, message }`      |
+| Event     | Raised                                                                                    | Payload                                    |
+| --------- | ----------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `ready`   | once, when `status().ready` turns true; a later listener is told in a microtask           | `{ instances: [{ name, configVersion }] }` |
+| `change`  | once ready, after a refresh or `refreshInstance` that changed or removed something served | `{ changed, removed }`                     |
+| `refresh` | after each pass that read what it had to, except the first listing that answers           | `{ changed, removed }`                     |
+| `error`   | with each `warn` or `error` line, except `LISTENER_FAILED`                                | `{ code, level, instance?, message }`      |
 
 - When one refresh raises both, `change` comes before `refresh`. A pass with a failed read raises
   `change` for what it applied and no `refresh`. A write made by this process is in neither list.
@@ -294,6 +296,36 @@ started is new in the listing and is read at the next refresh. A document the li
 (or whose read answers `notFound`) is dropped with `INSTANCE_REMOVED`, and its instance serves its
 default again, unless the listing shows no document at all (see
 [An emptied store](#an-emptied-store-a-missing-document-a-refused-or-unread-one)).
+
+## One instance now
+
+`refreshInstance(name, { configVersion })` reads one document outside the timer.
+
+```
+ refreshInstance(name, { configVersion })
+   │  a bad name or a configVersion that is not text ──► INVALID_NAME, TypeError
+   │  that version is held ──► resolves, no request
+   │  closed ──► StartupError CLOSED, in a later turn of the event loop
+   ▼
+ a read of this instance is running?  ── no ──► start one
+   │ yes: wait for it; did it bring the version asked for? ──► resolves
+   │ no: one new read, shared by everybody who was waiting            (shared-reads.ts)
+   ▼
+ read <instance>.json with the held version as ifNoneMatch, given up after the deadline of a pass or at close()
+   │  another document was put in place meanwhile (a pass, a write) ──► read again
+   │  store failure, refused document ──► StorageError STORAGE_FAILED; what is held keeps serving; no log line
+   │  unchanged ──► resolves with the version held
+   │  not found ──► the instance is dropped: INSTANCE_REMOVED, change { removed }; resolves with null
+   ▼
+ the snapshot is replaced for this instance; change { changed } once ready; resolves with the new version
+```
+
+- Two versions cannot be put in order, they are hashes. So the runtime orders **reads**: a call never takes the answer of a read that
+  began before it (unless it brought what was asked for), and a reading that another document overtook is thrown away and made again.
+- A pass that began before and ends after keeps what `refreshInstance` put in place, as it does for a write of this process.
+- Before the first listing has answered, a document read this way is served and shown by `status()`; one that was only written here is not.
+- The staleness streak, `lastGoodRefreshAt` and `refresh` are about whole passes, so it touches none of them.
+- The timer of the read is held: the caller waits, and a program may have nothing else running.
 
 ## The last good copy
 
@@ -475,11 +507,10 @@ what each call may do; this class only moves documents between the store and tho
   in the store after this process's pass has read that instance, and this process serves the older
   document until the next refresh, at most one interval plus the time a pass takes; and if
   installing a landed write in memory ever throws, the call still resolves (its write landed) and
-  the next refresh installs the document, at most one interval later. One narrow case can also put
-  an older document back in memory: a write lands but its call then fails, so nothing is remembered;
-  a refresh installs the newer document; then an earlier write's late result arrives and replaces
-  it, until the next refresh. The refresh keeps no read order of what it installs, so it cannot tell
-  that result is older. The store is never affected by any of this: it is only ever written by a
+  the next refresh installs the document, at most one interval later. A write whose
+  answer comes late does not replace a newer document that a refresh, or `refreshInstance`, read meanwhile: each read
+  takes a number when it asks the store, and when that is later than the write's own read, what it got is this write's
+  document or one after it, unless it is the very document the write replaced. The store is never affected by any of this: it is only ever written by a
   call's own compare-and-set. The static handle replaces its copy with every document it reads and
   with each write in the same read order, so an older write result never replaces a newer one; a
   read is a point-in-time view and replaces the copy as it arrives.
@@ -489,8 +520,8 @@ what each call may do; this class only moves documents between the store and tho
   cannot be read, with the codes `create` uses. It accepts `maxDocumentBytes` and
   `maxLocaleValues` as `create` does.
 - **Results.** Each write resolves to an `Experiment` built by `toExperiment`: the stored fields, the
-  state and the five times found by replaying the history, the splits as the stored counts divided by 100, the overlays as stored. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
-  `deleteExperiment` resolves to the experiment as it was.
+  state and the five times found by replaying the history, the splits as the stored counts divided by 100, the overlays as stored, and the `configVersion` of the document read or written. The seed is left out. `swapExperiment` resolves to `{ from, to }`;
+  `deleteExperiment` resolves to the experiment as it was, with the `configVersion` of the document without it.
 - **The time of a change** is the clock's `now` when the call starts applying, as ISO 8601 in UTC; the
   operator is recorded as given.
 - **One write per call.** A swap changes two experiments in one document and one write; archive,
@@ -500,7 +531,7 @@ what each call may do; this class only moves documents between the store and tho
 - **No deadline.** Unlike a refresh pass, a call waits for the adapter: a store that never answers leaves the
   promise pending, because a timer would break "starts no timer".
 - **`readExperiments` is one read** of the store, so its version belongs to exactly the experiments returned; a
-  missing document reads as `{ version: null, experiments: [] }`.
+  missing document reads as `{ version: null, configVersion: null, experiments: [] }`.
 - **An adapter that answers `unchanged` to a read that sent no version** breaks the adapter rules: opening
   rejects with `STORE_UNREACHABLE` and a later call with `STORAGE_FAILED`, never treating it as an empty document.
 
@@ -785,6 +816,9 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | `waitUntilReady`                               | the timeout passed; or `close()` before ready                                                                                                           | `StartupError` `NOT_READY`; or `CLOSED`                                                                                                                                                                                                |
 | `waitUntilReady`                               | a `timeoutMs` that is not an integer from 1 to 2^31 - 1                                                                                                 | a rejection with a `RangeError`                                                                                                                                                                                                        |
 | `on`, `off`                                    | an unknown event, or a listener that is not a function                                                                                                  | `TypeError`                                                                                                                                                                                                                            |
+| `refreshInstance`                              | a name that breaks the grammar; a `configVersion` that is not a string                                                                                  | `ValidationError` `INVALID_NAME`; `TypeError`                                                                                                                                                                                          |
+| `refreshInstance`                              | the store fails or does not answer in time, or the document is refused                                                                                  | `StorageError` `STORAGE_FAILED`; what is held keeps serving                                                                                                                                                                            |
+| `refreshInstance`                              | `close()` was called                                                                                                                                    | `StartupError` `CLOSED`                                                                                                                                                                                                                |
 | `getInstance`                                  | a name that breaks the grammar                                                                                                                          | `ValidationError` `INVALID_NAME`                                                                                                                                                                                                       |
 | `getInstance`                                  | a default that is not plain JSON data (undefined, a function, a class instance)                                                                         | `ValidationError` `INVALID_PAYLOAD`                                                                                                                                                                                                    |
 | `getInstance`                                  | the same name with a different default                                                                                                                  | `ValidationError` `DEFAULT_MISMATCH`                                                                                                                                                                                                   |

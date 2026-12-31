@@ -25,12 +25,14 @@ import {
 } from '../core/lifecycle.js'
 import type { ChangeMeta } from '../core/lifecycle.js'
 import type { IStorageAdapter } from '../storage/adapter.js'
+import { configVersion } from '../storage/config-version.js'
 import { instanceKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock } from './clock.js'
-import { heldExperiments, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
+import { entryOf, readDocument, UNREACHABLE_MESSAGE } from './documents.js'
+import type { StoredCopy } from './documents.js'
 import { toExperiment } from './experiment.js'
-import type { HeldExperiment, PayloadCheck } from './snapshot.js'
+import type { PayloadCheck, SnapshotEntry } from './snapshot.js'
 import type {
   ArmInput,
   CreateExperimentOptions,
@@ -45,11 +47,9 @@ import type {
   WriteOptions,
 } from './types.js'
 
-/** A document as the store holds it: what a management call read or wrote. */
-export interface StoredCopy {
-  readonly document: StoredDocument
-  readonly version: string
-  readonly bytes: Uint8Array
+/** What a write replaced: the version of the document that was there, `undefined` for none. */
+export interface Replaced {
+  readonly version: string | undefined
 }
 
 /** What a management handle needs from whoever owns it; the owner decides what "in memory" means. */
@@ -63,18 +63,18 @@ export interface ManagementContext {
   readonly seed?: () => number
   /** Payloads written are checked with this, when the instance has a default or a `validate`. */
   readonly check?: PayloadCheck
-  /** The draft, live and stopped experiments the handle's owner holds in memory. */
-  readonly held: () => readonly HeldExperiment[]
+  /** The instance's document as the handle's owner holds it in memory, when it holds one. */
+  readonly held: () => SnapshotEntry | undefined
   /**
    * A number that grows with each call: taken the moment a call's read comes back, it orders the
    * writes of one instance, because each write read the document its predecessor wrote.
    */
   readonly readOrder: () => number
   /**
-   * Told of every document a call read (`wrote` false) or wrote (`wrote` true) successfully, with
-   * the `readOrder` number taken when that call's read came back.
+   * Told of every document a call read or wrote successfully, with the `readOrder` number taken when
+   * that call's read came back.
    */
-  readonly observed?: (copy: StoredCopy, wrote: boolean, order: number) => void
+  readonly observed?: (copy: StoredCopy, order: number, wrote?: Replaced) => void
 }
 
 /** What tests, and only tests, inject: the clock behind each change's time and the seed source. */
@@ -86,6 +86,9 @@ export interface ManagementDeps {
 // Every value equally likely. A seed is never derived from another one: some pairs of seeds one bit
 // apart put short ids in measurably linked buckets.
 const randomSeed = (): number => randomInt(0, 2 ** 32)
+
+/** A document of the instance and its hash, for the results made from it. */
+type Versioned = Pick<StoredCopy, 'document' | 'configVersion'>
 
 function storageFailed(message: string, cause?: unknown): StorageError {
   return new StorageError('STORAGE_FAILED', message, cause === undefined ? undefined : { cause })
@@ -105,6 +108,10 @@ function nameOf(ref: ExperimentRef): string {
 
 function find(document: StoredDocument, name: string): StoredExperiment {
   return document.experiments.find((candidate) => candidate.name === name) as StoredExperiment
+}
+
+function resultOf<T>(experiment: StoredExperiment, configVersion: string): Experiment<T> {
+  return toExperiment<T>({ experiment, view: viewOf(experiment) }, configVersion)
 }
 
 /**
@@ -150,7 +157,7 @@ export class Management<T> implements ManagementHandle<T> {
       this.#checkPayloads(find(made, name), [control, ...variations])
       return made
     })
-    return this.#resultOf(changed, name)
+    return resultOf(find(changed.document, name), changed.configVersion)
   }
 
   async updateExperiment(
@@ -181,7 +188,7 @@ export class Management<T> implements ManagementHandle<T> {
       this.#checkPayloads(find(made, name), written)
       return made
     })
-    return this.#resultOf(changed, name)
+    return resultOf(find(changed.document, name), changed.configVersion)
   }
 
   activateExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
@@ -201,7 +208,10 @@ export class Management<T> implements ManagementHandle<T> {
     const changed = await this.#change(options, (document, meta) =>
       swapExperiment(document, names.from, names.to, meta, this.#context.limits),
     )
-    return { from: this.#resultOf(changed, names.from), to: this.#resultOf(changed, names.to) }
+    return {
+      from: resultOf(find(changed.document, names.from), changed.configVersion),
+      to: resultOf(find(changed.document, names.to), changed.configVersion),
+    }
   }
 
   archiveExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
@@ -214,39 +224,38 @@ export class Management<T> implements ManagementHandle<T> {
 
   async deleteExperiment(ref: ExperimentRef, options?: WriteOptions): Promise<Experiment<T>> {
     const name = nameOf(ref)
-    let removed: Experiment<T> | undefined
-    await this.#change(options, (document) => {
-      const made = deleteExperiment(document, name, this.#context.limits)
-      removed = this.#resultOf(document, name)
-      return made
+    let before: StoredDocument | undefined
+    const { configVersion } = await this.#change(options, (document) => {
+      before = document
+      return deleteExperiment(document, name, this.#context.limits)
     })
-    return removed as Experiment<T>
+    return resultOf(find(before as StoredDocument, name), configVersion)
   }
 
   getActiveExperiment(): Experiment<T> | null {
-    const live = this.#context.held().find((held) => held.view.state === 'live')
-    return live === undefined ? null : toExperiment<T>(live)
+    return this.getAllExperiments().find(({ state }) => state === 'live') ?? null
   }
 
   getAllExperiments(): readonly Experiment<T>[] {
-    return this.#context.held().map((held) => toExperiment<T>(held))
+    const held = this.#context.held()
+    return held === undefined
+      ? []
+      : held.experiments.map((one) => toExperiment<T>(one, held.configVersion))
   }
 
   async getAllArchivedExperiments(): Promise<readonly Experiment<T>[]> {
-    const { document } = await this.#read()
-    return document.experiments
-      .map((experiment) => ({ experiment, view: viewOf(experiment) }))
-      .filter((held) => held.view.state === 'archived')
-      .map((held) => toExperiment<T>(held))
+    const { experiments } = await this.readExperiments()
+    return experiments.filter(({ state }) => state === 'archived')
   }
 
   async readExperiments(): Promise<ExperimentsRead<T>> {
-    const { document, version } = await this.#read()
+    const { copy } = await this.#read()
+    if (copy === undefined) return { version: null, configVersion: null, experiments: [] }
+    const { document, version, configVersion } = copy
     return {
-      version: version ?? null,
-      experiments: document.experiments.map((experiment) =>
-        toExperiment<T>({ experiment, view: viewOf(experiment) }),
-      ),
+      version,
+      configVersion,
+      experiments: document.experiments.map((one) => resultOf<T>(one, configVersion)),
     }
   }
 
@@ -264,12 +273,7 @@ export class Management<T> implements ManagementHandle<T> {
     const changed = await this.#change(options, (document, meta) =>
       change(document, name, meta, this.#context.limits),
     )
-    return this.#resultOf(changed, name)
-  }
-
-  #resultOf(document: StoredDocument, name: string): Experiment<T> {
-    const experiment = find(document, name)
-    return toExperiment<T>({ experiment, view: viewOf(experiment) })
+    return resultOf(find(changed.document, name), changed.configVersion)
   }
 
   /** A payload written must pass the instance's check, overlays merged over their base included. */
@@ -291,21 +295,17 @@ export class Management<T> implements ManagementHandle<T> {
     }
   }
 
-  /** Read the instance's current document from the store; a missing one is an empty document. */
-  async #read(): Promise<{
-    readonly document: StoredDocument
-    readonly version?: string
-    readonly order: number
-  }> {
+  /** Read the instance's current document from the store; `copy` is absent when there is none. */
+  async #read(): Promise<{ readonly copy?: StoredCopy; readonly order: number }> {
     const { adapter, limits, observed, readOrder } = this.#context
     const read = await readDocument(adapter, this.name, undefined, limits)
     const order = readOrder()
     switch (read.kind) {
       case 'found':
-        observed?.(read, false, order)
-        return { document: read.document, version: read.version, order }
+        observed?.(read, order)
+        return { copy: read, order }
       case 'gone':
-        return { document: EMPTY_DOCUMENT, order }
+        return { order }
       case 'refused':
         if (read.problem.rule === 'size') {
           // Every call reads first, so deleting cannot help: only a higher limit lets calls through.
@@ -334,13 +334,13 @@ export class Management<T> implements ManagementHandle<T> {
   }
 
   /**
-   * Read, apply, write with compare-and-set. Resolves to the document that was written, or to the
-   * one read when the change leaves it as it was (nothing is written then).
+   * Read, apply, write with compare-and-set. Resolves to the document that was written and its
+   * hash, or to the one read when the change leaves it as it was (nothing is written then).
    */
   async #change(
     options: WriteOptions | undefined,
     apply: (document: StoredDocument, meta: ChangeMeta) => StoredDocument,
-  ): Promise<StoredDocument> {
+  ): Promise<Versioned> {
     const { adapter, limits, observed, clock = systemClock } = this.#context
     if (!adapter.capabilities.conditionalWrites) {
       throw new StorageError(
@@ -348,23 +348,23 @@ export class Management<T> implements ManagementHandle<T> {
         'this storage adapter cannot compare-and-set, so management writes through it are refused',
       )
     }
-    const current = await this.#read()
+    const { copy, order } = await this.#read()
     const at = new Date(clock.now()).toISOString()
     const meta: ChangeMeta =
       options?.operator === undefined ? { at } : { at, operator: options.operator }
     // A caller that names the version it worked from is told of a change in between as CONFLICT,
     // whatever the change would have done to the newer document.
     const expected = options?.expectedVersion
-    const stale = expected !== undefined && expected !== (current.version ?? null)
+    const stale = expected !== undefined && expected !== (copy?.version ?? null)
     let next
     try {
-      next = apply(current.document, meta)
+      next = apply(copy?.document ?? EMPTY_DOCUMENT, meta)
     } catch (cause) {
       throw stale ? staleVersion() : cause
     }
-    if (next === current.document) {
+    if (next === copy?.document) {
       if (stale) throw staleVersion()
-      return next
+      return copy
     }
     let bytes
     try {
@@ -373,14 +373,11 @@ export class Management<T> implements ManagementHandle<T> {
       throw stale ? staleVersion() : cause
     }
     const key = instanceKey(this.name) as string
+    // The write is conditional on the version the caller named, else on the one just read.
+    const replaced = expected === undefined ? copy?.version : (expected ?? undefined)
     let result
     try {
-      // The write is conditional on the version the caller named, else on the one just read.
-      result = await adapter.write(
-        key,
-        bytes,
-        expected === undefined ? current.version : (expected ?? undefined),
-      )
+      result = await adapter.write(key, bytes, replaced)
     } catch (cause) {
       throw storageFailed('the store could not be written', cause)
     }
@@ -397,8 +394,13 @@ export class Management<T> implements ManagementHandle<T> {
           throw storageFailed(`the store could not be written (${result.kind})`)
       }
     }
-    observed?.({ document: next, version: result.version, bytes }, true, current.order)
-    return next
+    const written = {
+      document: next,
+      version: result.version,
+      configVersion: configVersion(bytes),
+    }
+    observed?.(written, order, { version: replaced })
+    return written
   }
 }
 
@@ -424,12 +426,12 @@ export async function openManagement(
   const limits = checkedLimits(options)
   const adapter = options.storage
   const first = await readDocument(adapter, name, undefined, limits)
-  let held: readonly HeldExperiment[] = []
+  let held: SnapshotEntry | undefined
   let readOrder = 0
   let wroteOrder = 0
   switch (first.kind) {
     case 'found':
-      held = heldExperiments(first.document)
+      held = entryOf(name, first)
       break
     case 'gone':
       break
@@ -462,12 +464,12 @@ export async function openManagement(
     ...(deps.seed === undefined ? {} : { seed: deps.seed }),
     held: () => held,
     readOrder: () => ++readOrder,
-    observed: (copy, wrote, order) => {
-      if (wrote) {
+    observed: (copy, order, wrote) => {
+      if (wrote !== undefined) {
         if (order < wroteOrder) return
         wroteOrder = order
       }
-      held = heldExperiments(copy.document)
+      held = entryOf(name, copy)
     },
   })
 }

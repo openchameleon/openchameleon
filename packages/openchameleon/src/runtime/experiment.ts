@@ -13,10 +13,14 @@ function armOf<T>(arm: StoredArm): ExperimentArm<T> {
 
 /**
  * The result a management call returns for one experiment: the stored fields, the state and the
- * times derived by replaying the history, and the split counts shown as the percentages a caller
- * gave. Nothing is stored twice; the stored experiment and its view are already frozen.
+ * times derived by replaying the history, the split counts shown as the percentages a caller
+ * gave, and the version of the document it stands in. Nothing is stored twice; the stored
+ * experiment and its view are already frozen.
  */
-export function toExperiment<T>({ experiment, view }: HeldExperiment): Experiment<T> {
+export function toExperiment<T>(
+  { experiment, view }: HeldExperiment,
+  configVersion: string,
+): Experiment<T> {
   return Object.freeze({
     name: experiment.name,
     ...(experiment.label === undefined ? {} : { label: experiment.label }),
@@ -33,5 +37,6 @@ export function toExperiment<T>({ experiment, view }: HeldExperiment): Experimen
     deactivatedAt: view.deactivatedAt,
     archivedAt: view.archivedAt,
     history: experiment.history,
+    configVersion,
   })
 }
