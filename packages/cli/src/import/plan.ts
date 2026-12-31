@@ -82,13 +82,13 @@ function applyOutcome(
   if (outcome.status === 'exists' && outcome.other === 'notThisOne') {
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: `the target already has a different experiment '${converted.newName}', which was not made from this old one (it was created at another time), so it may be correct. ${sentence(words.instead(entry.mayBeAnothers))}`,
+      message: `the target already has a different experiment '${converted.newName}', which was not made from this old one (it was created at another time), so it may be correct. ${sentence(words.unlessServed(words.instead(entry.made.key, true)))}`,
     })
   }
   if (outcome.status === 'exists' && outcome.other === 'sharedName') {
     return experimentOf(converted, 'exists', {
       code: 'NAME_SHARED',
-      message: `the target already has a different experiment '${converted.newName}', and more than one old experiment can take that name: what is there may be another one, and correct. ${sentence(words.instead(true))}`,
+      message: `the target already has a different experiment '${converted.newName}', and more than one old experiment can take that name: what is there may be another one, and correct. ${sentence(words.unlessServed(words.instead(entry.made.key, true)))}`,
     })
   }
   if (outcome.status === 'exists') {
@@ -97,7 +97,7 @@ function applyOutcome(
       : 'delete it there (archiving it first, if it is not archived), then run again'
     return experimentOf(converted, 'exists', {
       code: 'EXPERIMENT_EXISTS',
-      message: `the target already has a different experiment '${converted.newName}': the old one or the new one changed after your first import. ${sentence(words.changed(replace, entry.shared))}`,
+      message: `the target already has a different experiment '${converted.newName}': the old one or the new one changed after your first import. ${sentence(words.unlessServed(words.changed(replace, entry.made.key, entry.shared)))}`,
     })
   }
   return experimentOf(

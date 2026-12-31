@@ -247,7 +247,13 @@ export async function planRun(run: Run): Promise<RunPlan> {
   }))
   const coverage = coverageOf(expected, read, isLeftOut, settled)
   const { words } = planning
-  const facts: OfferFacts = { names: run.names, served: run.served, theirs, words }
+  const documents = new Map(
+    [...made].map(([folder, { key, renamed }]) => [
+      folder,
+      { name: key, shared: renamed || sharedNames.has(key) },
+    ]),
+  )
+  const facts: OfferFacts = { names: run.names, served: run.served, theirs, documents, words }
   // A run that a store problem or a defect stopped proved nothing: that is not a bug to report.
   const found = [...settled, ...(failure === undefined ? coverage.blockers : [])]
   return {

@@ -153,12 +153,21 @@ export interface Theirs {
   readonly shared?: boolean
 }
 
-/** What must be known to offer a `--skip` honestly. */
+/** The new document of an old instance. */
+export interface NewDocument {
+  readonly name: string
+  /** True when what is held under the name may be another old instance's. */
+  readonly shared: boolean
+}
+
+/** What must be known to offer a `--skip` honestly, and to advise on what is in the way. */
 export interface OfferFacts {
   readonly names: OldNames
   /** Per old instance that served an experiment: its name-id, `null` when it cannot be read. */
   readonly served: ReadonlyMap<string, string | null>
   readonly theirs: ReadonlyMap<string, Theirs>
+  /** Per old folder. */
+  readonly documents: ReadonlyMap<string, NewDocument>
   readonly words: Wording
 }
 

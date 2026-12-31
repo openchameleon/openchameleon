@@ -603,8 +603,9 @@ openchameleon import --from-bucket old-experiments --env production --prefix liv
 openchameleon list --env production --prefix live-2026-01-15/
 ```
 
-If you changed anything in a copy of the old bucket, every later run reads that copy: give `--from-dir` with it in
-place of `--from-bucket` and `--from-prefix`.
+If you changed anything in a copy of the old bucket, every later run reads that copy: give `--from-dir` with it in place
+of `--from-bucket` and `--from-prefix`. With `--only`, give the same `--map`: it takes the folder and keeps the bucket
+as its source.
 
 ```text
   old bucket (read only)                                          your store (the usual flags)
@@ -675,18 +676,26 @@ replaces what the map says of every experiment it imports, and an experiment the
 not import stays, named in a note (`kept in the map from an earlier import: ...`). One whose new name the run gave to
 another experiment is dropped, and a note says so. A dry run adds its instances too, as `ready`.
 
-The map records the old store as typed (`source`: the bucket and prefix, or the folder) and the store the documents go
-to (`target`: the bucket, prefix and endpoint). A file that is not a map of this command, a map made from another old
-store or for another target (use one map for each), or a CSV with no JSON beside it is refused with exit 64 before
-anything is read or written. Run one import at a time with one map.
+The map records the old store (`source`: the bucket and prefix, or the folder) and the store the documents go to
+(`target`: the bucket, prefix and endpoint). `staging` and `staging/` are one prefix, and `./old` and `old` one folder.
+A file that is not a map of this command, a map made from another old store or for another target (use one map for
+each), or a CSV with no JSON beside it is refused with exit 64 before anything is read or written. One case is not
+another old store: a `--from-dir` run may add to a map made from a bucket, which is how you repair old data
+([below](#nothing-by-halves)); the map keeps the bucket as its `source`. Run one import at a time with one map.
 
 The map also protects the names: when it says a new name is another old instance's, or that this instance is in the
 new store under another name, nothing is written and the run exits 1 with `NAME_IN_MAP`. That happens when the old
-store gains or loses an instance whose name makes the same key, and only `--map` can see it, so give it on every run.
+store gains or loses an instance whose name makes the same key, and only `--map` can see it, so give it on every run (a
+run with `--only` and no `--map` notes that). An instance renamed in the old store after it moved is blocked too: give
+it its old name again, or keep it on the old library.
 
-With `--only`, no advice leads to another prefix, since the instances moved before are served from this one. Where a
-document is in the way, it says to keep that instance on the old library and, once no server reads it, to delete its
-document and run again.
+With `--only`, every `do:` line starts by saying to do nothing if your application already serves the instance from the
+new store: after the move it is managed there, so the old store is out of date for it. No advice leads to another
+prefix, since the instances moved before are served from this one. Where a document is in the way, the line says to keep
+that instance on the old library and, once no server reads it, to look at the document with `show`, keep a copy, delete
+it and run again. Every experiment in it goes, those created in the new store too. Where what is there may be correct,
+no delete is offered. A printed command carries the store flags of the run (`--config`, `--env`, `--bucket`, `--prefix`,
+`--endpoint`).
 
 ### The defaults file
 
@@ -813,6 +822,8 @@ instances; a dry run says the same; both exit 1. Each one is listed with its rea
 The last one is how a second run notices that an experiment was stopped or replaced in the old library after the first
 import, or that someone started one in the new store. Deactivate it in the new store if the old store is right, or
 import into a new empty prefix.
+
+With `--only`, the line says first to do nothing if your application already serves the instance from the new store.
 
 A rerun works the new names out again, so a name can pass from one old name to another. Where what the target holds
 may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix.
@@ -969,19 +980,19 @@ experiments: 3 ready
 exit: 0
 ```
 
-`--map <path>` writes `<path>.json` (`source`, then instances, experiments and arms, each with its old id, old name and old
-`name-id` string beside its new name and status) and `<path>.csv` (one row per instance, experiment and arm:
-`kind`, `old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`, `old_variation_name`,
-`old_composite`, `new_instance`, `new_experiment`, `new_arm`, `status`, `seed`, `counts`, `shares`; the last three
-on experiment rows, and in the JSON on each experiment). It lists what was skipped too, with the
-names it would have had. A CSV cell that a spreadsheet would read as a formula (it starts with `=`, `+`, `-` or
-`@`) gets a leading `'`; the JSON holds the exact value. Without `--only` the map never overwrites: if either file exists, or the folder of the path is not there or cannot be written to, the
-command exits 64 with nothing read and nothing written. The files are written at the end, each under a temporary name
-beside it and then given its name, so no half map is left. A run that ends with a report writes the map, a failed one too, so the next run without `--only`
-needs a new `--map` name. A kill in the instant of writing them can leave `.tmp` files, or `.json` without `.csv`: remove those and run
-again. If the map cannot be written after the import, a warning says so, the `SUMMARY` ends with `the map could not be written`,
-and a run that would have exited 0 exits 1. When a map that was added to got its new JSON file and the CSV could not be
-replaced, both say that instead; the next run writes the CSV again. Keep it under version control until the last row that needs it is
+`--map <path>` writes `<path>.json` (`source`, then instances, experiments and arms, each with its old id, old name and
+old `name-id` string beside its new name and status) and `<path>.csv` (one row per instance, experiment and arm: `kind`,
+`old_instance`, `old_experiment_id`, `old_experiment_name`, `old_variation_id`, `old_variation_name`, `old_composite`,
+`new_instance`, `new_experiment`, `new_arm`, `status`, `seed`, `counts`, `shares`; the last three on experiment rows,
+and in the JSON on each experiment). It lists what was skipped too, with the names it would have had. A CSV cell that a
+spreadsheet would read as a formula (it starts with `=`, `+`, `-` or `@`) gets a leading `'`; the JSON holds the exact
+value. Without `--only` the map never overwrites: if either file exists, or the folder of the path is not there or
+cannot be written to, the command exits 64 with nothing read and nothing written. The files are written at the end, each
+under a temporary name beside it and then given its name, so no half map is left. A run that ends with a report writes
+the map, a failed one too, so the next run without `--only` needs a new `--map` name. A kill in the instant of writing
+them can leave `.tmp` files, or `.json` without `.csv`: remove those and run again. If the map cannot be written
+completely after the import, a warning and the `SUMMARY` say `the map may be partly written: run the same command
+again`, and a run that would have exited 0 exits 1. Keep it under version control until the last row that needs it is
 gone: it is how an application that stored `Paywall Test (2020)-1587` finds `paywall-test-2020`.
 
 ### Errors you can see

@@ -156,9 +156,6 @@ export interface ReservedMap {
   readonly names: ReadonlyMap<string, string>
 }
 
-/** The JSON file of a map was replaced and the CSV file could not be. */
-export class CsvNotWritten extends Error {}
-
 /** Whether anything, a link included, is at `path`. */
 async function exists(path: string): Promise<boolean> {
   try {
@@ -193,7 +190,8 @@ async function heldText(path: string): Promise<string | undefined> {
 
 /**
  * The map at these paths, to add to; `undefined` when neither file is there. Anything but a map of
- * this command, made from the same old store for the same target, is refused.
+ * this command for the same target is refused, and so is one made from another old store. A run from
+ * a folder may add to a map made from a bucket: a copy is how an old store is repaired.
  */
 async function heldMap(
   paths: Pick<ReservedMap, 'json' | 'csv'>,
@@ -207,7 +205,8 @@ async function heldMap(
   if (json === undefined) return undefined
   const map = parseMap(json)
   if (map === undefined) throw notAdded(paths.json, 'it is not a map this command wrote')
-  if (!isDeepStrictEqual(map.source, source)) {
+  const fromCopy = map.source.kind === 'bucket' && source.kind === 'folder'
+  if (!fromCopy && !isDeepStrictEqual(map.source, source)) {
     throw notAdded(paths.json, 'it was made from another old store')
   }
   if (!isDeepStrictEqual(map.target, target)) {
@@ -313,8 +312,7 @@ export async function writeMap(
     }
   } catch (error) {
     // A file that replaced an earlier one stays: removing it would lose the earlier map too.
-    if (held !== undefined && named.length > 0) throw new CsvNotWritten()
-    await Promise.all(named.map((path) => rm(path, { force: true })))
+    if (held === undefined) await Promise.all(named.map((path) => rm(path, { force: true })))
     throw error
   } finally {
     await Promise.all(made.map((temporary) => rm(temporary, { force: true })))

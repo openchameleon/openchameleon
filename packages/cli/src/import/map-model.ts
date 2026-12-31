@@ -188,7 +188,7 @@ function order(a: MapInstance, b: MapInstance): number {
   return a.oldName < b.oldName ? -1 : 1
 }
 
-/** `held` with the instances of `run` added, and what is to be said of what was there. */
+/** `held`, its source kept, with the instances of `run` added, and what is to be said of them. */
 export function addTo(
   held: ImportMap,
   run: ImportMap,
@@ -202,5 +202,5 @@ export function addTo(
     notes.push(...added.notes)
   }
   const instances = [...entries.values()].sort(order)
-  return { map: { source: run.source, target: run.target, instances }, notes }
+  return { map: { source: held.source, target: run.target, instances }, notes }
 }

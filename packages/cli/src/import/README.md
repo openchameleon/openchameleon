@@ -237,10 +237,11 @@ that instance's files read so the value can be checked, then is ignored with a n
 In an unreadable instance that is not asked for, such a value cannot be checked and is ignored.
 
 The map gains the entries of each run (`addTo`), sorted as a full import lists them: folders that could not be read
-first, then by old name, so moving every instance one at a time gives the same bytes as one full import. It is merged per
-experiment: an imported row a run does not import is kept and named, so no entry vanishes without a word. The map names
-both stores, and one of another source or target is refused. The map is read before anything else is, and again when it
-is written.
+first, then by old name, so moving every instance one at a time gives the same bytes as one full import. It is merged
+per experiment: an imported row a run does not import is kept and named, so no entry vanishes without a word. The map
+names both stores, each prefix with its closing slash and a folder without `./` or a closing slash, and one of another
+source or target is refused. A run from a folder may add to a map made from a bucket, which keeps the bucket: an old
+store is repaired in a copy. The map is read before anything else is, and again when it is written.
 
 ```text
  held map: old instance ─► new name it is in the new store under
@@ -248,7 +249,11 @@ is written.
  planRun ── same name, another old instance? / same instance, another name? ──► NAME_IN_MAP, nothing written
 ```
 
-The advice that would lead to another prefix is different with `--only`; all of it is in `wording.ts`.
+After an instance moved, it is managed in the new store and the old one is out of date for it. So with `--only` every
+`do:` line starts by saying to do nothing if the application already serves the instance from the new store, no advice
+leads to another prefix, and a delete of a document is offered only where nothing says it may be correct, with `show`, a
+copy, and the warning that every experiment in it goes. All that differs is in `wording.ts`; a printed command carries
+the store flags of the run. Without `--map`, a note says that nothing protects the names.
 
 ## Key rules and conversion rules
 
@@ -330,8 +335,10 @@ bytes, applying every rule again. No way to choose a seed was added to the libra
 Nothing on its own. It reads the old store, the `--defaults` file, the `--check-ids` file (streamed; no id is kept or
 printed) and the target's documents, writes `<prefix><instance>.json` to the target only with `--apply`, and
 `<path>.json` and `<path>.csv` to the local disk only with `--map`. Before anything is read it checks that neither file
-exists (with `--only`, that what is there is a map of this old store) and the folder can be written to; once every instance has its outcome, and before the summary is made, each is written under a temporary name and then linked to its own,
-so no half file is left and an existing one is never overwritten; a map added to is renamed over instead. The old store is never changed: `OldSource` has no write and a test checks the calls the client saw.
+exists (with `--only`, that what is there is a map this run may add to) and the folder can be written to; once every
+instance has its outcome, and before the summary is made, each is written under a temporary name and then linked to its
+own, so no half file is left and an existing one is never overwritten; a map added to is renamed over instead. The old
+store is never changed: `OldSource` has no write and a test checks the calls the client saw.
 
 ## A worked example
 
@@ -361,7 +368,7 @@ translation of the control, `splits: [50, 50]`, `hashSeed: 17`) and `--defaults`
 | `--map` file exists, or its folder is not there or cannot be written                                 | `USAGE`: the map never overwrites (or: cannot create the map file), before anything is read                                                                                                                                       | 64                                   |
 | with `--only`, what is at the map path is not a map of this old store                                | `USAGE`: cannot add to the map file, with why (not a map, another old store, another target, not the CSV of a map, not a file, a folder that cannot be written to)                                                                | 64                                   |
 | with `--only --map`, the map says the new name is another old instance's, or this one's is another   | a blocker `NAME_IN_MAP`; nothing written                                                                                                                                                                                          | 1                                    |
-| a map added to gets its JSON file and not its CSV                                                    | a warning and a `SUMMARY` line saying that; the next run writes the CSV                                                                                                                                                           | 1, or the run's own if not 0         |
+| the map cannot be written completely after the import                                                | `the map may be partly written: run the same command again`, as a warning and a `SUMMARY` line                                                                                                                                    | 1, or the run's own if not 0         |
 | `--defaults` unreadable                                                                              | `USAGE`: cannot read the file                                                                                                                                                                                                     | 64                                   |
 | `--defaults` not JSON / not an object                                                                | `INVALID_FILE`                                                                                                                                                                                                                    | 1                                    |
 | the old store refuses, cannot be reached or listed                                                   | `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE` or `STORAGE_FAILED`, the message saying "old store"                                                                                                                                    | 4                                    |

@@ -1,12 +1,13 @@
 import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { normalize, resolve, sep } from 'node:path'
+import { normalizePrefix } from 'openchameleon/adapter-kit'
 import type { Flags } from '../args.js'
 import { endpointAdvice, type Target } from '../config/load.js'
 import { EXIT, RefusedError, UsageError } from '../errors.js'
 import { readJson } from '../experiment-file.js'
 import { leftOutAction, unreadAction } from '../import/advice.js'
 import type { MapStores } from '../import/map-model.js'
-import { CsvNotWritten, reserveMap, writeMap, type ReservedMap } from '../import/map.js'
+import { reserveMap, writeMap, type ReservedMap } from '../import/map.js'
 import { isTree } from '../import/old-json.js'
 import { readOldLive, type Expected } from '../import/old-live.js'
 import { askedPart, notAsked, requireInstances, selectionOf } from '../import/only.js'
@@ -14,7 +15,14 @@ import { exitCodeOf } from '../import/outcome.js'
 import { planRun } from '../import/plan-run.js'
 import type { Planning } from '../import/plan.js'
 import { readOldStore } from '../import/read-old.js'
-import { reportText, summaryOf, totalsOf, type Report } from '../import/report.js'
+import {
+  MAP_FAILED,
+  quoteFlag,
+  reportText,
+  summaryOf,
+  totalsOf,
+  type Report,
+} from '../import/report.js'
 import { sourceOfBucket } from '../import/s3-source.js'
 import { servedLeft, skipsOf } from '../import/skips.js'
 import { sourceOfDirectory, type OldSource } from '../import/source.js'
@@ -44,18 +52,44 @@ function checkFlags(flags: Flags): void {
   }
 }
 
-/** The old store as the report and the map name it: what was typed, nothing resolved. */
+/** `./old/` and `old` are one folder. */
+const folderName = (path: string): string => normalize(path).replace(/(?<=.)[\\/]+$/, '') || sep
+
+/**
+ * The old store as the report and the map name it: nothing resolved, and each way of writing one
+ * folder or prefix made the same.
+ */
 function describeSource(flags: Flags): Report['source'] {
   return flags.fromDir !== undefined
-    ? { kind: 'folder', path: flags.fromDir }
-    : { kind: 'bucket', bucket: flags.fromBucket as string, prefix: flags.fromPrefix ?? '' }
+    ? { kind: 'folder', path: folderName(flags.fromDir) }
+    : {
+        kind: 'bucket',
+        bucket: flags.fromBucket as string,
+        prefix: normalizePrefix(flags.fromPrefix ?? ''),
+      }
 }
+
+/** The flags that name the store, to put on a command the report prints. */
+const storeFlags = (flags: Flags): string =>
+  (['config', 'env', 'bucket', 'prefix', 'endpoint'] as const)
+    .map((name) => {
+      const value = flags[name]
+      return value === undefined ? '' : ` --${name} ${quoteFlag(value)}`
+    })
+    .join('')
+
+const UNNAMED =
+  'without --map nothing protects the names: an instance whose new name is now that of one moved before can be written into its document. Give --map, with the same path, in every run'
 
 async function storesOf({ flags, target }: Context): Promise<MapStores> {
   const { bucket, prefix, endpoint } = await target()
   return {
     source: describeSource(flags),
-    target: { bucket, prefix, ...(endpoint === undefined ? {} : { endpoint }) },
+    target: {
+      bucket,
+      prefix: normalizePrefix(prefix),
+      ...(endpoint === undefined ? {} : { endpoint }),
+    },
   }
 }
 
@@ -166,7 +200,7 @@ async function doImport(
     served: new Map(expected.map((one) => [one.folder, one.live])),
     ownValidate,
     leftOut: skipping.records,
-    words: wordingFor(only !== undefined),
+    words: wordingFor(only !== undefined, storeFlags(flags)),
   }
 
   const notes: string[] = []
@@ -176,6 +210,7 @@ async function doImport(
     }
   }
   notes.push(...skipping.notes)
+  if (only !== undefined && reserved === undefined) notes.push(UNNAMED)
   for (const name of ownValidate) {
     if (!selection.asks(name)) notes.push(notAsked('custom-validate', name))
   }
@@ -218,18 +253,14 @@ async function doImport(
   }
   const instances = [...run.unreadable, ...reports]
   // The map is written before the summary is made, so the report's exit code is the process's.
-  let mapFailed: boolean | 'csv' = false
+  let mapFailed = false
   if (reserved !== undefined) {
     try {
       notes.push(...(await writeMap(reserved, await storesOf(context), instances)))
-    } catch (error) {
+    } catch {
       // What was written is already written: the report must still reach the operator.
-      mapFailed = error instanceof CsvNotWritten ? 'csv' : true
-      io.stderr.write(
-        mapFailed === 'csv'
-          ? 'warning: the JSON map was written and the CSV was not\n'
-          : 'warning: the map files could not be written\n',
-      )
+      mapFailed = true
+      io.stderr.write(`warning: ${MAP_FAILED}\n`)
     }
   }
   const facts = {
@@ -250,7 +281,7 @@ async function doImport(
     totals: totalsOf(instances),
   } as const
   const judged = exitCodeOf(facts, failure, unread.length)
-  const late = checkFailed?.exitCode ?? (mapFailed === false ? EXIT.ok : EXIT.refused)
+  const late = checkFailed?.exitCode ?? (mapFailed ? EXIT.refused : EXIT.ok)
   const exitCode = judged === EXIT.ok ? late : judged
   const report: Report = {
     ...facts,
@@ -275,7 +306,7 @@ async function doImport(
       unread: unread.map(({ path, kind }) => ({
         path,
         kind,
-        do: unreadAction(path, names, planning.words),
+        do: unreadAction(path, names),
       })),
       mapFailed,
       idle: idle.filter((folder) => !skip.has(folder)),

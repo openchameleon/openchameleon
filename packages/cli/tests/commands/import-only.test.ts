@@ -308,7 +308,7 @@ describe('import --only: the map is added to', () => {
   it('reports a map that can no longer be added to, and leaves it as it is', async () => {
     const outcome = await whileWriting(() => h.write('map.json', 'mine'))
     expect(outcome.code).toBe(1)
-    expect(outcome.stdout).toContain('the map could not be written')
+    expect(outcome.stdout).toContain('the map may be partly written: run the same command again')
     expect(await file('map.json')).toBe('mine')
   })
 
@@ -523,5 +523,123 @@ describe('import --only: a new name the map already tells of', () => {
     await movedThenTaken(live('Other'))
     const outcome = await only('pay-wall', '--apply', '--map', 'map')
     expect(outcome.code, outcome.stdout).toBe(0)
+  })
+})
+
+describe('import --only: without --map', () => {
+  const note = 'without --map nothing protects the names'
+
+  it('says that the names are not protected and to use --map in every run', async () => {
+    const outcome = await only('checkout', '--json')
+    const notes = (outcome.json() as Json).notes.join()
+    expect(notes).toContain(note)
+    expect(notes).toContain('Give --map, with the same path, in every run')
+  })
+
+  it('says nothing of it with --map, or without --only', async () => {
+    expect((await only('checkout', '--map', 'map')).stdout).not.toContain(note)
+    expect((await imp()).stdout).not.toContain(note)
+  })
+})
+
+describe('import --only: an instance renamed in the old store after it moved', () => {
+  /** Rename the old folder `from`, as the old store would after it: the root index included. */
+  function rename(from: string, to: string): void {
+    for (const file of ['index.json', 'archive.json']) h.fake.remove(`old/${from}/${file}`)
+    const root = new TextDecoder().decode(h.fake.stored('old/index.json'))
+    h.fake.seed('old/index.json', new TextEncoder().encode(root.replace(`"${from}"`, `"${to}"`)))
+    seedOld(h, 'old/', to, live('Big Test'))
+  }
+
+  it('is blocked, and told to take its old name again, which works', async () => {
+    await h.cleanup()
+    h = await harness()
+    await defaults({ 'Pay Wall': { title: '' }, 'pay wall': { title: '' } })
+    seedOld(h, 'old/', 'Pay Wall', live('Big Test'))
+    await only('Pay Wall', '--apply', '--map', 'map')
+    rename('Pay Wall', 'pay wall')
+    const blocked = await only('pay wall', '--apply', '--map', 'map')
+    expect(blocked.code, blocked.stdout).toBe(1)
+    expect(blocked.stdout).toContain('NAME_IN_MAP')
+    expect(blocked.stdout).toContain('give it its old name again and run again')
+    expect(blocked.stdout).toContain('keep it on the old library')
+
+    rename('pay wall', 'Pay Wall')
+    const restored = await only('Pay Wall', '--apply', '--map', 'map')
+    expect(restored.code, restored.stdout).toBe(0)
+  })
+})
+
+describe('import --only: one folder or prefix, however it is written', () => {
+  it('takes a prefix with and without its slash as one, for the old store and the target', async () => {
+    const run = (from: string, prefix: string, name: string) =>
+      h.run(
+        'import',
+        ...['--from-bucket', FAKE_BUCKET, '--from-prefix', from, ...to(prefix)],
+        ...['--defaults', 'defaults.json', '--only', name, '--map', 'map'],
+      )
+    await run('old', 'staging', 'checkout')
+    const outcome = await run('old/', 'staging/', 'search')
+    expect(outcome.code, outcome.stderr).toBe(0)
+    const map = await mapFile()
+    expect(map.source).toMatchObject({ prefix: 'old/' })
+    expect(map.target).toMatchObject({ prefix: 'staging/' })
+  })
+
+  it('takes ./copy and copy/ as one folder', async () => {
+    for (const [name, spec] of Object.entries(STORE)) {
+      await writeOldDir(join(h.dir, 'copy'), name, spec)
+    }
+    const run = (folder: string, name: string) =>
+      h.run(
+        'import',
+        ...['--from-dir', folder, ...to('new/'), '--defaults', 'defaults.json'],
+        ...['--only', name, '--map', 'map'],
+      )
+    await run('./copy', 'checkout')
+    const outcome = await run('copy/', 'search')
+    expect(outcome.code, outcome.stderr).toBe(0)
+    expect((await mapFile()).source).toEqual({ kind: 'folder', path: 'copy' })
+  })
+})
+
+describe('import --only: an old store repaired in a copy', () => {
+  const fromDir = (folder: string, name: string, ...extra: string[]) =>
+    h.run(
+      'import',
+      ...['--from-dir', folder, ...to('new/'), '--defaults', 'defaults.json'],
+      ...['--only', name, '--map', 'map', ...extra],
+    )
+
+  beforeEach(async () => {
+    for (const folder of ['copy', 'other']) {
+      for (const [name, spec] of Object.entries(STORE)) {
+        await writeOldDir(join(h.dir, folder), name, spec)
+      }
+    }
+  })
+
+  it('adds to the map made from the bucket, which keeps its source', async () => {
+    await only('checkout', '--apply', '--map', 'map')
+    const { source } = await mapFile()
+    const outcome = await fromDir('copy', 'search', '--apply')
+    expect(outcome.code, outcome.stdout + outcome.stderr).toBe(0)
+    expect((await mapFile()).source).toEqual(source)
+    expect(await statuses()).toEqual(['checkout:created', 'search:created'])
+    expect((await only('Pay Wall', '--map', 'map')).code).toBe(0)
+  })
+
+  it('refuses another folder for a map made from a folder', async () => {
+    await fromDir('copy', 'checkout')
+    const outcome = await fromDir('other', 'search')
+    expect(outcome.code).toBe(64)
+    expect(outcome.stderr).toContain('it was made from another old store')
+  })
+
+  it('refuses the bucket for a map made from a folder', async () => {
+    await fromDir('copy', 'checkout')
+    const outcome = await only('search', '--map', 'map')
+    expect(outcome.code).toBe(64)
+    expect(outcome.stderr).toContain('it was made from another old store')
   })
 })

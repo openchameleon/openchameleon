@@ -169,6 +169,12 @@ async function served(name: Name): Promise<string[]> {
   }
 }
 
+/** The old library's owner changes the split of the running experiment. */
+function changeSplit(name: Name): void {
+  const index = new TextDecoder().decode(h.fake.stored(`${name}/index.json`))
+  h.fake.seed(`${name}/index.json`, new TextEncoder().encode(index.replace('[50,50]', '[70,30]')))
+}
+
 /** The old library's owner starts another experiment in place of the running one. */
 function changeOld(name: Name): void {
   const experiment = (title: string, splits: number[], more: object) => ({
@@ -239,7 +245,7 @@ describe('the guide: moving one instance at a time', () => {
     // The first document is in the way, and the report does not send the operator elsewhere.
     const stopped = await run(forInstance(steps[2] as string[], 'paywall'), 1)
     expect(stopped).not.toMatch(/new (empty )?prefix/i)
-    await run(commands(text, 'Going back for one instance')[0] as string[])
+    await run(commands(text, 'To move it again')[0] as string[])
     h.fake.remove('live/paywall.json')
 
     const checkout = h.fake.stored('live/checkout.json')
@@ -249,21 +255,66 @@ describe('the guide: moving one instance at a time', () => {
     expect(await mapped()).toEqual(['checkout:alreadyImported', 'paywall:alreadyImported'])
   })
 
+  it('is refused after an edited split, as the page says of step 5', async () => {
+    await run(init)
+    await follow('checkout')
+    changeSplit('checkout')
+    const again = await run(forInstance(steps[2] as string[], 'checkout'), 1)
+    expect(again).toContain('EXPERIMENT_EXISTS')
+    expect(subsection(text, 'The steps for one instance')).toContain('EXPERIMENT_EXISTS')
+    expect(subsection(text, 'The steps for one instance')).toContain('To move it again')
+  })
+
   it('lists with its script every instance that has not moved', async () => {
     await run(init)
     await follow('checkout')
-    // Only tried: it is in the map and has not moved.
+    await follow('paywall')
+    // Gone back: the map still says `created`, and its document is deleted.
+    h.fake.remove('live/paywall.json')
+    expect(await notMoved(['checkout', 'paywall'])).toEqual(['paywall', 'search'])
+  })
+
+  it('lists an instance the application no longer serves from the new store', async () => {
+    await run(init)
+    await follow('checkout')
+    await follow('paywall')
+    expect(await notMoved(['checkout'])).toEqual(['paywall', 'search'])
+  })
+
+  it('lists an instance that was only tried', async () => {
+    await run(init)
+    await follow('checkout')
     await run(steps[0] as string[])
-    const heading = 'When the old library can go'
-    const all = await h.run(...(commands(text, heading)[0] as string[]).slice(0, -2))
-    await h.write('every-instance.json', all.stdout)
-    const script = blocks(subsection(text, heading), 'sh')[1] as string
-    const program = /--slurpfile map migration\.json '([\s\S]*?)' every-instance\.json/.exec(script)
-    const { stdout } = await promisify(execFile)(
-      'jq',
-      ['-r', '--slurpfile', 'map', 'migration.json', program?.[1] as string, 'every-instance.json'],
-      { cwd: h.dir },
-    )
-    expect(stdout.trim().split('\n').sort()).toEqual(['paywall', 'search'])
+    expect(await notMoved(['checkout', 'paywall'])).toEqual(['paywall', 'search'])
   })
 })
+
+/** The script of "When the old library can go", with `app` for the list in the application. */
+async function notMoved(app: readonly string[]): Promise<string[]> {
+  const [dry, list] = commands(text, 'When the old library can go') as [string[], string[]]
+  // The page redirects each command to a file.
+  const saved = async (words: string[], file: string) => {
+    const outcome = await h.run(...words.slice(0, words.indexOf('>')))
+    await h.write(file, outcome.stdout)
+  }
+  await saved(dry, 'every-instance.json')
+  await saved(list, 'new-store.json')
+  const script = blocks(subsection(text, 'When the old library can go'), 'sh').at(-1) as string
+  const program = /'([\s\S]*)' every-instance\.json/.exec(
+    script.split('--argjson app')[1] as string,
+  )
+  const filter = (program?.[1] as string).split("' '").at(-1) as string
+  const { stdout } = await promisify(execFile)(
+    'jq',
+    [
+      '-r',
+      ...['--slurpfile', 'map', 'migration.json'],
+      ...['--slurpfile', 'new', 'new-store.json'],
+      ...['--argjson', 'app', JSON.stringify(app)],
+      filter,
+      'every-instance.json',
+    ],
+    { cwd: h.dir },
+  )
+  return stdout.trim().split('\n').sort()
+}

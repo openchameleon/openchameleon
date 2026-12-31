@@ -10,8 +10,7 @@ import { wordingFor } from '@/import/wording.js'
 import { FAKE_BUCKET, harness, type Harness } from '../helpers/harness.js'
 import { T, seedOld, type OldExperimentSpec } from '../helpers/old-bucket.js'
 
-const AWAY =
-  /new (empty )?prefix|another prefix|users (will )?get the default|imports the rest|--from-dir(?! and a new --map name)/i
+const AWAY = /new (empty )?prefix|another prefix|users (will )?get the default|imports the rest/i
 
 /** Every reason code the import's own source holds. */
 async function codes(): Promise<string[]> {
@@ -29,6 +28,8 @@ async function codes(): Promise<string[]> {
   return [...found]
 }
 
+const SERVED = 'if your application already serves this instance from the new store, do nothing'
+
 const facts = (shared: boolean | undefined, oneAtATime: boolean): OfferFacts => ({
   names: { folders: new Set(['a']), instances: [], paths: new Map(), unchecked: [] },
   served: new Map([['a', 'Main-1']]),
@@ -36,6 +37,7 @@ const facts = (shared: boolean | undefined, oneAtATime: boolean): OfferFacts => 
     shared === undefined
       ? new Map()
       : new Map([['a', { instance: 'a', experiment: 'mine', shared }]]),
+  documents: new Map([['a', { name: 'a', shared: false }]]),
   words: wordingFor(oneAtATime),
 })
 
@@ -45,7 +47,7 @@ function advice(code: string, shared: boolean | undefined, oneAtATime: boolean):
     actionOf(code, 'a', known),
     leftOutAction(code, 'a', undefined, known),
     leftOutAction(code, 'a', { key: 'Old-2', inArchive: false }, known),
-    unreadAction('a', known.names, known.words),
+    unreadAction('a', known.names),
     skipOffer(known, 'a'),
   ]
 }
@@ -63,6 +65,34 @@ describe('import --only: the advice for every reason', () => {
         for (const line of advice(code, shared, true)) expect(line, code).not.toMatch(AWAY)
       }
     }
+  })
+
+  it('starts every line about an instance by leaving a moved one alone', async () => {
+    for (const code of await codes()) {
+      for (const shared of [undefined, false, true]) {
+        const known = facts(shared, true)
+        for (const line of [
+          actionOf(code, 'a', known),
+          leftOutAction(code, 'a', undefined, known),
+        ]) {
+          expect(line.startsWith(SERVED), `${code}: ${line}`).toBe(true)
+        }
+        expect(actionOf(code, 'a', facts(shared, false))).not.toContain(SERVED)
+      }
+    }
+  })
+
+  it('offers a delete only of what cannot be another’s, and says all that goes with it', () => {
+    const line = actionOf('NO_ROOM', 'a', facts(undefined, true))
+    expect(line).toContain('look at it (openchameleon show a) and keep a copy')
+    expect(line).toContain(
+      'every experiment in that document goes, those created in the new store too',
+    )
+    const renamed = {
+      ...facts(undefined, true),
+      documents: new Map([['a', { name: 'a-2', shared: true }]]),
+    }
+    expect(actionOf('NO_ROOM', 'a', renamed)).not.toContain('delete its document')
   })
 
   it('would be caught: a full import is told of a new prefix', async () => {
@@ -116,6 +146,43 @@ describe('import --only: what a report says', () => {
       expect(outcome.stdout).toContain(code)
       expect(outcome.stdout).not.toMatch(AWAY)
     }
+  })
+
+  it('says to do nothing to a moved instance before anything it advises', async () => {
+    seed(experiment('Main'))
+    await run('--apply')
+    seed(experiment('Next'))
+    const { summary } = (await run('--json')).json() as { summary: { blocked: { do: string }[] } }
+    expect(summary.blocked).not.toHaveLength(0)
+    for (const one of summary.blocked) expect(one.do.startsWith(SERVED), one.do).toBe(true)
+    expect(summary.blocked.map((one) => one.do).join()).toContain(
+      `openchameleon deactivate shop main --bucket '${FAKE_BUCKET}' --prefix 'new/'`,
+    )
+  })
+
+  it('puts the flags of the target on the command that shows a document', async () => {
+    seed(experiment('Main'))
+    await run('--apply')
+    seed(experiment('Main', [70, 30]))
+    await h.config({ production: { bucket: FAKE_BUCKET, prefix: 'new/' } })
+    const outcome = await h.run(
+      'import',
+      ...['--from-bucket', FAKE_BUCKET, '--env', 'production'],
+      ...['--defaults', 'defaults.json', '--only', 'shop'],
+    )
+    expect(outcome.stdout).toContain("openchameleon show shop --env 'production')")
+    expect(outcome.stdout).toContain('reason: the target already has')
+    expect(outcome.stdout).toContain('. If your application already serves this instance')
+  })
+
+  it('offers no delete of an experiment that may be correct', async () => {
+    seed(experiment('Main'))
+    await run('--apply')
+    // Created at another time: not made from this old record.
+    seed({ ...experiment('Main'), createdAt: T.activatedAgain })
+    const outcome = await run()
+    expect(outcome.stdout).toContain('so it may be correct')
+    expect(outcome.stdout).not.toContain('delete its document')
   })
 
   it('says a live experiment left out stays on the old library', async () => {

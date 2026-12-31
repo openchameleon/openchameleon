@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, type rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CsvNotWritten, reserveMap, writeMap } from '@/import/map.js'
+import { reserveMap, writeMap } from '@/import/map.js'
 
 const full = vi.hoisted(() => ({ csv: false }))
 vi.mock('node:fs/promises', async (original) => {
@@ -32,11 +32,11 @@ afterEach(async () => {
 })
 
 describe('import: a map added to, half written', () => {
-  it('says the JSON file was written and the CSV was not, and removes neither', async () => {
+  it('fails when the CSV cannot be replaced, and removes neither file', async () => {
     await writeMap(await reserveMap(dir, 'map'), stores, [])
     const paths = await reserveMap(dir, 'map', stores)
     full.csv = true
-    await expect(writeMap(paths, stores, [])).rejects.toBeInstanceOf(CsvNotWritten)
+    await expect(writeMap(paths, stores, [])).rejects.toThrow('no room')
     expect(await readFile(paths.json, 'utf8')).toContain('"target"')
     expect(await readFile(paths.csv, 'utf8')).toContain('old_instance')
   })

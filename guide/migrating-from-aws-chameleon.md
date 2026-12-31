@@ -542,8 +542,10 @@ your own code against the new store (step 3 there).
 
 5. **Just before the switch**, run step 3 again. It must exit 0 and say
    `to be written: 0 experiments in 0 instances`: anything else is an edit made to the old store after step 4, which
-   would move users at the switch. Undo it, or run step 4 again. Then compare the two stores, as on the day: the
-   `activeExperiment` in the old `paywall/index.json` is the one live here, under its new name.
+   would move users at the switch. Undo it. Running step 4 again does not take an edit to what is already imported (a
+   split, a payload): it is refused with `EXPERIMENT_EXISTS`. To keep the edit, follow
+   [To move it again](#to-move-it-again). Then compare the two stores, as on the day: the `activeExperiment` in the old
+   `paywall/index.json` is the one live here, under its new name.
 
 ```sh
 npx openchameleon list --env production --prefix live/
@@ -555,8 +557,10 @@ npx openchameleon list --env production --prefix live/
    [step 5 of the day](#the-day), that exposures arrive for this instance, and that each arm's share looks as it did.
 8. Unfreeze the instance in the new store. **This is its point of no return.**
 
-Give `--from-bucket`, `--from-prefix` and the store the documents go to the same way every time: the map records them
-and is refused, with nothing written, when they differ. A later run of an instance replaces what the map says of each
+Give the same old store and the same target every time: the map records them and is refused, with nothing written,
+when they differ. To repair old data, copy the old bucket to a folder (on a disk that keeps upper and lower case), edit
+the copy and run with `--from-dir` and the same `--map migration`: a folder may add to a map made from a bucket, and
+the map keeps the bucket as its source. A later run of an instance replaces what the map says of each
 experiment it imports. An experiment the map says was imported and a run does not import stays in the map, and the
 report names it: `kept in the map from an earlier import: ...`.
 
@@ -574,9 +578,15 @@ text ids are in the arms they had. Nothing carries a change from the new store b
 anybody changed, as in [the table under rolling back](#rolling-back). The other instances stay where they are, and the
 map keeps the entry.
 
-To move it again later, run the steps again. If the instance changed in the old store meanwhile, the run stops or
-reports `exists`, because its document from the first move is in the way. **Keep the prefix: the moved instances are
-served from it.** Delete that one document, in this order:
+An instance that was renamed in the old store after it moved is blocked (`NAME_IN_MAP`): give it its old name again,
+or keep it on the old library.
+
+### To move it again
+
+Run the steps again. If the instance changed in the old store meanwhile, the run stops or reports `exists`, because its
+document from the first move is in the way. **While your application serves the instance from the new store, do
+nothing: the new store is right.** Otherwise, **keep the prefix: the moved instances are served from it**, and delete
+that one document, in this order:
 
 1. Wait until every server runs the release that no longer lists the instance, so none serves it from the new store.
 2. Look at what is there, and check in `migration.json` that no other instance has the same `newName`:
@@ -586,22 +596,34 @@ npx openchameleon show paywall --env production --prefix live/
 ```
 
 3. Keep a copy of `live/paywall.json` (the new name, if it has one), then delete that one file
-   ([how](#14-runbooks-and-scripts)). Its history in the new store goes with it.
+   ([how](#14-runbooks-and-scripts)). **Every experiment in it goes**, those created in the new store too, with its
+   history.
 4. Run the steps again.
 
 ### When the old library can go
 
-An instance has moved only when the map says `created` or `alreadyImported` for it. One that is `ready` (only tried),
-blocked, or not in the map has not. A dry run without `--only` lists every instance of the old store; it writes nothing,
-and it may exit 1 for the instances it has no default for. This lists the ones that have not moved:
+An instance has moved only when all three say so: the map says `created` or `alreadyImported`, the new store lists its
+document, and the list in your application names it. One that is `ready` (only tried), blocked, not in the map, or gone
+back has not. A dry run without `--only` lists every instance of the old store; it writes nothing, and it may exit 1
+for the instances it has no default for. This lists the ones that have not moved:
 
 ```sh
 npx openchameleon import --from-bucket old-experiments --env production --prefix live/ --json > every-instance.json
 ```
 
 ```sh
-jq -r --slurpfile map migration.json '
-  [$map[0].instances[] | select(.status == "created" or .status == "alreadyImported") | .oldName] as $moved
+npx openchameleon list --env production --prefix live/ --json > new-store.json
+```
+
+Put the names of `moved` in `app`:
+
+```sh
+jq -r --slurpfile map migration.json --slurpfile new new-store.json --argjson app '["paywall","checkout"]' '
+  [$new[0].instances[].name] as $stored
+  | [$map[0].instances[]
+     | select(.status == "created" or .status == "alreadyImported")
+     | select(.newName as $name | $stored | index($name))
+     | .oldName | select(. as $name | $app | index($name))] as $moved
   | .instances[].oldName | select(. as $name | $moved | index($name) | not)' every-instance.json
 ```
 
