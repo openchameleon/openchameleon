@@ -55,8 +55,9 @@ code; the tests named there hold them):
   prototype. A document that breaks a rule is refused and never served. A way for stored bytes to crash the process,
   exhaust memory beyond the cap, run code or change what other documents serve is a vulnerability.
 - **Ids and payloads are never logged.** Log lines, `error` events and alert events carry names, codes and counts, not
-  the id of a user, not a payload and not a locale. The one event that carries an id is the exposure event, by design: it
-  goes to your `onExposure` function and nowhere else, and it never carries a payload or a locale. A path that writes an id
+  the id of a user, not a payload, not a locale and not a note. The one event that carries an id is the exposure event, by
+  design: it goes to your `onExposure` function, or back to your code from `peekVariation`, and nowhere else, and it never
+  carries a payload or a locale. A path that writes an id
   or a payload to a log line, an error message or an event argument that is not meant to carry it is a vulnerability.
 - **An adapter owns its prefix.** The library hands an adapter keys relative to its root, and the library never learns the
   prefix, so no log line or event carries one. A path that escapes an adapter's root through a key the library
