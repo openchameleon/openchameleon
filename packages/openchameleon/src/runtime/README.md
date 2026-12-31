@@ -544,9 +544,10 @@ what each call may do; this class only moves documents between the store and tho
 ```
 
 A write knows one thing more: which version it replaced. When that is the version held, the write is the newer one, whatever overlapped, and nothing is asked. (A write that created the document replaced none, which says nothing: it may have been deleted again.) The one
-order this gets wrong, until the next refresh, is somebody copying the replaced file back, byte for byte, while the write is under way.
+order this gets wrong, until the next refresh, is the replaced bytes coming back while the write is under way: somebody copies the old file back, or the write only added a draft that another
+process archives and deletes at once.
 
-So an older document never replaces a newer one. What can be behind is a change of another process that landed after this server last asked: it is served from
+Otherwise an older document never replaces a newer one. What can be behind is a change of another process that landed after this server last asked: it is served from
 the next refresh. When a write's document cannot be installed in memory the call still resolves, since the write has landed, and the next refresh installs it. The static handle keeps the document
 it last read or wrote, and drops the late answer of a write that a later one has followed.
 

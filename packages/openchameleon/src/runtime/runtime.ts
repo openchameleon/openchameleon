@@ -923,8 +923,8 @@ export class Runtime implements Chameleon {
   /**
    * Serve a document this process just wrote without waiting for a refresh. When the store was read
    * while the write was under way, it cannot be told which of the two is newer, so the store is asked
-   * again. It never rejects the call whose write has landed: if the copy cannot be installed the next
-   * refresh serves the document.
+   * again, unless what is held is the very document the write replaced. It never rejects the call
+   * whose write has landed: if the copy cannot be installed the next refresh serves the document.
    */
   async #remember(name: string, copy: StoredCopy, wrote: Wrote): Promise<void> {
     try {
