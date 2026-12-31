@@ -19,7 +19,7 @@ Where it sits: `src/core` (pure documents, history, shape check, overlay merge) 
 src/runtime/
 ├── runtime.ts     Runtime: start and startInBackground, refresh loop, waitUntilReady, on/off, getInstance, manage, getAllInstances, getActiveInstances, status, close
 ├── events.ts      the typed listeners behind on/off: order, late ready, held errors, failing listeners
-├── serve.ts       getVariation's request path: id, assignment, locale, force; the one point that records an exposure
+├── serve.ts       the request path of getVariation and peekVariation: id, assignment, locale, force; the one point an exposure comes from
 ├── exposure.ts    the onExposure sink: builds the event, calls the function, contains every failure
 ├── snapshot.ts    the snapshot types, and compileInstance: payload checks, locale merging and the prepared arms
 ├── documents.ts   readDocument and loadDocument: one adapter read mapped to found (ok) / unchanged / gone / refused / failed
@@ -538,7 +538,7 @@ does not resolve.
    ├─ placeId(seed, id): the id rule and the bucket, once
    │     invalid ─► log INVALID_ID ─► default, nulls
    │     assigned to the first arm whose end is above the bucket ─► the one place an assignment is made
-   │                           ─► the arm's prepared result for the locale ─► exposure ─► return it
+   │                           ─► the arm's prepared result for the locale ─► context.expose ─► return it
    ▼
  pick by locale: canonical request tag exact ─► language alone ─► the arm's base
 ```
@@ -630,6 +630,9 @@ case: canonicalizing the requested tag costs more than the rest of the call (lik
 `onExposure` is the function a team passes to `create`. **Called when a user is put in a variation and
 shown it. Send it to your analytics.** The library sends nothing anywhere itself.
 
+An id put in an arm records one exposure, unless the code asked to look first; then the exposure is
+recorded by the function, or sent from the data, that came with the answer.
+
 ```
  getVariation(id, options)
    ├─ force given ───────────────────────────────────────► forced view         no exposure
@@ -643,6 +646,31 @@ shown it. Send it to your analytics.** The library sends nothing anywhere itself
         ▼
       return the result            (the library never awaits onExposure and keeps no queue)
 ```
+
+### Look now, record later
+
+`peekVariation(id, options)` is the same `serve`, called with a context whose `expose` holds the facts of the
+assignment instead of recording them. So the view, the log lines and `FORCE_UNRESOLVED` cannot differ from
+`getVariation`'s, and `getVariation` pays nothing for it.
+
+```
+Figure: one request path, two endings (expected)
+
+ getVariation(id)  ─► serve ─► serveAssigned ─► context.expose = record now ─► onExposure
+ peekVariation(id) ─► serve ─► serveAssigned ─► context.expose = hold ─► build the event, freeze it
+                                                        └─► { view, exposure, record }
+                                                 later: record() ─► onExposure(copy, stamped now)
+```
+
+- `exposure` is built at the peek, with the time of the peek, and is there also without an `onExposure`. It is
+  frozen, plain JSON data, and `null` for the default, a forced view and an invalid id.
+- `record()` hands `onExposure` a fresh copy of it, stamped with the time of the recording. So it records the
+  experiment, arm, revision and `configVersion` of the peek, whatever happened to the experiment since. It works
+  once for each peek, does nothing without an exposure or an `onExposure`, and never throws.
+- The result object is new for each call and frozen.
+- A clock that cannot make a timestamp at the peek gives `exposure: null` and an `ON_EXPOSURE_FAILED` line; the
+  view is unaffected.
+- A user who is peeked and never recorded, by this or any other call, is not in the result, and recording must not depend on the arm.
 
 The event has eleven fields and nothing else (never the payload, the locale or anything about the user):
 
@@ -680,7 +708,8 @@ instance per minute, shared with the `error` event) and both run in a microtask 
 string one (cut at 64 characters), never its message (which can hold the event). The name is the thrown
 value's type when it has no string `name`. Nothing reaches the caller of `getVariation`.
 
-**Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm,
+**Repeats, and no retry.** `onExposure` is called once for each `getVariation` that puts an id in an arm, and
+once for each `record()` of a peek that did,
 so a user gives one call per request; every repeat of one exposure has the same `exposureKey`. A call
 that fails is logged and not made again. The library does not
 de-duplicate, so its memory never grows with the number of users; the usage guide's recipe
@@ -731,7 +760,7 @@ The level of each code is in `LOG_LEVELS` (`types.ts`). Every line is `logger.<l
 | `INSTANCE_REMOVED`       | warn  | a held document is gone and others remain                         | `instance`                                                                                                                                                                        |
 | `INSTANCE_NOT_FOUND`     | info  | `getInstance` of a name with no document, once per name           | `instance`                                                                                                                                                                        |
 | `INVALID_PAYLOAD`        | error | a stored payload or a merged locale fails the check               | `instance`, `experiment`, `variation`                                                                                                                                             |
-| `INVALID_ID`             | warn  | `getVariation` got an id it cannot bucket                         | `instance`, `idType`                                                                                                                                                              |
+| `INVALID_ID`             | warn  | `getVariation` or `peekVariation` got an id it cannot bucket      | `instance`, `idType`                                                                                                                                                              |
 | `ON_EXPOSURE_FAILED`     | error | `onExposure` threw or rejected                                    | `instance`, `errorName`, `errorCode` when it has one (never the error's message)                                                                                                  |
 | `LISTENER_FAILED`        | error | a listener of an event threw or rejected                          | `event`, `errorName`, and for `error` `forCode`                                                                                                                                   |
 | `NOT_READY`              | warn  | a default served before ready (`createInBackground`)              | none                                                                                                                                                                              |
@@ -805,8 +834,8 @@ the tests use; the public `OpenChameleon` calls pass neither and gets the real c
 | a write or a read                              | the experiment, the `continueFrom` experiment or the instance's document is missing                                                                     | `NotFoundError` `NOT_FOUND`                                                                                                                                                                                                            |
 | a write or a read                              | the store fails, the adapter throws, or the stored document is invalid or of another format                                                             | `StorageError` `STORAGE_FAILED` (a throw is the `cause`)                                                                                                                                                                               |
 | `getAllArchivedExperiments`, `readExperiments` | the same read failures as a write                                                                                                                       | a rejected promise with `STORAGE_FAILED` or `DOCUMENT_TOO_LARGE`                                                                                                                                                                       |
-| `getVariation`                                 | a `force` that names no servable experiment or variation, or is not well formed                                                                         | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
-| `getVariation`                                 | a bad id, a bad locale, no live experiment                                                                                                              | nothing thrown: the default, and `INVALID_ID` for a bad id                                                                                                                                                                             |
+| `getVariation`, `peekVariation`                | a `force` that names no servable experiment or variation, or is not well formed                                                                         | `ValidationError` `FORCE_UNRESOLVED`                                                                                                                                                                                                   |
+| `getVariation`, `peekVariation`                | a bad id, a bad locale, no live experiment                                                                                                              | nothing thrown: the default, and `INVALID_ID` for a bad id                                                                                                                                                                             |
 
 ## Worked examples
 

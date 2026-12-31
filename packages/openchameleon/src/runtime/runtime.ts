@@ -12,15 +12,15 @@ import { instanceNameFromKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock, Random, TimerHandle } from './clock.js'
 import { Events } from './events.js'
-import { exposureSink } from './exposure.js'
+import { exposures } from './exposure.js'
 import { Management } from './management.js'
 import type { ManagementContext, StoredCopy } from './management.js'
-import type { Expose } from './exposure.js'
+import type { Exposures } from './exposure.js'
 import { entryOf, loadDocument, forEachLimit, UNREACHABLE_MESSAGE } from './documents.js'
 import type { Loaded, StoreFailure } from './documents.js'
 import { Reporter } from './reporter.js'
 import type { Line } from './reporter.js'
-import { serve } from './serve.js'
+import { peek, serve } from './serve.js'
 import type { ServeContext } from './serve.js'
 import { compileInstance } from './snapshot.js'
 import type {
@@ -41,6 +41,7 @@ import type {
   InstanceOptions,
   Logger,
   ManagementHandle,
+  PeekedVariation,
   ReadyInfo,
   RuntimeStatus,
   Variation,
@@ -152,6 +153,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   readonly check: PayloadCheck
   readonly #read: (name: string) => InstanceView
   readonly #context: ServeContext
+  readonly #holdExposure: Exposures['hold']
 
   constructor(
     name: string,
@@ -159,7 +161,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
     check: PayloadCheck,
     read: (name: string) => InstanceView,
     report: (line: Line) => void,
-    expose: Expose | undefined,
+    exposure: Exposures,
     management: ManagementContext,
     beforeReady?: () => void,
   ) {
@@ -171,13 +173,19 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
       name,
       default: defaultValue as JsonValue,
       report,
-      ...(expose === undefined ? {} : { expose }),
+      ...(exposure.expose === undefined ? {} : { expose: exposure.expose }),
       ...(beforeReady === undefined ? {} : { beforeReady }),
     }
+    this.#holdExposure = exposure.hold
   }
 
   getVariation(id: string | number, options?: GetVariationOptions): Variation<T> {
     return serve(this.#context, this.view(), id, options) as unknown as Variation<T>
+  }
+
+  peekVariation(id: string | number, options?: GetVariationOptions): PeekedVariation<T> {
+    const peeked = peek(this.#context, this.#holdExposure, this.view(), id, options)
+    return peeked as unknown as PeekedVariation<T>
   }
 
   /** What the request path reads: the instance's current, immutable view. */
@@ -361,7 +369,7 @@ export class Runtime implements Chameleon {
   readonly #limits: DocumentLimits
   readonly #instances = new Map<string, RuntimeInstance<unknown>>()
   readonly #staleness: Staleness
-  readonly #exposure: Expose | undefined
+  readonly #exposures: Exposures
   readonly #events: Events
   readonly #waiters = new Set<Waiter>()
   /** Pending while somebody waits for `ready`; the one timer of a background load that holds the process. */
@@ -404,14 +412,11 @@ export class Runtime implements Chameleon {
     this.#beforeReady = inBackground ? () => this.#sayNotReady() : undefined
     this.#staleness = new Staleness(this.#clock.now())
     const { onExposure } = options
-    this.#exposure =
-      typeof onExposure === 'function'
-        ? exposureSink({
-            onExposure,
-            clock: this.#clock,
-            reportDeferred: (line) => this.#reporter.emitDeferred(line),
-          })
-        : undefined
+    this.#exposures = exposures({
+      ...(typeof onExposure === 'function' ? { onExposure } : {}),
+      clock: this.#clock,
+      reportDeferred: (line) => this.#reporter.emitDeferred(line),
+    })
   }
 
   /** Load everything and start the refresh loop; reject with a `StartupError` if the store fails. */
@@ -976,7 +981,7 @@ export class Runtime implements Chameleon {
       check,
       (n) => this.#viewOf(n),
       (line) => this.#reporter.emitDeferred(line),
-      this.#exposure,
+      this.#exposures,
       this.#managementContext(name, check),
       this.#beforeReady,
     )

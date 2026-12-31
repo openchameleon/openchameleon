@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "entry": "openchameleon Instance.peekVariation",
+    "reason": "A new call: the answer of getVariation with the exposure held back until the caller records it."
+  },
+  {
+    "entry": "openchameleon PeekedVariation*",
+    "reason": "The new type that peekVariation returns."
+  }
+]
