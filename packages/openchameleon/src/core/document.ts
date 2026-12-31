@@ -287,7 +287,7 @@ function checkArm(raw: JsonValue | undefined, path: string): StoredArm {
 /** The notes, or `undefined` for none: an empty object is stored as no field. */
 function checkNotes(raw: JsonValue | undefined, path: string): Notes | undefined {
   if (raw === undefined) return undefined
-  const rule = `must be at most ${MAX_NOTES} notes, each a name with 1 to ${MAX_NOTE_LENGTH} characters of text and no control character but line breaks`
+  const rule = `must be at most ${MAX_NOTES} notes, each a name other than constructor or prototype with 1 to ${MAX_NOTE_LENGTH} characters of text and no control character but line breaks`
   if (!isObj(raw)) refuse('notes', path, rule)
   const entries = Object.entries(raw)
   if (entries.length === 0) return undefined

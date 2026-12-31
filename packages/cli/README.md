@@ -488,13 +488,13 @@ update 'paywall-2026' in 'paywall': done
 the notes given **replace all** of them, and `update --clear-notes` removes them. On `create` give them with `--note`
 or as `"notes": { "key": "text" }` in the experiment file, not both (exit 64). Neither adds a revision nor asks for a
 yes. The limits are the library's ([Notes on an experiment](../openchameleon/README.md#notes-on-an-experiment)): a
-refused note exits 1 with `INVALID_NAME`, and the message does not show it. `show` prints them under the experiment,
+refused note exits 1 with `INVALID_NAME` (`INVALID_PAYLOAD` for the keys `constructor`, `prototype` and `__proto__`), and
+the message does not show it. `show` prints them under the experiment,
 with unsafe characters as `?` and further lines indented; `show --json` and `list --json` have them as text.
 
-**Move every server and every tool to 0.4.0 before writing the first note.** A server or tool on 0.3.x reads an
-experiment that has notes, but any change it makes drops them. And once a change of notes is in an experiment's
-history, 0.3.x refuses the whole document: `create()` rejects with `INVALID_DOCUMENT`, and a running server keeps its
-last good copy and gets no newer change.
+**Before the first change of a note, be sure that you will not go back to 0.3.x: removing the notes does not undo it.
+Move every server and every tool to 0.4.0 first.**
+[What 0.3.x does with notes](../openchameleon/README.md#notes-on-an-experiment).
 
 ### activate, deactivate, archive, unarchive and delete
 

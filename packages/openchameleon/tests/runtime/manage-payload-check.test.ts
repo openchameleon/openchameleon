@@ -133,13 +133,16 @@ describe.each(KINDS)('a payload check on $label', ({ make }) => {
     expect((await stored(h.adapter))?.experiments).toHaveLength(1)
   })
 
-  it('checks only what is written, so a label change works beside a stored bad payload', async () => {
+  it('checks only what is written, so a label or notes change works beside a stored bad payload', async () => {
     const h = await startHarness()
     await create(h.runtime.manage<Payload>('paywall'), misshapen)
     const admin = await make(h, { default: DEFAULT })
     await expect(
       admin.updateExperiment({ name: 'paywall-2026' }, { label: 'renamed' }),
     ).resolves.toMatchObject({ label: 'renamed' })
+    await expect(
+      admin.updateExperiment({ name: 'paywall-2026' }, { notes: { goal: 'a' } }),
+    ).resolves.toMatchObject({ notes: { goal: 'a' } })
   })
 
   it('does not check on activate or swap, so a payload stored without a check can go live', async () => {

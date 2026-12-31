@@ -117,6 +117,14 @@ describe('--note on create and update', () => {
     expect(await stored(h, 'paywall', 'draft-one')).toEqual(before)
   })
 
+  it('an empty value is refused, and the notes stay as they were', async () => {
+    await h.run('update', 'paywall', 'draft-one', '--note', 'goal=a')
+    const out = await h.run('update', 'paywall', 'draft-one', '--note', 'goal=')
+    expect(out.code).toBe(1)
+    expect(out.stderr).toContain('INVALID_NAME')
+    expect(await notesOf('draft-one')).toEqual({ goal: 'a' })
+  })
+
   it('a refused note exits 1 and its text is not shown', async () => {
     const out = await h.run('update', 'paywall', 'draft-one', '--note', '__proto__=secretvalue')
     expect(out.code).toBe(1)

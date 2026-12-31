@@ -541,18 +541,22 @@ experiments[0]?.notes?.owner // 'growth'
 - Give them to `createExperiment` (`spec.notes`) or `updateExperiment` (`changes.notes`). An update **replaces all of
   them**; `{}` removes them. An experiment with none has no `notes` field.
 - At most 20 notes. A key follows the name rule (1 to 64 of lowercase letters, digits, `_` and `-`, starting with a
-  letter or digit); `constructor` and `prototype` are refused, as [everywhere](#payload-keys-that-are-refused). A value is
-  1 to 1,000 characters (a JavaScript string's length) and may hold line breaks, but no other control character.
-  Anything else is `INVALID_NAME`, and nothing is written.
+  letter or digit). A value is 1 to 1,000 characters (a JavaScript string's length) and may hold line breaks, but no
+  other control character. Anything else is `INVALID_NAME`, except the keys `constructor`, `prototype` and `__proto__`,
+  which are `INVALID_PAYLOAD` as [everywhere](#payload-keys-that-are-refused). Nothing is written either way.
 - Changing them is allowed in every state, archived included. It adds no revision and moves nobody, and it records a
   `notes` entry in the history (creating with notes records only the `create`). The same notes in another order change
   nothing.
 - `continueFrom` copies the earlier experiment's seed and split and nothing else: not its label, and not its notes.
 
-**Move every server and every tool to 0.4.0 before writing the first note.** A server or tool on 0.3.x reads an
-experiment that has notes, but any change it makes drops them. And once a change of notes is in an experiment's
-history, 0.3.x refuses the whole document: `create()` rejects with `INVALID_DOCUMENT`, and a running server keeps its
-last good copy and gets no newer change.
+**Before the first change of a note, be sure that you will not go back to 0.3.x: removing the notes does not undo it.
+Move every server and every tool to 0.4.0 first.** A change of
+notes is written into the experiment's history, and 0.3.x refuses a document with such an entry, after
+`--clear-notes` too (measured with 0.3.1, which read it again only once that experiment was archived and deleted,
+losing its history and seed). `create()` then fails for the whole process, not for that instance alone; a server
+started with `createInBackground` serves defaults with `status().ready` false; and a running server keeps its last
+good copy and gets no newer change. So restarts and new machines are hit too. Notes given at creation add no entry,
+but any change made with 0.3.x drops the notes of every experiment in the document.
 
 ## The other `Chameleon` calls and `close`
 

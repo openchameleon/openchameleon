@@ -277,7 +277,8 @@ export interface ExperimentSpec extends ExperimentRef {
   readonly label?: string
   /**
    * Short texts such as a goal, an owner or a link: at most 20, each key a name like an
-   * experiment's, each value 1 to 1,000 characters, line breaks allowed. Never used when serving.
+   * experiment's (but not `constructor` or `prototype`, which are `INVALID_PAYLOAD`), each value 1 to
+   * 1,000 characters, line breaks allowed. Never used when serving.
    */
   readonly notes?: { readonly [key: string]: string }
   /** What the ids identify; `user` when absent. */

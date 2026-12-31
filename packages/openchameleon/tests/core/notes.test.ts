@@ -88,6 +88,20 @@ describe('the notes of an experiment: the document rules', () => {
     expect(read.ok && 'notes' in experiment(read.document)).toBe(false)
   })
 
+  it('writes the notes after the label, their keys in the order given', () => {
+    const document = createExperiment(
+      EMPTY_DOCUMENT,
+      { ...input('one', { zeta: 'z', alpha: 'a' }), label: 'L' },
+      { at },
+    )
+    expect(new TextDecoder().decode(serializeDocument(document))).toBe(
+      '{"formatVersion":2,"experiments":[{"name":"one","label":"L","notes":{"zeta":"z","alpha":"a"},' +
+        '"unit":"user","seed":7,"algorithmVersion":2,"splits":[5000,5000],' +
+        '"control":{"name":"control","data":{"n":1}},"variations":[{"name":"b","data":{"n":1}}],' +
+        `"history":[{"change":"create","at":"${at}","revision":1}]}]}`,
+    )
+  })
+
   it('writes the notes and reads them back, format version 2', () => {
     const notes = { goal: 'more sales', link: 'https://example.com/a?b=c' }
     const read = parseDocument(serializeDocument(made(notes)))
@@ -142,6 +156,13 @@ describe('the notes of an experiment: changing them', () => {
   it('an archived experiment takes new notes', () => {
     const archived = archiveExperiment(made(), 'one', { at })
     expect(changesOf(update(archived, { notes: { goal: 'a' } }))).toContain('notes')
+  })
+
+  it('a notes entry on an archived experiment leaves the time it was archived', () => {
+    const archived = archiveExperiment(made(), 'one', { at })
+    const later = '2026-03-02T10:00:00.000Z'
+    const after = updateExperiment(archived, 'one', { notes: { goal: 'a' } }, { at: later })
+    expect(viewOf(experiment(after))).toMatchObject({ archivedAt: at, updatedAt: later })
   })
 
   it('continueFrom copies no notes', () => {
