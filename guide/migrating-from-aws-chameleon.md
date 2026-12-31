@@ -1381,6 +1381,9 @@ key under the prefix. A server that needs a few of many instances can name them 
 | creating the bucket    | every server, at startup                                                                   | a separate setup role, once ([the quickstart](usage.md#1-create-the-bucket))                                    |
 | `s3:DeleteObject`      | not used                                                                                   | never granted: nothing in OpenChameleon deletes                                                                 |
 
+Before the day, [check with each role](../packages/s3/README.md#permissions) that a document that is not there answers 404 and not
+403: the import and the first start read documents that may not exist yet.
+
 After the unfreeze, remove `s3:CreateBucket` and the write permission from the roles that only served users; that
 is the point of the move. The S3 adapter's [permissions](../packages/s3/README.md#permissions) and `expectedBucketOwner`
 option are the reference.
