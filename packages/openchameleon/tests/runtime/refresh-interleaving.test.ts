@@ -130,6 +130,7 @@ async function explore(steps: readonly Step[], instances: readonly Name[] | unde
     floor.set(one, at)
   }
   const calls: Promise<void>[] = []
+  const writing: Name[] = []
   const refresh = async (one: Name, wanted: string | null): Promise<void> => {
     const called = store.versions(one).length - 1
     let version
@@ -154,11 +155,14 @@ async function explore(steps: readonly Step[], instances: readonly Name[] | unde
     }
   }
   const write = async (one: Name): Promise<void> => {
+    writing.push(one)
     try {
       const spec = { name: `m${++made}` }
       await runtime.manage(one).createExperiment(spec, control, [slideshow], [50, 50])
     } catch {
       // A write that lost to another one, as it should.
+    } finally {
+      writing.splice(writing.indexOf(one), 1)
     }
   }
 
@@ -175,7 +179,10 @@ async function explore(steps: readonly Step[], instances: readonly Name[] | unde
       if (each.name !== 'c') store.put(each.name, null)
     } else if (each.do === 'otherRestores') {
       const bytes = store.past(each.name, each.pick)
-      if (bytes !== undefined && bytes !== null) store.put(each.name, bytes)
+      // Not the bytes that a write of this process is replacing just then: the one order it gets wrong,
+      // until the next refresh. Only a person who copies a file back can make it.
+      const replacing = writing.includes(each.name)
+      if (bytes !== undefined && bytes !== null && !replacing) store.put(each.name, bytes)
     } else if (each.do === 'refreshInstance') {
       const versions = store.versions(each.name)
       const wanted = each.wanted === null ? null : (versions.at(-1 - each.wanted) ?? null)

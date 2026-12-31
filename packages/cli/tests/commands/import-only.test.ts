@@ -368,7 +368,9 @@ describe('import --only: the map is added to', () => {
     await h.write('map.json', text)
     const outcome = await only('checkout', '--apply', '--map', 'map')
     expect(outcome.code).toBe(64)
-    expect(outcome.stderr).toContain('it is not a map this command wrote')
+    expect(outcome.stderr).toContain(
+      'it is not a map that release 0.4.0 or later of this command wrote',
+    )
     expect(await file('map.json')).toBe(text)
   })
 
