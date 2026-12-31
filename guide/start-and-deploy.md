@@ -17,6 +17,8 @@
 - [A release or a restart](#a-release-or-a-restart)
 - [When a release stops](#when-a-release-stops)
 - [When the store is down](#when-the-store-is-down)
+- [When a server holds only some instances](#when-a-server-holds-only-some-instances)
+- [Upgrade from 0.3.x to 0.4.0, and go back](#upgrade-from-03x-to-040-and-go-back)
 - [Your event loop](#your-event-loop)
 - [Checklist](#checklist)
 
@@ -40,7 +42,8 @@ Figure: what one user got while a server started (measured: a web server, a stor
 | the same, but the platform needs an open port at once        | [`createInBackground()` and a health check](#when-the-port-must-be-open-early) | the health check answers 503: users go to the servers that are ready ([one exception](#a-release-or-a-restart)) |
 | the application up at once, experiments when they are there  | [`createInBackground()`](#when-your-application-must-not-wait)                 | an experiment that is not loaded gives the default, and nothing is recorded for it                              |
 
-"Loaded" means the same for both: everything the store lists was read and accepted. An empty store counts as loaded.
+"Loaded" means the same for both: everything the store lists was read and accepted. An empty store counts as loaded. With
+the `instances` option it is about [the instances asked for](#when-a-server-holds-only-some-instances) only.
 
 It does not mean checked against your code. A payload that does not match the `default` you give `getInstance` is found at that
 call, or when a later refresh brings it: the log says `INVALID_PAYLOAD`, and that experiment's users get the default ([watch it run](usage.md#9-watch-it-run)).
@@ -139,7 +142,7 @@ app.listen(3000)
 `ready` turns true once, when everything the store lists has been loaded. From then on it stays true, so a broken file or an outage
 later never takes your running servers out. While it is false, the server tries again at each refresh (every 30 seconds by default).
 
-`ready` is about the whole store. If a page must not open without one particular experiment, look for it by name
+`ready` is about the whole store (or what [`instances` names](#when-a-server-holds-only-some-instances)). If a page must not open without one particular experiment, look for it by name
 ([an example](usage.md#9-watch-it-run)).
 
 ## When your application must not wait
@@ -313,6 +316,69 @@ Do not delete a broken file only to get the release through: running servers wou
 
 The last row is the one to watch: an empty store looks like a new project. Alert on `STORE_EMPTY` in production.
 
+## When a server holds only some instances
+
+With [`instances`](../packages/openchameleon/README.md#hold-only-some-instances), `create()`, `ready` and everything above
+speak about the named instances, and the store is never listed.
+
+| You pass               | Ready when                                  | What it tells you about the store                                               |
+| ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------- |
+| `['checkout', 'gone']` | every named one that has a document is read | it could be read. A name with no document logs `INSTANCE_NOT_FOUND`             |
+| only names not there   | the store has answered                      | `STORE_EMPTY`: typos, or the wrong bucket, prefix or folder                     |
+| `[]`                   | at once                                     | **nothing**: a missing folder or an outage shows at the first `refreshInstance` |
+
+So with `[]`, a health check that answers from `status().ready` does not prove that the server can read the store. Where a
+release must stop on a broken store, name at least one instance that exists. A call to `refreshInstance` that cannot read
+rejects, so handle it where you call it ([send something once](usage.md#send-something-once)).
+
+## Upgrade from 0.3.x to 0.4.0, and go back
+
+0.4.0 reads and writes the same document format and assigns users as 0.3.x does, so both run side by side on one store.
+**One thing takes the way back away: the first change of a note** on an experiment.
+
+```text
+ expected (the plan)
+
+ 1 servers ─► 2 tools ─► 3 new features ··· notes last
+ ◄───────── the way back is open ─────────►│ closed for a document once a note on it is changed
+```
+
+1. **Servers.** Install `openchameleon@0.4.0` and, on S3, `@openchameleon/s3@0.4.0`, and release as
+   [usual](#a-release-or-a-restart). Use nothing new yet. A test fake of your own that is typed as `Instance<T>` now needs
+   `peekVariation` too. Check that each server is ready, that no `DOCUMENT_REFUSED` or `INVALID_PAYLOAD` appears, that
+   `status().instances` shows the same `configVersion` as before (no document changed) and that exposures arrive.
+2. **Tools.** Upgrade `@openchameleon/cli` and every admin script or service that writes to the store. Check with
+   `npx openchameleon --version` and `npx openchameleon list --env production`. A tool left on 0.3.x drops the notes of
+   every experiment in a document that it changes.
+3. **New features,** one at a time, when steps 1 and 2 are done everywhere, previews, jobs and laptops included:
+   [refresh one instance](usage.md#send-something-once), [peek](usage.md#look-now-record-later),
+   [hold only some instances](limits-and-scale.md#change-running-servers-to-hold-only-some), a
+   [payload check when managing](../packages/openchameleon/README.md#check-payloads-on-a-handle-that-does-not-serve), and
+   last [notes](../packages/openchameleon/README.md#notes-on-an-experiment).
+
+**To go back:**
+
+1. Release the application without any call or option that is new in 0.4.0.
+2. Look for a change of a note in every instance, with the 0.4.0 command line, before you downgrade anything. This needs
+   [`jq`](https://jqlang.org); run it once for each environment:
+
+```sh
+for name in $(npx openchameleon list --env production --json | jq -r '.instances[].name'); do
+  npx openchameleon show "$name" --env production --json |
+    jq -r --arg i "$name" '.experiments[] | select(any(.history[]; .change == "notes")) | "\($i)/\(.name)"'
+done
+```
+
+3. **It prints nothing** (and no command failed): downgrade the packages and release. Notes given when an experiment was
+   created stay until 0.3.x changes that document, and then are gone.
+4. **It prints `instance/experiment`:** 0.3.x refuses that whole document (`INVALID_DOCUMENT`), and `create()` then fails
+   for the whole process. Clearing the notes does not help. Choose one:
+   - **Stay on 0.4.0.**
+   - **Delete that experiment,** which loses its history and seed. With the 0.4.0 command line: `deactivate` it if it is
+     live (its users get the default), `archive` it, then `delete` it. Run step 2 again.
+   - **Put back the file as it was before the first change of a note**
+     ([undo a change](usage.md#undo-a-change-or-restore-a-deleted-file)). This also undoes every change made since.
+
 ## Your event loop
 
 The library shares the event loop with your application, so it does its waiting elsewhere:
@@ -342,4 +408,6 @@ Figure: the longest moment the event loop had to wait (measured on an Apple M3 P
 - [ ] The new server is healthy before the old one stops.
 - [ ] `NOT_READY` never appears in the log, unless you chose not to wait.
 - [ ] `STORE_EMPTY`, `DOCUMENT_REFUSED`, `INVALID_PAYLOAD` and `CONFIG_STALE` reach somebody ([watch it run](usage.md#9-watch-it-run)).
+- [ ] With `instances`: `INSTANCE_NOT_LOADED` reaches somebody, and the health check proves what you think it does
+      ([only some instances](#when-a-server-holds-only-some-instances)).
 - [ ] You tried it once: stop a server under load, start it again, and look for defaults.

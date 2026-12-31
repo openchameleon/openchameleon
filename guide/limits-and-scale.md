@@ -15,6 +15,7 @@ stated input) or **priced** (a published price, with its date).
 - [Derived](#derived)
 - [What the bucket requests cost](#what-the-bucket-requests-cost)
 - [All instances, or only some](#all-instances-or-only-some)
+- [Change running servers to hold only some](#change-running-servers-to-hold-only-some)
 - [Limits](#limits)
 
 ## What grows with what
@@ -73,7 +74,7 @@ Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
 ## What the bucket requests cost
 
-Each server refreshes on its own timer, 30 seconds by default. A refresh is one `ListObjectsV2`
+Each server refreshes on its own timer, 30 seconds by default. Without the [`instances` option](#all-instances-or-only-some), a refresh is one `ListObjectsV2`
 request for up to 1,000 objects, then one `GetObject` for each document that changed. A start is the
 same listing and one read per document.
 
@@ -123,7 +124,55 @@ A listing of up to 1,000 keys costs as much as 12.5 reads. So:
 - **When some servers need many and some a few**, do not mix the two in one place: give the instances that come and go, such as campaigns, a prefix of their own. The servers
   of the product hold everything under theirs, and whatever sends the campaigns holds only the ones being sent.
 
+[`refreshInstance`](../packages/openchameleon/README.md#read-one-instance-now-refreshinstance) is extra: one read, or none
+when it is given the `configVersion` the server holds already.
+
 Memory follows what is held, in both cases. On the file adapter nothing is priced, and an unchanged file is still read from the disk to compare it.
+
+## Change running servers to hold only some
+
+For servers that run today without the option, and need a few of many instances.
+
+```text
+ expected (the plan)
+
+ 1 does it pay? ─► 2 list the names ─► 3 change the code ─► 4 one server, watch ─► 5 all servers
+                                                                  │
+                                                                  └─► wrong? release without the option
+```
+
+1. **Check that it pays** with [the table above](#all-instances-or-only-some): a server needs fewer than about a dozen
+   instances for each 1,000 in the store.
+2. **List the names your application uses.** The library keeps no such list. `openchameleon list` shows what is in the
+   store, not what is used. Search your code for `getInstance` and for listings and management on a running object
+   (`chameleon.manage`). For names built while the application runs, take them from where it gets them, such as your
+   campaign table. The `instance` field of your recent exposures is a cross-check, but it shows only instances that had a
+   live experiment and users.
+3. **Change the code.** Pass `instances` to `create()`. For names that come and go, call `refreshInstance` before the
+   first use and `releaseInstance` after a time without use
+   ([one instance for each campaign](usage.md#one-instance-for-each-campaign)). Three things behave differently:
+   - A name you leave out gets the default and records nothing, also when its experiment is live.
+   - A new instance in the store is no longer picked up by itself.
+   - `getAllInstances()`, `getActiveInstances()`, `status()` and the listings of `chameleon.manage` speak only about the
+     instances held. An admin page that lists everything needs the command line or `OpenChameleon.manage` per name.
+
+   The servers still need `s3:ListBucket` and `s3:GetObject`.
+
+4. **Release to one server first** and leave it through a full cycle of your traffic, rare pages and jobs included:
+
+   | Look at                        | What it tells you                                                                                                          |
+   | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+   | `INSTANCE_NOT_LOADED` (warn)   | a name is used and not held: add it. Said when a default is served for it, once per instance, so a quiet path says nothing |
+   | `INSTANCE_NOT_FOUND` (info)    | a name has no document: expected before its first experiment, otherwise a typo                                             |
+   | `STORE_EMPTY` (warn)           | none of the names has a document: typos, or the wrong bucket or prefix. Never said for `instances: []`                     |
+   | `chameleon.status().instances` | what is held. Each `configVersion` equals that of a server that holds everything                                           |
+   | exposures, per instance        | they arrive as before                                                                                                      |
+
+5. **Release to the rest.** What `ready` and a health check mean now is in
+   [start and deploy](start-and-deploy.md#when-a-server-holds-only-some-instances).
+
+**To go back,** release without the `instances` option and, in the same release, without every `releaseInstance` call:
+without the option it throws a `TypeError`. `refreshInstance` may stay. Nothing in the store changed.
 
 ## Limits
 

@@ -49,6 +49,15 @@
 
 ## The one-day move
 
+```text
+ which way? (expected)
+
+ few instances, and everyone can stop editing for a day ──► the one-day move            (this section)
+ many instances, or a small first step                  ──► one instance at a time      (0.4.0 or later)
+```
+
+[Moving one instance at a time](#moving-one-instance-at-a-time) says when to choose it and lists its steps.
+
 One release swaps the libraries. Every server moves with that release: no instance is moved on its own,
 and no code asks both libraries. Users keep their arms because the import copies each live experiment's seed
 and split ([section 12](#12-keeping-users-in-their-arm)).
@@ -957,10 +966,11 @@ condition, so two writers cannot overwrite each other.
 What it **cannot** do:
 
 - **Serve.** It has no `getVariation` and no default (verified in code: the handle's type has neither).
-- **Check payload shape.** With no default it cannot compare a payload with one, so a payload that does not
+- **Check payload shape by itself.** Without a default it cannot compare a payload with one, so a payload that does not
   match your code's default is written without complaint and is then refused by every server that loads it (the
-  experiment serves the default there and `INVALID_PAYLOAD` is logged). Check payloads in the code that
-  writes them, or write through an instance that has the default.
+  experiment serves the default there and `INVALID_PAYLOAD` is logged). From 0.4.0, give `manage` your `default` or
+  `validate` and `create` and `update` refuse it
+  ([check payloads when managing](../packages/openchameleon/README.md#check-payloads-on-a-handle-that-does-not-serve)).
 - **Show other writers' changes at once.** `chameleon.manage(name)` lists what this process serves, which is
   as old as its last refresh; the static `OpenChameleon.manage` lists the document it last read or wrote.
   The write calls always read the store first, so they are never stale.
@@ -1291,6 +1301,7 @@ analytics; the library sends nothing anywhere itself.
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | call the recorder after `getVariation`            | delete it: `onExposure` is called for you, with the experiment, the variation, the unit, the id, the revision and an `exposureKey`                         |
 | only when a condition holds (consent, an opt-out) | decide inside `onExposure`; see the recipe below                                                                                                           |
+| record only when shown, or on another server      | `peekVariation`, then `record()` or send its `exposure` (0.4.0 or later; [look now, record later](usage.md#look-now-record-later))                         |
 | behind its own on/off switch                      | the same check at the top of `onExposure`                                                                                                                  |
 | de-duplicate per user                             | drop repeats by `exposureKey`; the library keeps no record of who it has seen. [The usage guide's recipe](usage.md#drop-repeated-exposures) has three ways |
 | staff and test accounts excluded                  | [drop them in `onExposure`](usage.md#do-not-count-staff-and-test-accounts), or use `force`, which never records                                            |
@@ -1426,7 +1437,7 @@ and starts no timer. To keep shell callers working, exit as the CLI does: 2 for 
 `openchameleon import` moves the experiments: it reads the old bucket, converts what is in it with the
 [key rule](#5-ids-stored-outside-the-library) and the [overlays](#9-translations), builds each instance's document
 with the library (so every rule a write meets applies) and, when you ask, writes it. The commands are in
-[the one-day move](#the-day). The flags, the report, the key rule, the errors and every state are in the
+[the one-day move](#the-day), and in [the steps for one instance](#the-steps-for-one-instance). The flags, the report, the key rule, the errors and every state are in the
 [CLI README](../packages/cli/README.md#importing-an-aws-chameleon-bucket).
 
 **What it carries.** Names (made keys; the old text is kept as the `label`), arms and payloads, the seed, the split as
