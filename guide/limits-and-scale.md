@@ -156,7 +156,9 @@ For servers that run today without the option, and need a few of many instances.
    - `getAllInstances()`, `getActiveInstances()`, `status()` and the listings of `chameleon.manage` speak only about the
      instances held. An admin page that lists everything needs the command line or `OpenChameleon.manage` per name.
 
-   The servers still need `s3:ListBucket` and `s3:GetObject`.
+   The servers still need `s3:ListBucket` and `s3:GetObject`. First
+   [check what a missing document answers](../packages/s3/README.md#permissions) with their role: with 403 instead of 404, a
+   server does not start when a named instance has no document yet.
 
 4. **Release to one server first** and leave it through a full cycle of your traffic, rare pages and jobs included:
 

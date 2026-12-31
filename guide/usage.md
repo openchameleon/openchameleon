@@ -179,7 +179,8 @@ also write. Nothing in OpenChameleon deletes, so grant no `s3:DeleteObject` to e
 | the CLI and admin code (management) | the same, plus `s3:PutObject` on `BUCKET/PREFIX/*`                                                              |
 | `openchameleon init`                | the management role: it writes one probe file                                                                   |
 
-The [S3 adapter README](../packages/s3/README.md#permissions) lists the same permissions, and the adapter's
+The [S3 adapter README](../packages/s3/README.md#permissions) lists the same permissions and one command to check them
+with, before you create the first experiment. The adapter's
 `expectedBucketOwner` option does for the library what the flag does above.
 
 ### 2. Point the CLI at it and run init
