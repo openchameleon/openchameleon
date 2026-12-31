@@ -306,22 +306,23 @@ not ASCII). What grows with traffic and what it costs is in
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
-| `getVariation` calls per second | 1 instance | 250 instances |
-| ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,270,437 |     2,883,979 |
-| with a locale                   |    468,792 |       435,660 |
-| an id that is not ASCII         |  1,161,349 |       997,478 |
-| no `onExposure`                 |  6,537,977 |     4,280,552 |
-| no live experiment              |  2,578,565 |     2,326,812 |
-| an invalid id                   |  4,543,917 |     2,947,463 |
-| a forced view                   | 13,452,940 |     5,841,880 |
+| Calls per second (`getVariation`) | 1 instance | 250 instances |
+| --------------------------------- | ---------: | ------------: |
+| a live experiment                 |  4,080,229 |     2,875,740 |
+| with a locale                     |    442,134 |       409,089 |
+| an id that is not ASCII           |  1,151,438 |     1,005,029 |
+| no `onExposure`                   |  6,149,384 |     4,391,229 |
+| no live experiment                |  2,609,044 |     2,386,515 |
+| an invalid id                     |  4,251,844 |     2,852,014 |
+| a forced view                     | 12,495,054 |     6,052,277 |
+| `peekVariation`, never recorded   |  2,921,597 |     2,161,839 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    82 ms |
-| One refresh with nothing changed      |  36.3 ms |
+| Start: `create()` over a local folder |    73 ms |
+| One refresh with nothing changed      |  35.2 ms |
 | Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
@@ -331,9 +332,9 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 `onExposure` is called when a user is put in a variation and shown it. Send it to your analytics; the
 library sends nothing anywhere itself.
 
-An exposure is made by construction, in exactly one place: where an id is put in an arm. An id put in an arm records one exposure, unless the code asked to look first; then the exposure is
-recorded by the function, or sent from the data, that came with the answer.
-The default, a forced view and an invalid id record none. The event has these
+An exposure is made by construction, in exactly one place: where an id is put in an arm. An id put in
+an arm records one exposure, unless the code asked to look first; then the exposure is recorded by the
+function, or sent from the data, that came with the answer. The default, a forced view and an invalid id record none. The event has these
 fields and nothing else; it never carries the payload, the locale or anything else about the user:
 
 ```ts

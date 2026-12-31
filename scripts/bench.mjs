@@ -32,7 +32,7 @@ function render(results) {
     `Measured on ${date}, Node ${node}, ${cpu}, one core, in memory.`,
     '',
     ...table([
-      ['`getVariation` calls per second', '1 instance', '250 instances'],
+      ['Calls per second (`getVariation`)', '1 instance', '250 instances'],
       ...calls.map((row) => [row.name, whole(row.one), whole(row.many)]),
     ]),
     '',
