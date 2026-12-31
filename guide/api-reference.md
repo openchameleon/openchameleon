@@ -111,13 +111,16 @@ What `create` resolves to and `createInBackground` returns.
 
 An `Instance` (from `getInstance`) has everything in [Management calls](#management-calls) and these:
 
-| Member                       | Kind     | What it does                                                                                                                                                  |
-| ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                       | property | the instance's name                                                                                                                                           |
-| `default`                    | property | the default, as a deep-frozen copy of what `getInstance` was given                                                                                            |
-| `getVariation(id, options?)` | method   | the payload for this user, as a `Variation`: synchronous, in memory, never `null`; throws only for a `force` that names nothing servable (`FORCE_UNRESOLVED`) |
+| Member                        | Kind     | What it does                                                                                                                                                  |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                        | property | the instance's name                                                                                                                                           |
+| `default`                     | property | the default, as a deep-frozen copy of what `getInstance` was given                                                                                            |
+| `getVariation(id, options?)`  | method   | the payload for this user, as a `Variation`: synchronous, in memory, never `null`; throws only for a `force` that names nothing servable (`FORCE_UNRESOLVED`) |
+| `peekVariation(id, options?)` | method   | as `getVariation`, but records nothing: returns `{ view, exposure, record }`, a `PeekedVariation` ([Look now, record later](usage.md#look-now-record-later))  |
 
-Detail: [Serve a user](../packages/openchameleon/README.md#serve-a-user-getvariation).
+Detail: [Serve a user](../packages/openchameleon/README.md#serve-a-user-getvariation) and
+[`peekVariation`](../packages/openchameleon/README.md#look-now-record-later-peekvariation). The options of
+`getVariation` below are also those of `peekVariation`.
 
 ### Options of `getInstance` and `getVariation`
 
@@ -226,6 +229,7 @@ Every item here is exported as a type from `openchameleon`. Detail: [Exported ty
 | `Chameleon`, `Instance<T>`, `ManagementHandle<T>`                                                                    | what `create` resolves to, one named instance, and the management calls                                           |
 | `RuntimeStatus`                                                                                                      | what `status()` returns                                                                                           |
 | `Variation<T>`                                                                                                       | what `getVariation` returns: `data` (deep-frozen), `variation`, `experiment` and `forced` (only on a `force`)     |
+| `PeekedVariation<T>`                                                                                                 | what `peekVariation` returns: `view`, `exposure` (an `ExposureEvent` or `null`) and `record()`                    |
 | `Experiment<T>`, `ExperimentArm<T>`                                                                                  | an experiment and an arm as a management call returns them                                                        |
 | `ExperimentSpec`, `ExperimentRef`, `ExperimentChanges<T>`, `ArmInput<T>`                                             | the arguments of the management calls                                                                             |
 | `CreateExperimentOptions`, `WriteOptions`                                                                            | the last argument of `createExperiment`, and of every write (`WriteOptions` is `{ operator?, expectedVersion? }`) |
@@ -472,10 +476,10 @@ No line carries a payload, a user's id, a stored key or document text. Detail:
 | `INSTANCE_REMOVED`       | `warn`  | a held document is gone and others remain                                                                                                 | `instance`                                                                                                                                             |
 | `INSTANCE_NOT_FOUND`     | `info`  | `getInstance` asked for a name with no document, once per name per process                                                                | `instance`                                                                                                                                             |
 | `INVALID_PAYLOAD`        | `error` | a stored payload fails the instance's check (its experiment is not served), or a stored locale overlay does (the locale is ignored)       | `instance`, `experiment`, `variation`                                                                                                                  |
-| `INVALID_ID`             | `warn`  | `getVariation` got an id it cannot bucket; the default was served                                                                         | `instance`, `idType`: the id's type name, never its value                                                                                              |
+| `INVALID_ID`             | `warn`  | `getVariation` or `peekVariation` got an id it cannot bucket; the default was served                                                      | `instance`, `idType`: the id's type name, never its value                                                                                              |
 | `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                            | `instance`, `errorName`, and `errorCode` when the error has one                                                                                        |
 | `LISTENER_FAILED`        | `error` | a listener of an event threw or rejected                                                                                                  | `event`, `errorName`, and for `error` also `forCode`                                                                                                   |
-| `NOT_READY`              | `warn`  | `getVariation` served a default before everything the store lists was loaded (`createInBackground`); once per object                      | none                                                                                                                                                   |
+| `NOT_READY`              | `warn`  | `getVariation` or `peekVariation` served a default before everything the store lists was loaded (`createInBackground`); once per object   | none                                                                                                                                                   |
 
 The `check` field of `DOCUMENT_REFUSED` is the rule the document broke: `size`, `encoding`, `json`, `forbiddenKey`,
 `formatVersion`, `structure`, `name`, `label`, `unit`, `operator`, `locale`, `duplicateExperiment`, `duplicateArm`, `seed`,
@@ -499,7 +503,7 @@ Every error the library raises is a `ChameleonError` with one of these stable co
 | `DOCUMENT_TOO_LARGE`             | `ValidationError` | a document is over `maxDocumentBytes` or a write would make it so or pass `maxLocaleValues` payload values across locales, or the store refuses it |
 | `INVALID_SPLIT_TABLE`            | `ValidationError` | the splits are not whole-number percentages from 0 to 100, one per arm, for at least two arms, adding to 100                                       |
 | `DEFAULT_MISMATCH`               | `ValidationError` | `getInstance` is called again with the same name and a different default                                                                           |
-| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` has a `force` that names no servable experiment or variation, or is malformed                                                       |
+| `FORCE_UNRESOLVED`               | `ValidationError` | `getVariation` or `peekVariation` has a `force` that names no servable experiment or variation, or is malformed                                    |
 | `EXPERIMENT_EXISTS`              | `ValidationError` | `createExperiment` names an experiment already in the instance                                                                                     |
 | `ANOTHER_EXPERIMENT_LIVE`        | `ValidationError` | an activation while another experiment is live                                                                                                     |
 | `INVALID_STATE`                  | `ValidationError` | the change is not allowed from the experiment's state, or a swap with a wrong state or with itself                                                 |

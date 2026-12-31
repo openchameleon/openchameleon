@@ -10,6 +10,10 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ## [Unreleased]
 
+### Added
+
+- `instance.peekVariation(id, options)` answers as `getVariation` does and records nothing. It returns `{ view, exposure, record }`: call `record()` when the user has been shown the variation, or keep `exposure`, which is plain data, and send it from another server. For a help text, a screen that may still decide against showing it, or an email whose delivery you hear of later. See [Look now, record later](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#look-now-record-later). The new type is `PeekedVariation`. An object you write yourself and type as `Instance<T>`, a test fake for instance, now needs `peekVariation` too.
+
 ## [0.3.1] — 2026-12-28
 
 ### Added

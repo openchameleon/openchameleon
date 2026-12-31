@@ -182,6 +182,7 @@ async function measure() {
     ['no live experiment', 'draft', (x, i) => x.getVariation(ids[i & (IDS - 1)])],
     ['an invalid id', 'live', (x) => x.getVariation('')],
     ['a forced view', 'live', (x, i) => x.getVariation(ids[i & (IDS - 1)], forced)],
+    ['`peekVariation`, never recorded', 'live', (x, i) => x.peekVariation(ids[i & (IDS - 1)])],
   ]
   const calls = cases.map(([label, set, call]) => {
     const list = sets[set]

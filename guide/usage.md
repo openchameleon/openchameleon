@@ -24,6 +24,10 @@
   - [8. Read the result](#8-read-the-result)
   - [9. Watch it run](#9-watch-it-run)
   - [10. Shut down](#10-shut-down)
+- [Look now, record later](#look-now-record-later)
+  - [Look only](#look-only)
+  - [Record when it is shown](#record-when-it-is-shown)
+  - [Send it from another server](#send-it-from-another-server)
 - [Recipe book](#recipe-book)
   - [Drop repeated exposures](#drop-repeated-exposures)
   - [Do not count staff and test accounts](#do-not-count-staff-and-test-accounts)
@@ -384,7 +388,8 @@ export const chameleon = await OpenChameleon.create({
 What to know about it:
 
 - It is called **every time** `getVariation` puts an id in an arm, so a user served on every request
-  produces one call per request. All of them carry the same `exposureKey`. The library keeps no record
+  produces one call per request. To ask first and record only once the variation is shown, see
+  [Look now, record later](#look-now-record-later). All of them carry the same `exposureKey`. The library keeps no record
   of who it has recorded; [dropping repeats](#drop-repeated-exposures) is a recipe.
 - It is never called for the default, for a forced (QA) view or for an invalid id.
 - It never carries the payload, the locale or anything about the user beyond the id you passed.
@@ -688,13 +693,123 @@ process.on('SIGTERM', () => {
 })
 ```
 
+## Look now, record later
+
+`getVariation` records an exposure in the same call that puts the id in an arm. `peekVariation` answers the same, and
+records nothing until your code says so. Use it where the user is not shown the variation at the moment you ask.
+
+It takes the arguments of `getVariation` and returns three things:
+
+| Field      | What it is                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| `view`     | what `getVariation` would have returned                                                                            |
+| `exposure` | the event as plain data, stamped with the time of the peek; `null` for the default, a forced view or an invalid id |
+| `record()` | calls `onExposure` with that event, stamped with the time of this call; at most once for each peek; never throws   |
+
+`record()` records what was served at the peek (that experiment, arm, revision and `configVersion`), even when the
+experiment has been stopped, changed or replaced in between.
+
+Two rules keep the result true:
+
+- **Code that peeks and never records leaves those users out of the result.** Look only where nothing is tested by
+  looking.
+- **Recording must not depend on the arm.** Record in every arm at the same moment, the control included, or the groups
+  are no longer comparable. "Record when the new layout is drawn" counts one group and not the other.
+
+### Look only
+
+A help text says where a button is, to a user who may be in a test of it. Reading the help is not seeing the test, so
+nothing is recorded:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function helpText(menu: Instance<{ place: string }>, userId: string): string {
+  const { view } = menu.peekVariation(userId)
+  return `You find Export in the ${view.data.place}.`
+}
+```
+
+### Record when it is shown
+
+A product page asks before it knows whether it will show the button. A product that is sold out has no button in any
+arm, so no arm counts that visit:
+
+```ts
+import type { Instance } from 'openchameleon'
+
+export function buyButton(
+  page: Instance<{ label: string }>,
+  userId: string,
+  product: { inStock: boolean },
+): string | null {
+  const { view, record } = page.peekVariation(userId)
+  if (!product.inStock) return null
+  record()
+  return view.data.label
+}
+```
+
+The condition is the same for every arm. A condition that reads `view` to decide would not be.
+
+### Send it from another server
+
+An email campaign picks the arm on one server and hears that the email was delivered later, often on another one.
+`record()` works only where the peek was made, so keep `exposure` with the email: it is plain JSON.
+
+```text
+Figure: an exposure that travels with its email (expected)
+
+ server A: builds the email                                  server B: hears from the mail provider
+ peekVariation(userId) ─► view ─► subject                     "delivered"
+          └─ exposure ─► queued with the email ── queue ──►  exposure + timestamp = time shown ─► your analytics
+                         (nothing is recorded yet)           never delivered: never sent
+```
+
+```ts
+import type { ExposureEvent, Instance } from 'openchameleon'
+
+export interface Email {
+  readonly to: string
+  readonly subject: string
+  readonly exposure: ExposureEvent | null
+}
+
+/** On the server that builds the email. */
+export async function queueEmail(
+  campaign: Instance<{ subject: string }>,
+  user: { id: string; email: string },
+  queue: { add(email: Email): Promise<void> },
+): Promise<void> {
+  const { view, exposure } = campaign.peekVariation(user.id)
+  await queue.add({ to: user.email, subject: view.data.subject, exposure })
+}
+
+/** On the server that hears "delivered". It needs the email from the queue, and no `openchameleon` object. */
+export async function emailDelivered(
+  email: Email,
+  shownAt: Date,
+  analytics: { send(event: ExposureEvent): Promise<void> },
+): Promise<void> {
+  if (email.exposure === null) return
+  await analytics.send({ ...email.exposure, timestamp: shownAt.toISOString() })
+}
+```
+
+- Set `timestamp` to the time the user was shown it. Left as it is, it says when the email was built.
+- Send it where `onExposure` sends, so that all your exposures are counted together. A delivery reported twice gives
+  two events with one `exposureKey`, to be [dropped like any repeat](#drop-repeated-exposures).
+- The event holds the id you passed. Keep it in the queue only as your privacy rules allow.
+- Count "delivered" the same way in every arm: an arm is not allowed to decide what counts as shown.
+
 ## Recipe book
 
 The library stays light and keeps no per-user state, so these are left to your code. Each is a few lines.
 
 ### Drop repeated exposures
 
-`onExposure` is called on every `getVariation` that puts an id in an arm, and every repeat carries the
+`onExposure` is called on every `getVariation` that puts an id in an arm, and by every `record()` of a
+[peek](#look-now-record-later). Every repeat carries the
 same `exposureKey` (a JSON array of instance, experiment, variation and unit id, with no time or
 revision). Three ways to drop repeats, from the least to the most shared.
 

@@ -188,6 +188,22 @@ export interface Variation<T> {
   readonly forced?: true
 }
 
+/** What `peekVariation` returns. */
+export interface PeekedVariation<T> {
+  /** What `getVariation` would have returned. */
+  readonly view: Variation<T>
+  /**
+   * The exposure as plain data, to send from anywhere later; `null` for the default, a forced view
+   * or an invalid id.
+   */
+  readonly exposure: ExposureEvent | null
+  /**
+   * Records the exposure now, on this server: call it when the user has been shown the variation.
+   * It calls `onExposure` once at most, stamped with the time of this call, and never throws.
+   */
+  readonly record: () => void
+}
+
 // `ExperimentState` is where an experiment is in its life: draft, live, stopped or archived.
 // `HistoryEntry` is one recorded change: what, when, at which revision and, when given, by whom.
 export type { ExperimentState, HistoryEntry }
@@ -371,6 +387,12 @@ export interface Instance<T> extends ManagementHandle<T> {
    * for a `force` that names nothing that can be served (`FORCE_UNRESOLVED`).
    */
   getVariation(id: string | number, options?: GetVariationOptions): Variation<T>
+  /**
+   * As `getVariation`, but records nothing. Call `record` when the user has been shown it, and call
+   * it at the same moment in every arm, the control included: a user who is peeked and never
+   * recorded is left out of the result.
+   */
+  peekVariation(id: string | number, options?: GetVariationOptions): PeekedVariation<T>
 }
 
 /** What the static `OpenChameleon.manage` takes. */
