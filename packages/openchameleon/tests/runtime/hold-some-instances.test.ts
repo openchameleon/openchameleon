@@ -191,6 +191,46 @@ describe('the instances option', () => {
     ])
   })
 
+  it('every document gone at once is told from a clean-up also when one of them could not be read', async () => {
+    const h = await startHarness(three, { instances: ['checkout', 'paywall', 'search'] })
+    h.adapter.remove('checkout')
+    h.adapter.remove('paywall')
+    h.adapter.readFaultFor = { name: 'search', fault: 'unreachable' }
+    await refresh(h)
+    expect(h.chameleon.getAllInstances()).toEqual(['checkout', 'paywall', 'search'])
+    expect(h.lines('STORE_EMPTY')).toHaveLength(1)
+    // One that is seen to be there: the others were removed.
+    h.adapter.readFaultFor = undefined
+    await refresh(h)
+    expect(h.chameleon.getAllInstances()).toEqual(['search'])
+  })
+
+  it('raises no change for a document that is held again already', async () => {
+    const h = await startHarness(three, { instances: ['paywall'] })
+    await h.adapter.put('paywall', bytesOf('{'))
+    await refresh(h)
+    await h.adapter.put('paywall', live('repaired'))
+    await h.chameleon.refreshInstance('paywall')
+    expect(h.changes).toEqual([{ changed: ['paywall'], removed: [] }])
+    await refresh(h)
+    expect(h.changes).toHaveLength(1)
+    expect(h.refreshes.at(-1)).toEqual({ changed: [], removed: [] })
+  })
+
+  it('a mistyped name is logged once, when its document was first looked for, however late', async () => {
+    const h = await backgroundHarness(
+      async (a) => {
+        await three(a)
+        a.readFault = 'unreachable'
+      },
+      { instances: ['paywall', 'chekout'] },
+    )
+    expect(h.lines('INSTANCE_NOT_FOUND')).toEqual([])
+    h.adapter.readFault = undefined
+    for (let i = 0; i < 4; i += 1) await refresh(h)
+    expect(h.lines('INSTANCE_NOT_FOUND').map(({ fields }) => fields.instance)).toEqual(['chekout'])
+  })
+
   it('a store that fails keeps what is held and says REFRESH_FAILED, about the whole store', async () => {
     const h = await startHarness(three, { instances: ['paywall', 'search'] })
     h.adapter.readFault = 'unreachable'
@@ -271,6 +311,22 @@ describe('an instance that this server does not hold', () => {
   })
 })
 
+describe('without the option', () => {
+  it('a document that goes between the listing and its read is no line at a start, as for one that was never listed', async () => {
+    const h = await startHarness(async (a) => {
+      await three(a)
+      const read = a.read.bind(a)
+      a.read = (key, options) =>
+        key === 'search.json'
+          ? Promise.resolve({ ok: false, kind: 'notFound' })
+          : read(key, options)
+    })
+    h.chameleon.getInstance('search', { default: DEFAULT })
+    expect(h.chameleon.getAllInstances()).toEqual(['checkout', 'paywall'])
+    expect(h.logs).toEqual([])
+  })
+})
+
 describe('taking on an instance and letting it go', () => {
   it('refreshInstance takes one on: it is served, listed and refreshed from then on', async () => {
     const h = await startHarness(three, { instances: [] })
@@ -348,6 +404,13 @@ describe('taking on an instance and letting it go', () => {
     expect(again).not.toBe(old)
     expect(['A', 'B']).toContain(again.getVariation('u1').data.title)
     expect(old.getVariation('u1').data).toEqual(DEFAULT)
+    await settle()
+    expect(h.logs.map(({ fields, message }) => [fields.code, message])).toEqual([
+      [
+        'INSTANCE_NOT_LOADED',
+        'getVariation served a default because its instance was let go by releaseInstance: call getInstance again',
+      ],
+    ])
   })
 
   it('a refresh that was reading it when it was let go does not bring it back', async () => {

@@ -313,8 +313,8 @@ default again, unless the listing shows no document at all (see
    │ yes: wait for it; did it bring the version asked for? ──► resolves
    │ no: one new read, shared by everybody who was waiting            (shared-reads.ts)
    ▼
- read <instance>.json with the held version as ifNoneMatch, given up after the deadline of a pass or at close()
-   │  another document was put in place meanwhile (a pass, a write) ──► read again
+ read <instance>.json with the held version as ifNoneMatch, given up after 30 seconds or at close()
+   │  a pass or a write taught this server something else meanwhile ──► read again
    │  store failure, refused document ──► StorageError STORAGE_FAILED; what is held keeps serving; no log line
    │  unchanged ──► resolves with the version held
    │  not found ──► the instance is dropped: INSTANCE_REMOVED, change { removed }; resolves with null
@@ -322,9 +322,9 @@ default again, unless the listing shows no document at all (see
  the snapshot is replaced for this instance; change { changed } once ready; resolves with the new version
 ```
 
-- Two versions cannot be put in order, they are hashes. So the runtime orders **reads**: a call never takes the answer of a read that
-  began before it (unless it brought what was asked for), and a reading that another document overtook is thrown away and made again.
-- A pass that began before and ends after keeps what `refreshInstance` put in place, as it does for a write of this process.
+- Which answer is the newer one is decided by the rule [above](#management) (what can still be stale in memory). A pass that asked earlier and ends later changes nothing here, also when this read
+  only confirmed what was held, or found that there is no document.
+- A call that waited for another one's read and then needs one of its own can wait twice as long: up to a minute when the store does not answer.
 - Before the first listing has answered, a document read this way is served and shown by `status()`; one that was only written here is not.
 - The staleness streak, `lastGoodRefreshAt` and `refresh` are about whole passes, so it touches none of them.
 - The timer of the read is held: the caller waits, and a program may have nothing else running.
@@ -343,12 +343,14 @@ came back is applied by the same code, with the same lines and events.
 ```
 
 - **Unchanged** answers mean nothing changed, except for a document that was refused at that very version: it is refused still, and is not downloaded again.
-- **Missing** documents are dropped one by one with `INSTANCE_REMOVED`. When every name asked for is missing while some are held, the pass counts as an emptied store.
-- **A pass and a change of the set** can overlap. What `refreshInstance` took on meanwhile stays, and what was let go is not brought back by a read that was under way. A `refreshInstance` that is running when its instance is let
-  go wins: its caller is about to use what it resolved to.
+- **Missing** documents are dropped one by one with `INSTANCE_REMOVED`. When held documents are missing and none of the others is seen to be there, the pass counts as an emptied store and keeps them all.
+- **A pass and a change of the set** can overlap. What `refreshInstance` took on meanwhile stays, and what was let go is not brought back by the pass. A `refreshInstance` that is running when its instance is let
+  go wins: its caller is about to use what it resolved to. So does a write that is still under way.
 - **`getInstance` for a name that is not in the set** works, since the document may come later. Its first default logs `INSTANCE_NOT_LOADED`. The check sits on the path an instance with no live experiment takes, so a request for a live one pays
   nothing for it.
-- **An instance that was let go** keeps answering through the object the application still has: always its own default, never the document of a later instance with the same name, whose default may have another shape.
+- **An instance that was let go** keeps answering through the object the application still has: always its own default, never the document of a later instance with the same name, whose default may have another shape. That is logged as
+  `INSTANCE_NOT_LOADED` too, once, with the advice to call `getInstance` again.
+- **One document that never answers** holds up a pass until its deadline, and with it the next refresh of the others, as in a pass that lists.
 - With an empty set a pass asks the store for nothing and succeeds, so `create({ instances: [] })` says nothing about whether the store can be reached.
 
 ## The last good copy
@@ -520,24 +522,24 @@ what each call may do; this class only moves documents between the store and tho
   below). The static handle has no refresh: it holds the document it read when it opened and
   replaces it with every document it later reads or writes. The archived experiments are never in
   memory: `getAllArchivedExperiments()` reads the store.
-- **What can still be stale in memory.** A refresh pass takes the entries when it starts, before it
-  lists the store, and installs what it read when it finishes. A write that lands in between
-  replaces an entry the pass started from, so the finish keeps that entry and drops the pass's
-  reading of it, for every instance the write touched (an instance the write created included);
-  instances the write did not touch are updated as usual. Two writes to one instance made by this
-  process are ordered by the order their reads came back: each later write read the document its
-  predecessor wrote, so its read came back after the predecessor's, and a result that arrives after
-  a later write's result is dropped. What can still be behind: a write made by another process lands
-  in the store after this process's pass has read that instance, and this process serves the older
-  document until the next refresh, at most one interval plus the time a pass takes; and if
-  installing a landed write in memory ever throws, the call still resolves (its write landed) and
-  the next refresh installs the document, at most one interval later. A write whose
-  answer comes late does not replace a newer document that a refresh, or `refreshInstance`, read meanwhile: each read
-  takes a number when it asks the store, and when that is later than the write's own read, what it got is this write's
-  document or one after it, unless it is the very document the write replaced. The store is never affected by any of this: it is only ever written by a
-  call's own compare-and-set. The static handle replaces its copy with every document it reads and
-  with each write in the same read order, so an older write result never replaces a newer one; a
-  read is a point-in-time view and replaces the copy as it arrives.
+- **What can still be stale in memory.** The store is asked and answers at different moments, and a version is a hash, which does not say
+  which of two documents came first. So the runtime numbers the moments: each time it asks the store, and each time an answer comes. One rule
+  decides everywhere (`#knownAfter`): an answer is taken only when it was **asked for after** the last thing this server learned about that
+  instance had come. Then it is surely newer.
+
+```
+ held:     asked 3 ├──────┤ answered 6
+ answer:                     asked 7 ├───┤       asked later: newer, taken
+ answer:        asked 4 ├────────┤               overlaps: it cannot be told which is newer
+                                                   a refresh pass      keeps what is held; the next pass settles it
+                                                   refreshInstance     asks the store again
+                                                   a write made here   asks the store again, before the call resolves
+```
+
+So an older document never replaces a newer one. What can be behind is a change of another process that landed after this server last asked: it is served from
+the next refresh. When a write's document cannot be installed in memory the call still resolves, since the write has landed, and the next refresh installs it. The static handle keeps the document
+it last read or wrote, and drops the late answer of a write that a later one has followed.
+
 - **The static `manage` reads one document.** Opening reads `<name>.json` and nothing else: no listing,
   no other instance, no timer (it uses the clock only for `now`), no log line and no exposure warning,
   so a refused document elsewhere cannot stop it. It rejects with `StartupError` when that document

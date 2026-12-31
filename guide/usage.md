@@ -1301,10 +1301,16 @@ export async function subjects(campaign: string, configVersion: string, userIds:
     throw new Error('the campaign changed after the send began: stop, and look at it')
   }
   const instance = chameleon.getInstance(campaign, { default: { subject: 'News for you' } })
-  return userIds.map((id) => ({ id, subject: instance.getVariation(id).data.subject }))
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    // The right document, and still the default: the test was stopped, or its payload does not fit this code.
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
 }
 ```
 
+- Whoever starts the send can also read the version later: `(await admin.readExperiments()).configVersion`.
 - Calling it for every group of people costs nothing: once a server holds the version, no request is made.
 - Any change to the instance makes a new version, a label included. Make them before the send or after it.
 - When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
@@ -1332,22 +1338,36 @@ const campaigns = await OpenChameleon.create({
   onExposure: (event) => console.log(event),
 })
 
-/** Once for each group of people, on whichever server gets it. */
+/** When each campaign was last used on this server. */
+const lastUsed = new Map<string, number>()
+
+/** For each group of people, on whichever server gets it. */
 export async function subjectsFor(campaign: string, configVersion: string, userIds: string[]) {
+  lastUsed.set(campaign, Date.now())
   const held = await campaigns.refreshInstance(campaign, { configVersion })
   if (held.configVersion !== configVersion) throw new Error('the campaign changed: stop')
   const instance = campaigns.getInstance(campaign, { default: { subject: 'News for you' } })
-  return userIds.map((id) => ({ id, subject: instance.getVariation(id).data.subject }))
+  return userIds.map((id) => {
+    const { data, variation } = instance.getVariation(id)
+    if (variation === null) throw new Error('no variation: stop, and look at the log')
+    return { id, subject: data.subject }
+  })
 }
 
-/** Once, on every server, when the whole campaign has been sent. */
-export function finished(campaign: string) {
-  campaigns.releaseInstance(campaign)
-}
+/** Every minute: let go of the campaigns that nobody has asked for in an hour. */
+setInterval(() => {
+  for (const [campaign, at] of lastUsed) {
+    if (Date.now() - at < 3_600_000) continue
+    campaigns.releaseInstance(campaign)
+    lastUsed.delete(campaign)
+  }
+}, 60_000).unref()
 ```
 
-- `releaseInstance` belongs at the end of the whole send, not after a group: another group may be in the middle of using it. A server that is never told holds a little too much until it restarts, and nothing else
-  goes wrong.
+- **Each server lets go by itself**, after a time without work. A message "this campaign is finished" would reach one server behind a load balancer, not all of them. A group that comes later takes the campaign on again.
+- Do not call `releaseInstance` after each group: another group may be in the middle of using the campaign.
+- What is never let go is read at every refresh until the server restarts. A thousand forgotten campaigns cost each server about $35 a month in requests on Amazon S3
+  ([derived](limits-and-scale.md#all-instances-or-only-some): 1,000 reads × 86,400 refreshes).
 - Do not delete the documents of finished campaigns: they are the record of what was sent, and they cost nothing while nobody holds them.
 - With thousands of names, `openchameleon list` still reads them all: it is meant for people.
 

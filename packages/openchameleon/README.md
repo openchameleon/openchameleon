@@ -571,9 +571,9 @@ Figure: one server and a test that starts between two refreshes (expected)
   label or a change to another experiment of the instance, so do not edit the instance while something is being sent.
 - **Calls that wait at the same time share a read**, but none is answered from a read that began before it was made, unless that read brought the
   version it asks for. Such a read may have missed the change.
-- **An older document never comes back.** A scheduled refresh that began earlier, or a late answer to a write of this process, does not replace what was read.
-- **When it fails** it rejects with a `StorageError` (`STORAGE_FAILED`): the store cannot be read, did not answer within three refresh intervals (at least 30 seconds), or
-  holds a document that is refused. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
+- **An older document never comes back.** A scheduled refresh that asked the store earlier, or a late answer to a write of this process, does not replace what was read.
+- **When it fails** it rejects with a `StorageError` (`STORAGE_FAILED`): the store cannot be read, did not answer within 30 seconds, or
+  holds a document that is refused. A call that has to wait for another one's read first can take a minute. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
 - It raises `change` when it brought something new, once the server is ready, and never `refresh`. `lastGoodRefreshAt` does not move, since it says nothing about the
   other instances. On an object from `createInBackground` it works before the store could be listed.
 
@@ -606,14 +606,14 @@ Figure: what a refresh reads (expected)
  instances: ['a', 'b']    read a, if changed · read b, if changed            the store is never listed
 ```
 
-- **What is held is what is refreshed**: the names given, those `refreshInstance` read, and those written through this object. `OpenChameleon.manage(name)` holds nothing, so
+- **What is held is what is refreshed**: the names given, those `refreshInstance` read, and those written through this object, a stop or a label included. `OpenChameleon.manage(name)` holds nothing, so
   it is the one to use where many instances are only managed.
 - **Everything speaks about the instances asked for**: `create()` rejects for a fault in one of them only, `status().ready` and the events are about them, and `getAllInstances()` lists
   the ones held. A name that has no document does not hold up the start: `INSTANCE_NOT_FOUND` names it, and it is loaded once it exists.
 - **An instance that is served but not held** gives its default, records nothing and is logged once as `INSTANCE_NOT_LOADED`. That is also how a mistyped name shows.
 - **`refreshInstance` takes an instance on** only when the store has a document for it. When the store cannot be read, it rejects and nothing is held: call it again.
 - **`releaseInstance` forgets everything about an instance** on this server: its document, its refreshes and what `getInstance` returned, which serves its default from
-  then on. Call it when nothing uses the instance any more, not after each request. To use it again, call `refreshInstance` and `getInstance` again. Without the option it throws a `TypeError`.
+  then on and says so in the log once. Call it when nothing uses the instance any more, not after each request. To use it again, call `refreshInstance` and `getInstance` again. Without the option it throws a `TypeError`.
 - **When every document held is missing at once**, the server keeps what it has and logs `STORE_EMPTY`, as with an emptied store: that is a wrong place, not a clean-up.
 - On Amazon S3 the servers still need `s3:ListBucket`: without it S3 answers "access denied" for a document that does not exist, and the start fails.
 

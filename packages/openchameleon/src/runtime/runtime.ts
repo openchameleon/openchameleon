@@ -13,10 +13,10 @@ import type { Clock, Random, TimerHandle } from './clock.js'
 import { Events } from './events.js'
 import { exposureSink } from './exposure.js'
 import { Management } from './management.js'
-import type { ManagementContext, Replaced } from './management.js'
+import type { ManagementContext } from './management.js'
 import type { Expose } from './exposure.js'
 import { entryOf, loadDocument, UNREACHABLE_MESSAGE } from './documents.js'
-import type { Loaded, StoredCopy, StoreFailure } from './documents.js'
+import type { Loaded, Seen, StoredCopy, StoreFailure } from './documents.js'
 import { readAsked, readListed } from './pass.js'
 import type { Pass, PassFailure, PassInput, RefusedDocument } from './pass.js'
 import { Reporter } from './reporter.js'
@@ -78,6 +78,9 @@ const consoleLogger: Logger = {
 
 /** The longest a pass over the store may take: three intervals, and never under 30 seconds. */
 export const MIN_PASS_DEADLINE_MS = 30_000
+
+/** The longest one read of `refreshInstance` may take: a caller waits for it, whatever the interval. */
+export const INSTANCE_READ_DEADLINE_MS = 30_000
 
 function makeCheck(
   shape: JsonValue,
@@ -271,8 +274,8 @@ interface Waiter {
 
 /**
  * The runtime behind `OpenChameleon.create` and `createInBackground`: it loads every instance's document, serves them from
- * an immutable snapshot that is replaced whole, refreshes on a jittered timer with one listing per
- * pass, and keeps the last good copy when the store fails. Time and randomness come in through
+ * an immutable snapshot that is replaced whole, refreshes on a jittered timer (one listing for each
+ * pass, or one read for each instance asked for), and keeps the last good copy when the store fails. Time and randomness come in through
  * {@link RuntimeDeps}.
  */
 export class Runtime implements Chameleon {
@@ -290,7 +293,7 @@ export class Runtime implements Chameleon {
   readonly #waiters = new Set<Waiter>()
   /** Pending while somebody waits for `ready`; the one timer of a background load that holds the process. */
   #hold: TimerHandle | undefined
-  /** The longest a pass over the store, or the read of one instance, may take. */
+  /** The longest a pass over the store may take. */
   readonly #deadlineMs: number
   /** True when the object exists before the load: only then can a default be served too early. */
   readonly #inBackground: boolean
@@ -300,6 +303,11 @@ export class Runtime implements Chameleon {
    * write brought since. `undefined` for everything the store has.
    */
   readonly #asked: Set<string> | undefined
+  /**
+   * The names given in the `instances` option whose document was not looked for yet: one that no
+   * document has is a likely typing mistake.
+   */
+  readonly #toLookUp: Set<string>
   /** The instances `INSTANCE_NOT_LOADED` was said for since they were last let go. */
   readonly #notLoadedSaid = new Set<string>()
   #snapshot: Snapshot = { entries: new Map(), views: new Map() }
@@ -307,10 +315,11 @@ export class Runtime implements Chameleon {
   #deadline: TimerHandle | undefined
   #fallback: TimerHandle | undefined
   #refused: ReadonlyMap<string, RefusedDocument> = new Map()
-  #readOrder = 0
-  readonly #rememberedOrder = new Map<string, number>()
-  /** For each instance a refresh brought or took away: the `#readOrder` number its read began at. */
-  readonly #refreshedOrder = new Map<string, number>()
+  /** Numbers the moments the store is asked and answers. */
+  #order = 0
+  readonly #nextOrder = (): number => ++this.#order
+  /** When the store was seen to hold what this server knows of an instance. */
+  readonly #known = new Map<string, Seen>()
   #closed = false
   /** False until a listing of the store has answered: until then every instance serves its default. */
   #started = false
@@ -344,6 +353,7 @@ export class Runtime implements Chameleon {
     )
     this.#inBackground = inBackground
     this.#asked = options.instances === undefined ? undefined : new Set(options.instances)
+    this.#toLookUp = new Set(options.instances)
     this.#staleness = new Staleness(this.#clock.now())
     const { onExposure } = options
     this.#exposure =
@@ -442,11 +452,9 @@ export class Runtime implements Chameleon {
         const input: PassInput = {
           adapter: this.#adapter,
           limits: this.#limits,
-          // Taken before the store is asked, so a write that lands during the pass shows as a change
-          // from this base and is kept at the finish.
           current: this.#snapshot.entries,
           refused: this.#refused,
-          nextOrder: () => ++this.#readOrder,
+          nextOrder: this.#nextOrder,
           stopped: () => settled || this.#closed,
           reading: (found) => (soFar = found),
         }
@@ -590,11 +598,18 @@ export class Runtime implements Chameleon {
     // for a name this process wrote during the pass: the next pass reads that name again and
     // corrects both, and what is served is already the written entry.
     this.#refused = pass.refusedVersions
-    const { entries, changed, removed } = this.#withoutWritten(pass)
-    const touched = [...changed, ...removed]
-    if (touched.length > 0) {
-      this.#swap(entries, touched)
-      for (const name of touched) this.#refreshedOrder.set(name, pass.askedAt(name))
+    // What a write or `refreshInstance` taught this server while the pass ran is kept, unless the pass
+    // asked later. An instance that was let go meanwhile stays gone.
+    const isNews = (name: string): boolean =>
+      this.#isAsked(name) && !this.#knownAfter(name, pass.seen(name))
+    const changed = [...pass.changed.keys()].filter(isNews)
+    const removed = pass.removed.filter((name) => this.#snapshot.entries.has(name) && isNews(name))
+    if (changed.length > 0 || removed.length > 0) {
+      const entries = new Map(this.#snapshot.entries)
+      for (const name of changed) entries.set(name, pass.changed.get(name) as SnapshotEntry)
+      for (const name of removed) entries.delete(name)
+      for (const name of [...changed, ...removed]) this.#known.set(name, pass.seen(name))
+      this.#swap(entries, [...changed, ...removed])
     }
     // A listener told of a refused payload may have closed it.
     if (this.#closed) return
@@ -607,10 +622,11 @@ export class Runtime implements Chameleon {
     this.#reportSkipped(pass.skipped)
     const nothing = pass.listed.size === 0 && this.#asked?.size !== 0
     if (!wasReady && this.#ready && nothing) this.#reportNoDocument()
-    if (starting) {
-      // A name in the `instances` option that no document has is a likely typing mistake.
-      const names = new Set([...this.#instances.keys(), ...(this.#asked ?? [])])
-      for (const name of names) this.#reportNotFound(name)
+    if (starting) for (const name of this.#instances.keys()) this.#reportNotFound(name)
+    for (const name of this.#toLookUp) {
+      if (pass.unread.includes(name)) continue
+      this.#toLookUp.delete(name)
+      this.#reportNotFound(name)
     }
     this.#count(pass, startedAt)
     // Frozen: both events, and every listener, get this same object.
@@ -657,9 +673,11 @@ export class Runtime implements Chameleon {
     }
   }
 
-  /** Say why a default was served, when it is because this server lacks the instance's document. */
-  #explainDefault(name: string): void {
-    if (this.#isAsked(name)) {
+  /** Say why a default was served, when it is because the instance has no document to serve from. */
+  #explainDefault(instance: RuntimeInstance<unknown>): void {
+    const { name } = instance
+    const letGo = this.#instances.get(name) !== instance
+    if (!letGo && this.#isAsked(name)) {
       if (this.#inBackground) this.#sayNotReady()
       return
     }
@@ -668,8 +686,9 @@ export class Runtime implements Chameleon {
     this.#reporter.emitDeferred({
       code: 'INSTANCE_NOT_LOADED',
       instance: name,
-      message:
-        'getVariation served a default because this server does not hold the instance: name it in the instances option, or call refreshInstance first',
+      message: letGo
+        ? 'getVariation served a default because its instance was let go by releaseInstance: call getInstance again'
+        : 'getVariation served a default because this server does not hold the instance: name it in the instances option, or call refreshInstance, which resolves to null when the store has no document for it',
     })
   }
 
@@ -828,37 +847,11 @@ export class Runtime implements Chameleon {
   }
 
   /**
-   * What a finished pass may install. A document this process wrote while the pass ran is newer
-   * than anything the pass read, so for every instance whose current entry is no longer the one the
-   * pass started from, the current entry stays and the pass's reading of it is dropped. The same goes
-   * for an instance that `refreshInstance` took on or `releaseInstance` let go meanwhile.
+   * Whether this server learned something about the instance after the store was asked for `seen`. If
+   * not, `seen` is surely newer than what it knows.
    */
-  #withoutWritten(pass: Pass & { readonly ok: true }): {
-    readonly entries: ReadonlyMap<string, SnapshotEntry>
-    readonly changed: readonly string[]
-    readonly removed: readonly string[]
-  } {
-    const live = this.#snapshot.entries
-    const written = new Set<string>()
-    for (const name of new Set([...pass.base.keys(), ...live.keys()])) {
-      if (live.get(name) !== pass.base.get(name)) written.add(name)
-    }
-    // Let go of while the pass was reading it.
-    for (const name of pass.changed) if (!this.#isAsked(name)) written.add(name)
-    if (written.size === 0) {
-      return { entries: pass.entries, changed: pass.changed, removed: pass.removed }
-    }
-    const entries = new Map(pass.entries)
-    for (const name of written) {
-      const entry = live.get(name)
-      if (entry === undefined) entries.delete(name)
-      else entries.set(name, entry)
-    }
-    return {
-      entries,
-      changed: pass.changed.filter((name) => !written.has(name)),
-      removed: pass.removed.filter((name) => !written.has(name)),
-    }
+  #knownAfter(name: string, { asked }: Seen): boolean {
+    return asked < (this.#known.get(name)?.answered ?? 0)
   }
 
   #reportStale(ageMs: number | null, affected: readonly string[]): void {
@@ -900,7 +893,7 @@ export class Runtime implements Chameleon {
     if (validate !== undefined && !check(frozen.value)) {
       throw new ValidationError('INVALID_PAYLOAD', 'the default fails its own validate')
     }
-    const instance = new RuntimeInstance<unknown>(
+    const instance: RuntimeInstance<unknown> = new RuntimeInstance<unknown>(
       name,
       frozen.value,
       check,
@@ -909,7 +902,7 @@ export class Runtime implements Chameleon {
       this.#exposure,
       this.#managementContext(name, check),
       this.#inBackground || this.#asked !== undefined
-        ? () => this.#explainDefault(name)
+        ? () => this.#explainDefault(instance)
         : undefined,
     )
     this.#instances.set(name, instance)
@@ -934,34 +927,32 @@ export class Runtime implements Chameleon {
       limits: this.#limits,
       clock: this.#clock,
       ...(check === undefined ? {} : { check }),
-      readOrder: () => ++this.#readOrder,
+      nextOrder: this.#nextOrder,
       held: () => this.#snapshot.entries.get(name),
-      observed: (copy, order, wrote) => {
-        if (wrote !== undefined) this.#remember(name, copy, order, wrote)
-      },
+      observed: (copy, wrote) =>
+        wrote === undefined ? undefined : this.#remember(name, copy, wrote),
     }
   }
 
   /**
-   * A document this process just wrote is the freshest copy: serve it without waiting for a
-   * refresh. Writes to one instance are compare-and-set, so each later write read the document its
-   * predecessor wrote, after that write landed and so after the predecessor's own read came back:
-   * the order the reads came back in is the order the writes landed in. A result that arrives
-   * after a later write's result is older and is dropped. So is one that arrives after a refresh
-   * which asked the store later than this write's own read did, and got something else than the
-   * document this write replaced: it saw this write, or one after it. It never rejects the call whose
-   * write already landed: if the copy cannot be installed the next refresh serves the document.
+   * Serve a document this process just wrote without waiting for a refresh. When the store was read
+   * while the write was under way, it cannot be told which of the two is newer, so the store is asked
+   * again. It never rejects the call whose write has landed: if the copy cannot be installed the next
+   * refresh serves the document.
    */
-  #remember(name: string, copy: StoredCopy, order: number, wrote: Replaced): void {
-    if (order < (this.#rememberedOrder.get(name) ?? 0)) return
-    const refreshed = (this.#refreshedOrder.get(name) ?? 0) > order
-    if (refreshed && this.#snapshot.entries.get(name)?.version !== wrote.version) return
+  async #remember(name: string, copy: StoredCopy, wrote: Seen): Promise<void> {
     try {
+      if (this.#knownAfter(name, wrote)) {
+        if (this.#snapshot.entries.get(name)?.version !== copy.version) {
+          await this.refreshInstance(name)
+        }
+        return
+      }
       const entries = new Map(this.#snapshot.entries)
       entries.set(name, entryOf(name, copy))
       this.#asked?.add(name)
+      this.#known.set(name, wrote)
       this.#swap(entries, [name])
-      this.#rememberedOrder.set(name, order)
     } catch {
       // The write has landed and the store is unaffected; only this process's copy is behind.
     }
@@ -986,16 +977,17 @@ export class Runtime implements Chameleon {
   /** Read one instance's document, serve what came back, and say which version is held then. */
   async #readInstance(name: string): Promise<{ readonly configVersion: string | null }> {
     for (;;) {
-      // Also for a call that waited for another one's read, which close() has ended.
-      if (this.#closed) throw closedBeforeRead()
       const before = this.#snapshot.entries.get(name)
-      const order = ++this.#readOrder
-      const loaded = await this.#boundedRead(name, before?.version)
-      // A refresh or a write of this process put another document in place meanwhile. Versions do not
-      // say which of two documents is newer, so the store is asked again.
-      if (this.#closed || this.#snapshot.entries.get(name) !== before) continue
-      this.#refreshedOrder.set(name, order)
+      const asked = this.#nextOrder()
+      // Also for a call that waited for another one's read, which close() has ended.
+      const loaded = this.#closed ? undefined : await this.#boundedRead(name, before?.version)
+      if (loaded === undefined || this.#closed) throw closedBeforeRead()
+      const seen = { asked, answered: this.#nextOrder() }
+      // A refresh or a write of this process learned something else meanwhile, or the instance was let
+      // go. Which is newer cannot be told, so the store is asked again.
+      if (this.#knownAfter(name, seen) || this.#snapshot.entries.get(name) !== before) continue
       if (loaded.kind === 'gone') {
+        this.#known.set(name, seen)
         this.#install(name, undefined)
         return { configVersion: null }
       }
@@ -1005,6 +997,7 @@ export class Runtime implements Chameleon {
       }
       this.#readAlone.add(name)
       this.#asked?.add(name)
+      this.#known.set(name, seen)
       if (entry !== before) this.#install(name, entry)
       return { configVersion: entry.configVersion }
     }
@@ -1020,8 +1013,8 @@ export class Runtime implements Chameleon {
     this.#asked.delete(name)
     this.#notLoadedSaid.delete(name)
     this.#readAlone.delete(name)
-    this.#rememberedOrder.delete(name)
-    this.#refreshedOrder.delete(name)
+    this.#toLookUp.delete(name)
+    this.#known.delete(name)
     this.#instances.get(name)?.letGo()
     this.#instances.delete(name)
     const entries = new Map(this.#snapshot.entries)
@@ -1040,11 +1033,11 @@ export class Runtime implements Chameleon {
         resolve(loaded)
       }
       const giveUp = (): void => {
-        const cause = new Error(`the store did not answer within ${this.#deadlineMs} ms`)
+        const cause = new Error(`the store did not answer within ${INSTANCE_READ_DEADLINE_MS} ms`)
         settle({ kind: 'failed', failure: 'unreachable', cause })
       }
       // Held: the caller is waiting, and the program may have nothing else running.
-      const timer = this.#clock.setTimeout(giveUp, this.#deadlineMs, { hold: true })
+      const timer = this.#clock.setTimeout(giveUp, INSTANCE_READ_DEADLINE_MS, { hold: true })
       this.#giveUp.add(giveUp)
       loadDocument(this.#adapter, name, known, this.#limits).then(settle, () => giveUp())
     })

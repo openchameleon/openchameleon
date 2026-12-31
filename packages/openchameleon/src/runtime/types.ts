@@ -469,7 +469,8 @@ export interface Chameleon {
    * Stop holding the instance called `name`, with the `instances` option: its memory is given back and
    * refreshes no longer read it. The document stays in the store. What `getInstance` returned for it
    * serves its default from then on; to use the instance again, call `refreshInstance` and
-   * `getInstance` again. Does nothing for an instance that is not held. Throws a `TypeError` without
+   * `getInstance` again. A write made through this object holds its instance, also one that is still
+   * under way when it is let go. Does nothing for an instance that is not held. Throws a `TypeError` without
    * the `instances` option, where a server holds everything the store has.
    */
   releaseInstance(name: string): void

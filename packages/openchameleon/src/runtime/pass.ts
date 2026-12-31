@@ -2,7 +2,7 @@ import type { DocumentLimits } from '../core/document.js'
 import type { IStorageAdapter } from '../storage/adapter.js'
 import { instanceNameFromKey } from '../storage/instance-keys.js'
 import { forEachLimit, loadDocument } from './documents.js'
-import type { Loaded, StoreFailure } from './documents.js'
+import type { Loaded, Seen, StoreFailure } from './documents.js'
 import type { SnapshotEntry } from './snapshot.js'
 
 /** Documents read at once. */
@@ -27,13 +27,12 @@ export type Pass =
   | { readonly ok: false; readonly failure: PassFailure; readonly cause?: unknown }
   | {
       readonly ok: true
-      /** The order number of the moment the pass asked the store about this instance. */
-      readonly askedAt: (name: string) => number
-      /** The entries the pass started from: a write that lands during the pass replaces one of them. */
-      readonly base: ReadonlyMap<string, SnapshotEntry>
-      readonly entries: ReadonlyMap<string, SnapshotEntry>
-      readonly changed: readonly string[]
+      /** The documents that are new or changed, by instance name. */
+      readonly changed: ReadonlyMap<string, SnapshotEntry>
+      /** The instances held that have no document any more. */
       readonly removed: readonly string[]
+      /** When the store was asked about an instance in `changed` or `removed`, and answered. */
+      readonly seen: (name: string) => Seen
       /** Every document the store has that is refused: new refusals and ones remembered. */
       readonly refused: readonly { readonly name: string; readonly loaded: Loaded }[]
       /** The refused documents' versions, kept so an unchanged one is not downloaded again. */
@@ -52,11 +51,11 @@ export type Pass =
 export interface PassInput {
   readonly adapter: IStorageAdapter
   readonly limits: DocumentLimits
-  /** What the server holds, taken before the store is asked. */
+  /** What the server holds when the pass begins. */
   readonly current: ReadonlyMap<string, SnapshotEntry>
   /** The documents refused before. */
   readonly refused: ReadonlyMap<string, RefusedDocument>
-  /** Numbers the moments the store is asked, in the order they come. */
+  /** Numbers the moments the store is asked and answers, in the order they come. */
   readonly nextOrder: () => number
   /** True once the pass was given up: no further read starts. */
   readonly stopped: () => boolean
@@ -66,9 +65,8 @@ export interface PassInput {
 
 /** What is known before any document is read. */
 interface Plan {
-  readonly askedAt: number
-  /** The names to account for, each with the version a listing showed for it. */
-  readonly versions: ReadonlyMap<string, string | undefined>
+  /** What a listing showed: each document's version. Absent when the store was not listed. */
+  readonly listing?: { readonly versions: ReadonlyMap<string, string>; readonly seen: Seen }
   readonly skipped: readonly string[]
   /** The unchanged documents that were refused before. */
   readonly remembered: ReadonlyMap<string, RefusedDocument>
@@ -78,7 +76,7 @@ interface Plan {
 /** One listing of the store, then a read of each document that is new or changed. */
 export async function readListed(input: PassInput): Promise<Pass> {
   const { adapter, limits, current, refused } = input
-  const askedAt = input.nextOrder()
+  const asked = input.nextOrder()
   let listed
   try {
     listed = await adapter.list('', { maxBytes: limits.maxDocumentBytes })
@@ -86,6 +84,7 @@ export async function readListed(input: PassInput): Promise<Pass> {
     return { ok: false, failure: 'failed', cause }
   }
   if (!listed.ok) return { ok: false, failure: listed.kind }
+  const seen = { asked, answered: input.nextOrder() }
   const skipped: string[] = []
   for (const key of listed.skipped ?? []) {
     const name = instanceNameFromKey(key)
@@ -109,38 +108,38 @@ export async function readListed(input: PassInput): Promise<Pass> {
     if (known !== undefined && known.version === version) remembered.set(name, known)
     else toRead.push(name)
   }
-  return readDocuments(input, { askedAt, versions, skipped: skipped.sort(), remembered, toRead })
+  const listing = { versions, seen }
+  return readDocuments(input, { listing, skipped: skipped.sort(), remembered, toRead })
 }
 
 /** One read of each instance in `asked`, and no listing: an unchanged document sends no bytes. */
 export async function readAsked(input: PassInput, asked: ReadonlySet<string>): Promise<Pass> {
-  const toRead = [...asked].sort()
   const pass = await readDocuments(input, {
-    askedAt: input.nextOrder(),
-    versions: new Map(toRead.map((name) => [name, undefined])),
     skipped: [],
     remembered: new Map(),
-    toRead,
+    toRead: [...asked].sort(),
   })
-  // As with a listing that shows nothing: every document gone at once is a wrong place, not a clean-up.
-  const emptied = pass.ok && input.current.size > 0 && toRead.length > 0 && pass.listed.size === 0
+  // As with a listing that shows nothing: held documents that go when no other one is seen to be
+  // there are a sign of a wrong place, not of a clean-up.
+  const emptied = pass.ok && pass.removed.length > 0 && pass.listed.size === pass.unread.length
   return emptied ? { ok: false, failure: 'empty' } : pass
 }
 
 async function readDocuments(input: PassInput, plan: Plan): Promise<Pass> {
   const { adapter, limits, current, refused } = input
   const results = new Map<string, Loaded>()
-  const askedAt = new Map<string, number>()
-  const soFar = (): Pass => assemble(input, plan, results, askedAt)
+  const seen = new Map<string, Seen>()
+  const soFar = (): Pass => assemble(input, plan, results, seen)
   input.reading(soFar)
   await forEachLimit(
     plan.toRead,
     READ_CONCURRENCY,
     async (name) => {
-      askedAt.set(name, input.nextOrder())
+      const asked = input.nextOrder()
       const before = refused.get(name)
       const known = before?.version ?? current.get(name)?.version
       const loaded = await loadDocument(adapter, name, known, limits)
+      seen.set(name, { asked, answered: input.nextOrder() })
       // Unchanged since it was refused: refused still.
       const same = loaded.kind === 'unchanged' && before?.version !== undefined
       results.set(name, same ? before.loaded : loaded)
@@ -155,18 +154,13 @@ function assemble(
   { current }: PassInput,
   plan: Plan,
   results: ReadonlyMap<string, Loaded>,
-  askedAt: ReadonlyMap<string, number>,
+  seen: ReadonlyMap<string, Seen>,
 ): Pass {
-  const { versions, skipped, remembered, toRead } = plan
-  const entries = new Map(current)
-  const listed = new Set([...versions.keys(), ...skipped])
-  const changed: string[] = []
-  const removed: string[] = []
-  for (const name of current.keys()) {
-    if (versions.has(name)) continue
-    entries.delete(name)
-    removed.push(name)
-  }
+  const { listing, skipped, remembered, toRead } = plan
+  const listed = new Set([...(listing?.versions.keys() ?? toRead), ...skipped])
+  const changed = new Map<string, SnapshotEntry>()
+  const removed =
+    listing === undefined ? [] : [...current.keys()].filter((name) => !listing.versions.has(name))
   const refusedVersions = new Map(remembered)
   const refused = [...remembered].map(([name, { loaded }]) => ({ name, loaded }))
   const unread: string[] = []
@@ -186,18 +180,21 @@ function assemble(
     }
     switch (loaded.kind) {
       case 'ok':
-        entries.set(name, loaded.entry)
-        changed.push(name)
+        // Not when it is held again already: refreshInstance was faster, or the old bytes are back.
+        if (loaded.entry.version !== current.get(name)?.version) changed.set(name, loaded.entry)
         break
       case 'gone':
-        listed.delete(name)
-        if (entries.delete(name)) removed.push(name)
+        if (listing === undefined) listed.delete(name)
+        if (current.has(name)) removed.push(name)
         break
       case 'refused':
         refused.push({ name, loaded })
         // The version of the bytes that were read, when the store gives it: the listing's may be of a
         // good document that was being written again, and must not be remembered as refused.
-        refusedVersions.set(name, { version: loaded.version ?? versions.get(name), loaded })
+        refusedVersions.set(name, {
+          version: loaded.version ?? listing?.versions.get(name),
+          loaded,
+        })
         break
       case 'unchanged':
         break
@@ -206,11 +203,9 @@ function assemble(
   refused.sort((a, b) => (a.name < b.name ? -1 : 1))
   return {
     ok: true,
-    askedAt: (name) => askedAt.get(name) ?? plan.askedAt,
-    base: current,
-    entries,
     changed,
     removed: removed.sort(),
+    seen: (name) => seen.get(name) ?? (listing as NonNullable<Plan['listing']>).seen,
     refused,
     refusedVersions,
     skipped,

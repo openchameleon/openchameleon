@@ -18,7 +18,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 
 ### Fixed
 
-- When a server's own write was answered late by the store, and it had read a newer document of another writer meanwhile, it put its own older document back in memory until the next refresh. It now keeps the newer one. The store was never affected.
+- When the store answered a server late, an older document could replace a newer one in that server's memory until the next refresh: its own write over a later one of another writer, for example. A server now takes an answer only when it asked for it after the last thing it had learned about the instance. The store was never affected.
 
 ## [0.3.1] — 2026-12-28
 
