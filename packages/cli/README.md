@@ -850,7 +850,8 @@ With `--only`, the line says first to do nothing if your application already ser
 never says to import into another prefix, since the instances moved before are served from this one.
 
 A rerun works the new names out again, so a name can pass from one old name to another. Where what the target holds
-may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix.
+may be another old one's, the line never says to deactivate or delete it: it says to import into a new empty prefix (with `--only`, to keep
+the prefix and leave this instance on the old library).
 
 An instance that the root index lists as live, and whose own index names no live experiment, is named in a warning in
 the `SUMMARY`; the exit code is not changed by it.
