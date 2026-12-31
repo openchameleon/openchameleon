@@ -114,15 +114,7 @@ export async function readListed(input: PassInput): Promise<Pass> {
 
 /** One read of each instance in `asked`, and no listing: an unchanged document sends no bytes. */
 export async function readAsked(input: PassInput, asked: ReadonlySet<string>): Promise<Pass> {
-  const pass = await readDocuments(input, {
-    skipped: [],
-    remembered: new Map(),
-    toRead: [...asked].sort(),
-  })
-  // As with a listing that shows nothing: held documents that go when no other one is seen to be
-  // there are a sign of a wrong place, not of a clean-up.
-  const emptied = pass.ok && pass.removed.length > 0 && pass.listed.size === pass.unread.length
-  return emptied ? { ok: false, failure: 'empty' } : pass
+  return readDocuments(input, { skipped: [], remembered: new Map(), toRead: [...asked].sort() })
 }
 
 async function readDocuments(input: PassInput, plan: Plan): Promise<Pass> {
@@ -199,6 +191,11 @@ function assemble(
       case 'unchanged':
         break
     }
+  }
+  // As with a listing that shows nothing: held documents that go when no other one is seen to be
+  // there are a sign of a wrong place, not of a clean-up. One that could not be read may be there.
+  if (listing === undefined && removed.length > 0 && listed.size === unread.length) {
+    return { ok: false, ...(failed ?? { failure: 'empty' }) }
   }
   refused.sort((a, b) => (a.name < b.name ? -1 : 1))
   return {

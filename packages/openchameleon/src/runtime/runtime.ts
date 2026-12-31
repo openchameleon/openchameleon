@@ -14,7 +14,7 @@ import { Management } from './management.js'
 import type { ManagementContext } from './management.js'
 import type { Exposures } from './exposure.js'
 import { entryOf, loadDocument, UNREACHABLE_MESSAGE } from './documents.js'
-import type { Loaded, Seen, StoredCopy, StoreFailure } from './documents.js'
+import type { Loaded, Seen, StoredCopy, StoreFailure, Wrote } from './documents.js'
 import { readAsked, readListed } from './pass.js'
 import type { Pass, PassFailure, PassInput, RefusedDocument } from './pass.js'
 import { frozenDefault, payloadCheck, writeCheck } from './payload-check.js'
@@ -594,7 +594,10 @@ export class Runtime implements Chameleon {
     // asked later. An instance that was let go meanwhile stays gone.
     const isNews = (name: string): boolean =>
       this.#isAsked(name) && !this.#knownAfter(name, pass.seen(name))
-    const changed = [...pass.changed.keys()].filter(isNews)
+    // Nor is the very document that is held: a write or `refreshInstance` brought it first.
+    const isHeld = (name: string): boolean =>
+      pass.changed.get(name)?.version === this.#snapshot.entries.get(name)?.version
+    const changed = [...pass.changed.keys()].filter((name) => isNews(name) && !isHeld(name))
     const removed = pass.removed.filter((name) => this.#snapshot.entries.has(name) && isNews(name))
     if (changed.length > 0 || removed.length > 0) {
       const entries = new Map(this.#snapshot.entries)
@@ -923,12 +926,14 @@ export class Runtime implements Chameleon {
    * again. It never rejects the call whose write has landed: if the copy cannot be installed the next
    * refresh serves the document.
    */
-  async #remember(name: string, copy: StoredCopy, wrote: Seen): Promise<void> {
+  async #remember(name: string, copy: StoredCopy, wrote: Wrote): Promise<void> {
     try {
-      if (this.#knownAfter(name, wrote)) {
-        if (this.#snapshot.entries.get(name)?.version !== copy.version) {
-          await this.refreshInstance(name)
-        }
+      const held = this.#snapshot.entries.get(name)?.version
+      // Held is the very document this write replaced: the write is the newer one. That no document
+      // was there says nothing, since it may have been deleted again.
+      const follows = held !== undefined && held === wrote.replaced
+      if (!follows && this.#knownAfter(name, wrote)) {
+        if (held !== copy.version) await this.refreshInstance(name)
         return
       }
       const entries = new Map(this.#snapshot.entries)

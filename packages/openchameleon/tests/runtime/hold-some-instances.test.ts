@@ -191,18 +191,32 @@ describe('the instances option', () => {
     ])
   })
 
-  it('every document gone at once is told from a clean-up also when one of them could not be read', async () => {
+  it('documents gone while no other one could be read are kept, and the log speaks of the read that failed', async () => {
     const h = await startHarness(three, { instances: ['checkout', 'paywall', 'search'] })
     h.adapter.remove('checkout')
     h.adapter.remove('paywall')
     h.adapter.readFaultFor = { name: 'search', fault: 'unreachable' }
     await refresh(h)
     expect(h.chameleon.getAllInstances()).toEqual(['checkout', 'paywall', 'search'])
-    expect(h.lines('STORE_EMPTY')).toHaveLength(1)
+    expect(h.lines('STORE_EMPTY')).toEqual([])
+    expect(h.lines('REFRESH_FAILED')).toMatchObject([{ fields: { error: 'unreachable' } }])
     // One that is seen to be there: the others were removed.
     h.adapter.readFaultFor = undefined
     await refresh(h)
     expect(h.chameleon.getAllInstances()).toEqual(['search'])
+  })
+
+  it('they are kept too when that read never answers and the refresh is given up', async () => {
+    const h = await startHarness(three, { instances: ['checkout', 'search'] })
+    h.adapter.remove('checkout')
+    const read = h.adapter.read.bind(h.adapter)
+    h.adapter.read = (key, options) =>
+      key === 'search.json' ? new Promise(() => undefined) : read(key, options)
+    await refresh(h)
+    await h.clock.advance(3 * INTERVAL)
+    expect(h.lines('REFRESH_FAILED')).toHaveLength(1)
+    expect(h.chameleon.getAllInstances()).toEqual(['checkout', 'search'])
+    expect(h.lines('STORE_EMPTY')).toEqual([])
   })
 
   it('raises no change for a document that is held again already', async () => {
