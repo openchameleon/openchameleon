@@ -390,7 +390,7 @@ export interface Instance<T> extends ManagementHandle<T> {
   /**
    * As `getVariation`, but records nothing. Call `record` when the user has been shown it, and call
    * it at the same moment in every arm, the control included: a user who is peeked and never
-   * recorded is left out of the result.
+   * recorded, by this or any other call, is left out of the result.
    */
   peekVariation(id: string | number, options?: GetVariationOptions): PeekedVariation<T>
 }

@@ -670,7 +670,7 @@ Figure: one request path, two endings (expected)
 - The result object is new for each call and frozen.
 - A clock that cannot make a timestamp at the peek gives `exposure: null` and an `ON_EXPOSURE_FAILED` line; the
   view is unaffected.
-- A user who is peeked and never recorded is not in the result, and recording must not depend on the arm.
+- A user who is peeked and never recorded, by this or any other call, is not in the result, and recording must not depend on the arm.
 
 The event has eleven fields and nothing else (never the payload, the locale or anything about the user):
 

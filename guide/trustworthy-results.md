@@ -97,7 +97,7 @@ again at the end.
 **Usual causes.**
 
 - Your code sends the event, calls `getVariation`, or calls the `record()` of a peek at a later point in one arm than in the other.
-- Your code peeks and never records, in one arm or in all: those users are not in the result.
+- Your code peeks, and records in one arm and not in another: the users it skips are missing from that arm alone.
 - One arm crashes, redirects or loads so slowly that users leave before the event is sent.
 - A queue of yours drops events, or `onExposure` throws (look for `ON_EXPOSURE_FAILED` in the log).
 - A cache or a CDN serves one arm's page to people for whom `getVariation` was never called.
@@ -169,8 +169,7 @@ ships with your code, so it changes with a deploy.
 ## Repeats, lost events and payload changes
 
 **What goes wrong.** An id put in an arm records one exposure, unless the code asked to look first; then the exposure is recorded by the function, or sent from the data, that came with the answer.
-(That is `record()` and `exposure` of [`peekVariation`](usage.md#look-now-record-later).) So `onExposure` is called each time
-`getVariation` puts an id in an arm: a user who makes 40 requests gives 40 events. Counting events instead of users favors whichever arm makes people reload.
+(That is `record()` and `exposure` of [`peekVariation`](usage.md#look-now-record-later).) `onExposure` is called for every `getVariation` that puts an id in an arm, and for the first `record()` of a peek that did. So a user who makes 40 requests gives 40 events. Counting events instead of users favors whichever arm makes people reload.
 
 ```text
  request 1 ─► event, key ["paywall","paywall-2026","slideshow","user-42"]

@@ -308,16 +308,16 @@ not ASCII). What grows with traffic and what it costs is in
 
 Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
-| Calls per second (`getVariation`) | 1 instance | 250 instances |
-| --------------------------------- | ---------: | ------------: |
-| a live experiment                 |  4,080,229 |     2,875,740 |
-| with a locale                     |    442,134 |       409,089 |
-| an id that is not ASCII           |  1,151,438 |     1,005,029 |
-| no `onExposure`                   |  6,149,384 |     4,391,229 |
-| no live experiment                |  2,609,044 |     2,386,515 |
-| an invalid id                     |  4,251,844 |     2,852,014 |
-| a forced view                     | 12,495,054 |     6,052,277 |
-| `peekVariation`, never recorded   |  2,921,597 |     2,161,839 |
+| Calls per second                | 1 instance | 250 instances |
+| ------------------------------- | ---------: | ------------: |
+| a live experiment               |  4,080,229 |     2,875,740 |
+| with a locale                   |    442,134 |       409,089 |
+| an id that is not ASCII         |  1,151,438 |     1,005,029 |
+| no `onExposure`                 |  6,149,384 |     4,391,229 |
+| no live experiment              |  2,609,044 |     2,386,515 |
+| an invalid id                   |  4,251,844 |     2,852,014 |
+| a forced view                   | 12,495,054 |     6,052,277 |
+| `peekVariation`, never recorded |  2,921,597 |     2,161,839 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
@@ -386,7 +386,8 @@ record() // the user has been shown it: calls onExposure, stamped now, once at m
 
 `record()` records what was served at the peek, even if the experiment changed since. It never throws, and a failing
 `onExposure` is logged as `ON_EXPOSURE_FAILED`. `exposure` is there without an `onExposure` too, to send from anywhere
-later. Code that peeks and never records leaves those users out of the result, and recording must not depend on the
+later. A user who is peeked and never
+recorded, by this or any other call, is left out of the result, and recording must not depend on the
 arm. Three examples are in the usage guide, [Look now, record later](../../guide/usage.md#look-now-record-later).
 
 ## Manage experiments
@@ -515,6 +516,7 @@ live.state // 'live'
 - `chameleon.status()` says what this server holds: `ready`, `lastGoodRefreshAt` and each instance's
   `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
   ([below](#what-this-server-holds-status)).
+- A `record()` of a peek still calls `onExposure` after `close()`, so record before you close your sender.
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running starts no further read, applies nothing, logs nothing and
   no listener is called after `close`. Calls made after `close` keep working on the last snapshot. The timers never keep the process

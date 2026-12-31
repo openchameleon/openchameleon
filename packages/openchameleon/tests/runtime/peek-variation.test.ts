@@ -1,5 +1,6 @@
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { RATE_LIMIT_WINDOW_MS } from '@/runtime/reporter.js'
 import type { ExposureEvent, GetVariationOptions, Instance } from '@/runtime/types.js'
 import { arm, backgroundHarness, doc, startHarness } from '../helpers/runtime-kit.js'
 
@@ -159,6 +160,15 @@ describe('peekVariation: record', () => {
     expect(calls).toBe(2)
   })
 
+  it('records each of two peeks held at the same time', async () => {
+    const { events, paywall } = await start()
+    const first = paywall.peekVariation('user-1')
+    const second = paywall.peekVariation('user-2')
+    first.record()
+    second.record()
+    expect(events.map((event) => event.unitId)).toEqual(['user-1', 'user-2'])
+  })
+
   it.each([
     [
       'a throw',
@@ -167,14 +177,28 @@ describe('peekVariation: record', () => {
       },
     ],
     ['a rejection', () => Promise.reject(new TypeError('user-1'))],
-  ])('never throws, and logs ON_EXPOSURE_FAILED for %s', async (_, onExposure) => {
+  ])('never throws, logs ON_EXPOSURE_FAILED and does not try again, for %s', async (_, failure) => {
+    const onExposure = vi.fn(failure)
     const { h, paywall } = await start(live, { onExposure })
     const { record } = paywall.peekVariation('user-1')
     expect(record).not.toThrow()
     await settle()
+    // Past the log's rate limit, so that a second failure would show.
+    await h.clock.advance(RATE_LIMIT_WINDOW_MS + 1)
+    record()
+    await settle()
+    expect(onExposure).toHaveBeenCalledTimes(1)
     expect(h.lines('ON_EXPOSURE_FAILED').map((line) => line.fields)).toEqual([
       { code: 'ON_EXPOSURE_FAILED', instance: 'paywall', errorName: 'TypeError' },
     ])
+  })
+
+  it('still calls onExposure after close()', async () => {
+    const { h, events, paywall } = await start()
+    const { record } = paywall.peekVariation('user-1')
+    await h.runtime.close()
+    record()
+    expect(events).toHaveLength(1)
   })
 
   it('gives no exposure, and logs ON_EXPOSURE_FAILED, when no timestamp can be made', async () => {
