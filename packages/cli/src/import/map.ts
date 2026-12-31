@@ -1,15 +1,15 @@
 /**
  * The map of old names to new: `<path>.json` and `<path>.csv`, written only when every instance has
- * its outcome, under temporary names first, and never over a file that is there.
+ * its outcome, under temporary names first. A new map never goes over a file that is there; a run
+ * with `--only` adds to the map that is there.
  */
-import { link, lstat, open, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { link, lstat, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { UsageError } from '../errors.js'
 import { jsonText, safe } from '../text.js'
+import { addTo, mapOf, namesIn, parseMap, type ImportMap, type MapStores } from './map-model.js'
 import type { Report, Status } from './report.js'
-
-/** What of a report the map holds. */
-type Mapped = Pick<Report, 'instances'>
 
 /** One row of the map: an instance, an experiment or an arm, old names beside new ones. */
 interface MapRow {
@@ -50,9 +50,9 @@ const COLUMNS = [
   'shares',
 ] as const
 
-function rowsOf(report: Mapped): MapRow[] {
+function rowsOf(map: ImportMap): MapRow[] {
   const rows: MapRow[] = []
-  for (const instance of report.instances) {
+  for (const instance of map.instances) {
     const base = {
       oldInstance: instance.oldName,
       newInstance: instance.newName ?? '',
@@ -83,7 +83,7 @@ function rowsOf(report: Mapped): MapRow[] {
         ...experimentColumns,
         oldVariationId: '',
         oldVariationName: '',
-        oldComposite: experiment.oldKey,
+        oldComposite: experiment.oldComposite,
         newArm: '',
         seed: experiment.seed === null ? '' : String(experiment.seed),
         counts: experiment.counts?.join('/') ?? '',
@@ -95,7 +95,7 @@ function rowsOf(report: Mapped): MapRow[] {
           ...experimentColumns,
           oldVariationId: arm.oldId,
           oldVariationName: arm.oldName,
-          oldComposite: arm.oldKey,
+          oldComposite: arm.oldComposite,
           newArm: arm.newName,
           ...NO_ASSIGNMENT,
         })
@@ -103,33 +103,6 @@ function rowsOf(report: Mapped): MapRow[] {
     }
   }
   return rows
-}
-
-/** The map as JSON: every instance, experiment and arm, old names beside new, with the old `name-id` strings. */
-function mapJson(report: Mapped): string {
-  return `${jsonText({
-    instances: report.instances.map((instance) => ({
-      oldName: instance.oldName,
-      newName: instance.newName,
-      status: instance.status,
-      experiments: instance.experiments.map((experiment) => ({
-        oldComposite: experiment.oldKey,
-        oldId: experiment.oldId,
-        oldName: experiment.oldName,
-        newName: experiment.newName,
-        status: experiment.status,
-        seed: experiment.seed,
-        counts: experiment.counts,
-        shares: experiment.shares,
-        arms: experiment.arms.map((arm) => ({
-          oldComposite: arm.oldKey,
-          oldId: arm.oldId,
-          oldName: arm.oldName,
-          newName: arm.newName,
-        })),
-      })),
-    })),
-  })}\n`
 }
 
 /**
@@ -143,10 +116,12 @@ function cell(value: string): string {
   return `"${guarded.replaceAll('"', '""')}"`
 }
 
+const HEADER = COLUMNS.join(',')
+
 /** The map as CSV: one row per instance, experiment and arm, under a header row. */
-function mapCsv(report: Mapped): string {
-  const lines = [COLUMNS.join(',')]
-  for (const row of rowsOf(report)) {
+function mapCsv(map: ImportMap): string {
+  const lines = [HEADER]
+  for (const row of rowsOf(map)) {
     lines.push(
       [
         row.kind,
@@ -171,10 +146,14 @@ function mapCsv(report: Mapped): string {
   return `${lines.join('\n')}\n`
 }
 
-/** The two map files a run will write. Neither exists until the report is whole. */
+/** The two map files a run will write. Neither is touched until the report is whole. */
 export interface ReservedMap {
   readonly json: string
   readonly csv: string
+  /** True when the run adds to the map at these paths, as `--only` does. */
+  readonly adds: boolean
+  /** The new name under which that map says each old instance is in the new store. */
+  readonly names: ReadonlyMap<string, string>
 }
 
 /** Whether anything, a link included, is at `path`. */
@@ -195,11 +174,62 @@ async function isFolder(path: string): Promise<boolean> {
   }
 }
 
+const notAdded = (path: string, why: string): UsageError =>
+  new UsageError(`cannot add to the map file '${path}': ${why}, so pick another --map`)
+
+/** The text of the plain file at `path`, `undefined` when nothing is there. */
+async function heldText(path: string): Promise<string | undefined> {
+  if (!(await exists(path))) return undefined
+  try {
+    if ((await lstat(path)).isFile()) return await readFile(path, 'utf8')
+  } catch {
+    // Refused below, like anything else that is not a file to read.
+  }
+  throw notAdded(path, 'it is not a file that can be read')
+}
+
+/**
+ * The map at these paths, to add to; `undefined` when neither file is there. Anything but a map of
+ * this command for the same target is refused, and so is one made from another old store. A run from
+ * a folder may add to a map made from a bucket: a copy is how an old store is repaired.
+ */
+async function heldMap(
+  paths: Pick<ReservedMap, 'json' | 'csv'>,
+  { source, target }: MapStores,
+): Promise<ImportMap | undefined> {
+  const json = await heldText(paths.json)
+  const csv = await heldText(paths.csv)
+  if (csv !== undefined && (json === undefined || !csv.startsWith(`${HEADER}\n`))) {
+    throw notAdded(paths.csv, 'it is not the CSV of a map this command wrote')
+  }
+  if (json === undefined) return undefined
+  const map = parseMap(json)
+  if (map === undefined) {
+    throw notAdded(paths.json, 'it is not a map that release 0.4.0 or later of this command wrote')
+  }
+  const fromCopy = map.source.kind === 'bucket' && source.kind === 'folder'
+  if (!fromCopy && !isDeepStrictEqual(map.source, source)) {
+    throw notAdded(paths.json, 'it was made from another old store')
+  }
+  if (!isDeepStrictEqual(map.target, target)) {
+    throw notAdded(
+      paths.json,
+      'it was made for another store that the documents went to (use one map for each target)',
+    )
+  }
+  return map
+}
+
 /**
  * Check, before anything is read or written, that `<path>.json` and `<path>.csv` can be made: the
- * folder is there and can be written to, and neither file exists, since the map never overwrites.
+ * folder is there and can be written to, and neither file exists, since a new map never
+ * overwrites. With `addsTo`, the stores of the run, the files may instead hold their map.
  */
-export async function reserveMap(cwd: string, base: string): Promise<ReservedMap> {
+export async function reserveMap(
+  cwd: string,
+  base: string,
+  addsTo?: MapStores,
+): Promise<ReservedMap> {
   const stem = resolve(cwd, base.replace(/\.(json|csv)$/i, ''))
   const folder = dirname(stem)
   if (!(await isFolder(folder))) {
@@ -210,18 +240,27 @@ export async function reserveMap(cwd: string, base: string): Promise<ReservedMap
       `cannot create the map file '${path}': it already exists or cannot be created, and the map never overwrites, so remove it or pick another --map`,
     )
   const paths = { json: `${stem}.json`, csv: `${stem}.csv` }
-  for (const path of [paths.json, paths.csv]) {
-    if (await exists(path)) throw refuse(path)
+  let held: ImportMap | undefined
+  if (addsTo === undefined) {
+    for (const path of [paths.json, paths.csv]) {
+      if (await exists(path)) throw refuse(path)
+    }
+  } else {
+    held = await heldMap(paths, addsTo)
   }
   const probe = `${stem}.${process.pid}.probe`
   try {
     // `wx`: a file or link already at this name is never written through.
     await writeFile(probe, '', { flag: 'wx' })
   } catch {
-    throw refuse(paths.json)
+    if (held === undefined) throw refuse(paths.json)
+    throw new UsageError(
+      `cannot add to the map file '${paths.json}': its folder cannot be written to; keep the map, make the folder writable and run again`,
+    )
   }
   await rm(probe, { force: true })
-  return paths
+  const names = held === undefined ? new Map<string, string>() : namesIn(held)
+  return { ...paths, adds: addsTo !== undefined, names }
 }
 
 /**
@@ -237,11 +276,22 @@ async function moveInto(temporary: string, path: string): Promise<void> {
   }
 }
 
-/** Write each map file under a temporary name beside it, then give both their names. */
-export async function writeMap(paths: ReservedMap, report: Mapped): Promise<void> {
+/**
+ * Write each map file under a temporary name beside it, then give both their names. A map added to
+ * is read again here, so that what was written to it during the run is kept. Returns what is to be
+ * said of the entries that were there.
+ */
+export async function writeMap(
+  paths: Pick<ReservedMap, 'json' | 'csv' | 'adds'>,
+  stores: MapStores,
+  instances: Report['instances'],
+): Promise<readonly string[]> {
+  const run = mapOf(stores, instances)
+  const held = paths.adds ? await heldMap(paths, stores) : undefined
+  const { map, notes } = held === undefined ? { map: run, notes: [] } : addTo(held, run)
   const files = [
-    { path: paths.json, text: mapJson(report) },
-    { path: paths.csv, text: mapCsv(report) },
+    { path: paths.json, text: `${jsonText(map)}\n` },
+    { path: paths.csv, text: mapCsv(map) },
   ].map((file) => ({ ...file, temporary: `${file.path}.${process.pid}.tmp` }))
   const named: string[] = []
   // Only what this run created is removed again.
@@ -257,13 +307,17 @@ export async function writeMap(paths: ReservedMap, report: Mapped): Promise<void
       }
     }
     for (const { temporary, path } of files) {
-      await moveInto(temporary, path)
+      if (held === undefined) await moveInto(temporary, path)
+      // A rename replaces the file whole: a reader sees the earlier map or the new one.
+      else await rename(temporary, path)
       named.push(path)
     }
   } catch (error) {
-    await Promise.all(named.map((path) => rm(path, { force: true })))
+    // A file that replaced an earlier one stays: removing it would lose the earlier map too.
+    if (held === undefined) await Promise.all(named.map((path) => rm(path, { force: true })))
     throw error
   } finally {
     await Promise.all(made.map((temporary) => rm(temporary, { force: true })))
   }
+  return notes
 }

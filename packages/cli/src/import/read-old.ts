@@ -27,8 +27,11 @@ export interface Unread {
 
 /** Everything the old store held that the import understands. */
 export interface OldStore {
+  /** The name of every old instance, read or not, in order: the new names are made from all. */
+  readonly folders: readonly string[]
   /** In the order of their folder names. */
   readonly instances: readonly ReadInstance[]
+  /** In the order of their folder names. */
   readonly unreadable: readonly UnreadableInstance[]
   /** In the order of their paths; only a folder copy has any. */
   readonly unread: readonly Unread[]
@@ -147,8 +150,14 @@ async function readInstance(
  * read. Nothing may go missing quietly: a source with no root index or no instance is refused, and
  * an instance the root index lists, or that left other files behind, without an `index.json` is
  * listed as unreadable. Only `list` and `read` are used.
+ *
+ * The listing and the root index give every instance name. The files of an instance are read only
+ * when `wanted` says so; the others appear in `folders` alone.
  */
-export async function readOldStore(source: OldSource): Promise<OldStore> {
+export async function readOldStore(
+  source: OldSource,
+  wanted: (folder: string) => boolean = () => true,
+): Promise<OldStore> {
   const keys = await source.list()
   const active = await readRoot(source)
   const folders = keys
@@ -161,22 +170,22 @@ export async function readOldStore(source: OldSource): Promise<OldStore> {
   }
   const instances: ReadInstance[] = []
   const unreadable: UnreadableInstance[] = []
-  for (const folder of folders) {
+  for (const folder of folders.filter(wanted)) {
     const read = await readInstance(source, folder)
     if ('old' in read) instances.push(read)
     else unreadable.push(read)
   }
   const listed = new Set(active.filter((name) => !folders.includes(name)))
-  for (const folder of [...new Set([...listed, ...withoutIndex(keys, folders)])].sort()) {
+  const missing = [...new Set([...listed, ...withoutIndex(keys, folders)])].sort()
+  for (const folder of missing.filter(wanted)) {
     const why = listed.has(folder)
       ? `the index at the root lists it as live and there is no ${folder}/${INDEX}`
       : `it has files and no ${INDEX}; it may be something else in the same bucket, such as the new store`
     unreadable.push({ folder, code: 'INSTANCE_MISSING', reason: `${why}: ${MISSING}` })
   }
+  unreadable.sort((a, b) => (a.folder < b.folder ? -1 : 1))
+  const every = [...folders, ...missing].sort()
   const links = await source.links?.()
-  const unread =
-    links === undefined
-      ? []
-      : unreadOf(keys, links, [...folders, ...unreadable.map((one) => one.folder)], instances)
-  return { instances, unreadable, unread }
+  const unread = links === undefined ? [] : unreadOf(keys, links, every, instances)
+  return { folders: every, instances, unreadable, unread }
 }

@@ -82,6 +82,8 @@ A small release: nothing in it breaks, and no document changes.
 
 - **Look now, record later.** `peekVariation` answers as `getVariation` does without recording an exposure; the exposure is
   recorded by the function, or sent from the data, that comes with the answer.
+- **Moving from `aws-chameleon` one instance at a time.** `openchameleon import --only` moves the instances named,
+  and `--map` adds each to one map.
 
 ## What is next
 

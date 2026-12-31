@@ -13,6 +13,11 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Added
 
 - `instance.peekVariation(id, options)` answers as `getVariation` does and records nothing. It returns `{ view, exposure, record }`: call `record()` when the user has been shown the variation, or keep `exposure`, which is plain data, and send it from another server. For a help text, a screen that may still decide against showing it, or an email that another server sends. See [Look now, record later](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#look-now-record-later). The new type is `PeekedVariation`. An object you write yourself and type as `Instance<T>`, a test fake for instance, now needs `peekVariation` too.
+- `openchameleon import --only <old instance>` (repeatable) moves some instances of an `aws-chameleon` store and leaves the others for later. The instances named get everything a full import promises, and the same new names; the others are only counted. With `--only`, `--map` adds to the map that is there, and blocks a run that would write one instance into another's document (`NAME_IN_MAP`). A `--from-dir` run may add to a map made from a bucket, so that old data can be repaired in a copy. With `--only`, the advice starts by leaving alone an instance your application already serves from the new store. The migration guide has a section on [moving one instance at a time](https://github.com/openchameleon/openchameleon/blob/main/guide/migrating-from-aws-chameleon.md#moving-one-instance-at-a-time).
+
+### Changed
+
+- The JSON map that `import --map` writes now starts with a `source` field (the old bucket and prefix, or the folder, it was made from) and a `target` field (the store the documents went to).
 
 ## [0.3.1] — 2026-12-28
 

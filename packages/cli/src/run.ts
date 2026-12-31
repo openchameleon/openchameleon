@@ -20,6 +20,7 @@ const IMPORT_ONLY = [
   ['defaults', 'defaults'],
   ['map', 'map'],
   ['skip', 'skip'],
+  ['only', 'only'],
   ['checkIds', 'check-ids'],
   ['customValidate', 'custom-validate'],
 ] as const satisfies readonly (readonly [keyof Flags, string])[]
@@ -102,6 +103,15 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
       if (only !== undefined) throw new UsageError(`--${only[1]} is only for import`)
     }
     operatorFromEnv = flags.operator === undefined && operatorOf(io.env) !== undefined
+    let resolved: ReturnType<Context['target']> | undefined
+    const target = (): ReturnType<Context['target']> => {
+      resolved ??= (async () => {
+        const found = await resolveTarget(flags, io.cwd)
+        for (const warning of found.warnings) io.stderr.write(`warning: ${safe(warning)}\n`)
+        return found.target
+      })()
+      return resolved
+    }
     let opened: ReturnType<Context['storage']> | undefined
     const context: Context = {
       args: positionals,
@@ -112,13 +122,10 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
       flags,
       io,
       storage: () => {
-        opened ??= (async () => {
-          const { target, warnings } = await resolveTarget(flags, io.cwd)
-          for (const warning of warnings) io.stderr.write(`warning: ${safe(warning)}\n`)
-          return (io.storage ?? createStorage)(target)
-        })()
+        opened ??= (async () => (io.storage ?? createStorage)(await target()))()
         return opened
       },
+      target,
     }
     const result = await command.run(context)
     io.stdout.write(`${json ? jsonText(result.json) : result.text}\n`)

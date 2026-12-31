@@ -1,5 +1,6 @@
 import type { IStorageAdapter } from 'openchameleon/adapter-kit'
 import type { Flags } from '../args.js'
+import type { Target } from '../config/load.js'
 import type { Io } from '../io.js'
 
 /** What a command gives back: the same result as a JSON value and as text for a person. */
@@ -25,6 +26,8 @@ export interface Context {
   readonly flags: Flags
   readonly io: Io
   readonly storage: () => Promise<IStorageAdapter>
+  /** Where that store is. */
+  readonly target: () => Promise<Target>
 }
 
 /** One command of the table `run` dispatches on. */
