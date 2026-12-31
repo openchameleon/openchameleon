@@ -45,7 +45,7 @@ pnpm check
 
 A fresh clone passes `pnpm install` and then `pnpm check` with no other setup. `pnpm install` also installs the git hooks
 ([Husky](https://typicode.github.io/husky/)): `pre-commit` formats the staged files and runs the documentation checks, and
-`pre-push` runs `pnpm check`. Do not bypass a hook; if one fails, fix what it names.
+`pre-push` asks for a changeset note where one is needed and runs `pnpm check`. Do not bypass a hook; if one fails, fix what it names.
 
 For a change that is more than a line, work on a branch in its own worktree so the main checkout stays on `main`:
 
