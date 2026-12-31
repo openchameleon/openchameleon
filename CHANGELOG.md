@@ -13,6 +13,7 @@ release holds and what comes next see [`ROADMAP.md`](ROADMAP.md).
 ### Added
 
 - **Read one instance now.** `await chameleon.refreshInstance(name)` reads that instance's document from the store at once and serves it from then on, for something that cannot wait for the next refresh, such as an email that is sent once. With `{ configVersion }` it asks the store only when another version is held. See [Send something once](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#send-something-once).
+- **Hold only some instances.** `create({ instances: ['checkout', 'search'] })` reads, keeps and refreshes only those, with one conditional read for each and no listing; `[]` holds none until `refreshInstance` asks for one, and `releaseInstance(name)` lets one go. For a store with many instances of which each server needs a few. An instance that a server serves but does not hold gets its default, and the log says `INSTANCE_NOT_LOADED` once. See [One instance for each campaign](https://github.com/openchameleon/openchameleon/blob/main/guide/usage.md#one-instance-for-each-campaign).
 - **`configVersion` on every management result.** `readExperiments()`, every experiment and every write now say which version of the document they belong to: the same hash as in `status()` and in the exposure event, so a writer can tell the servers which one to use.
 
 ### Fixed

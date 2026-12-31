@@ -40,6 +40,7 @@
   - [Start and stop at a set time](#start-and-stop-at-a-set-time)
   - [Which arm for a list of ids](#which-arm-for-a-list-of-ids)
   - [Send something once](#send-something-once)
+  - [One instance for each campaign](#one-instance-for-each-campaign)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## How the pieces fit
@@ -610,7 +611,7 @@ chameleon.on('error', ({ code, instance }) => {
 
 Alert at least on these three. The others are `INSTANCE_REMOVED`, `INSTANCE_NOT_FOUND`,
 `REFRESH_FAILED` (the first failed refresh of a streak), `CONFIG_RECOVERED`, `INVALID_PAYLOAD`,
-`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED` and `NOT_READY` (a request got the default before everything
+`INVALID_ID`, `EXPOSURES_NOT_RECORDED`, `ON_EXPOSURE_FAILED`, `LISTENER_FAILED`, `INSTANCE_NOT_LOADED` (an instance is used that the `instances` option leaves out) and `NOT_READY` (a request got the default before everything
 was loaded: [start and deploy](start-and-deploy.md)).
 
 | Code                 | What it means                                                                                                                                             | What to do                                                                                  |
@@ -1308,6 +1309,47 @@ export async function subjects(campaign: string, configVersion: string, userIds:
 - Any change to the instance makes a new version, a label included. Make them before the send or after it.
 - When the store cannot be read, `refreshInstance` rejects and nothing should go out yet: try the same group of people again. Everybody keeps their arm.
 - `getVariation` records the exposure when the subject is chosen, not when the email arrives.
+
+### One instance for each campaign
+
+Each campaign that has a test gets an instance of its own, so their results never mix. After a year there are thousands, and a server needs only the ones being sent. Keep them apart from
+the instances of the product, under a prefix (or in a folder) of their own, and let the servers that send hold only what they are sending:
+
+```text
+Figure: two places, two ways to load (expected)
+
+ experiments/            checkout.json  search.json  …          the product's servers: create({ storage })
+ experiments-campaigns/  campaign-1.json … campaign-6000.json   the ones that send:    create({ storage, instances: [] })
+                                                                  refreshInstance ─► send ─► releaseInstance
+```
+
+```ts
+import { file, OpenChameleon } from 'openchameleon'
+
+const campaigns = await OpenChameleon.create({
+  storage: file({ dir: './experiments-campaigns' }),
+  instances: [],
+  onExposure: (event) => console.log(event),
+})
+
+/** Once for each group of people, on whichever server gets it. */
+export async function subjectsFor(campaign: string, configVersion: string, userIds: string[]) {
+  const held = await campaigns.refreshInstance(campaign, { configVersion })
+  if (held.configVersion !== configVersion) throw new Error('the campaign changed: stop')
+  const instance = campaigns.getInstance(campaign, { default: { subject: 'News for you' } })
+  return userIds.map((id) => ({ id, subject: instance.getVariation(id).data.subject }))
+}
+
+/** Once, on every server, when the whole campaign has been sent. */
+export function finished(campaign: string) {
+  campaigns.releaseInstance(campaign)
+}
+```
+
+- `releaseInstance` belongs at the end of the whole send, not after a group: another group may be in the middle of using it. A server that is never told holds a little too much until it restarts, and nothing else
+  goes wrong.
+- Do not delete the documents of finished campaigns: they are the record of what was sent, and they cost nothing while nobody holds them.
+- With thousands of names, `openchameleon list` still reads them all: it is meant for people.
 
 ## When something goes wrong
 

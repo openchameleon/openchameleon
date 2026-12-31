@@ -125,14 +125,15 @@ code, not by the server itself.
 `OpenChameleon.create(options)` lists the store once, reads every instance's document, builds an
 in-memory snapshot, starts a refresh timer and resolves to a `Chameleon`.
 
-| Option              | Meaning                                                                                                                                                                                                                                                                           |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                                                                           |
-| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                                                                                     |
-| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                                                                         |
-| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.                                                          |
-| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                                                                           |
-| `maxLocaleValues`   | The most payload values one document may hold across its locales, counted as in [limits and scale](../../guide/limits-and-scale.md#limits). Default 500,000. A positive integer, or `create` rejects with a `RangeError`. Give every server and tool on one store the same value. |
+| Option              | Meaning                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage`           | Required. Where the documents live: any storage adapter, such as `file({ dir })` or `s3(...)` from `@openchameleon/s3`.                                                                                                                                                                                                      |
+| `onExposure`        | Where exposures go (see [Exposure](#exposure-onexposure)). Without it a warning is logged at startup and nothing is recorded.                                                                                                                                                                                                |
+| `logger`            | Where warnings and errors go: an object with `info`, `warn` and `error` methods, each called with a message and one fields object. `console`, pino and winston fit. Default: the console.                                                                                                                                    |
+| `instances`         | The names of the instances to hold: only their documents are read, at the start and at each refresh. `[]` holds none until `refreshInstance` asks for one. Default: every instance in the store ([below](#hold-only-some-instances)). A name that breaks the grammar is `INVALID_NAME`, anything but an array a `TypeError`. |
+| `refreshIntervalMs` | How often the store is re-read, in milliseconds. Default 30,000. Each wait is the interval within plus or minus 10 %. A positive integer of at most 715,827,882 (about 8 days), or `create` rejects with a `RangeError`.                                                                                                     |
+| `maxDocumentBytes`  | The largest document read or written, in bytes. Default 1,048,576 (1 MiB). A positive integer, or `create` rejects with a `RangeError`.                                                                                                                                                                                      |
+| `maxLocaleValues`   | The most payload values one document may hold across its locales, counted as in [limits and scale](../../guide/limits-and-scale.md#limits). Default 500,000. A positive integer, or `create` rejects with a `RangeError`. Give every server and tool on one store the same value.                                            |
 
 A missing `storage` is a `TypeError`; `create` is asynchronous, so a `TypeError` or `RangeError` arrives
 as a rejection, not a throw.
@@ -483,15 +484,17 @@ live.state // 'live'
 
 - `chameleon.manage(name)` is the management handle for an instance without a default and without
   `getVariation`, for code that manages but does not serve.
-- `chameleon.getAllInstances()` is the name of every instance that has a document, in alphabetical
-  order, as of the last refresh.
-- `chameleon.getActiveInstances()` is the name of every instance whose document has a live experiment,
+- `chameleon.getAllInstances()` is the name of every instance whose document this server holds, in alphabetical
+  order, as of the last refresh: every one in the store, unless the `instances` option names some.
+- `chameleon.getActiveInstances()` is the name of every one of them whose document has a live experiment,
   in alphabetical order.
 - `chameleon.status()` says what this server holds: `ready`, `lastGoodRefreshAt` and each instance's
   `configVersion`. It is synchronous, reads memory only and never throws, also after `close`
   ([below](#what-this-server-holds-status)).
 - `chameleon.refreshInstance(name)` reads one instance's document from the store now
   ([below](#read-one-instance-now-refreshinstance)).
+- `chameleon.releaseInstance(name)` lets an instance go, with the `instances` option
+  ([below](#hold-only-some-instances)).
 - `chameleon.close()` stops the refresh loop, clears the timer and resolves at once; it is safe to
   call twice. A refresh already running starts no further read, applies nothing, logs nothing and
   no listener is called after `close`. Calls made after `close` keep working on the last snapshot. The timers never keep the process
@@ -573,6 +576,48 @@ Figure: one server and a test that starts between two refreshes (expected)
   holds a document that is refused. What this server holds keeps serving. After `close()` it rejects with `CLOSED`.
 - It raises `change` when it brought something new, once the server is ready, and never `refresh`. `lastGoodRefreshAt` does not move, since it says nothing about the
   other instances. On an object from `createInBackground` it works before the store could be listed.
+
+### Hold only some instances
+
+By default a server holds every instance in the store: one listing at each refresh, and a read of what changed. That is the simplest and, for an application's own
+instances, the cheapest. It stops being so when a store collects thousands of instances of which a server needs a few, such as one for each campaign that was ever sent.
+The `instances` option names the ones to hold:
+
+```ts
+import { file, OpenChameleon } from 'openchameleon'
+
+const chameleon = await OpenChameleon.create({
+  storage: file({ dir: './experiments' }),
+  instances: [], // none yet; or names: ['checkout', 'search']
+  onExposure: (event) => console.log(event),
+})
+
+await chameleon.refreshInstance('campaign-123') // read it now, and hold it from here on
+const campaign = chameleon.getInstance('campaign-123', { default: { subject: 'News for you' } })
+campaign.getVariation('user-1')
+
+chameleon.releaseInstance('campaign-123') // the campaign is sent: forget it; its document stays in the store
+```
+
+```text
+Figure: what a refresh reads (expected)
+
+ without the option       list the store ─► read each document that is new or changed
+ instances: ['a', 'b']    read a, if changed · read b, if changed            the store is never listed
+```
+
+- **What is held is what is refreshed**: the names given, those `refreshInstance` read, and those written through this object. `OpenChameleon.manage(name)` holds nothing, so
+  it is the one to use where many instances are only managed.
+- **Everything speaks about the instances asked for**: `create()` rejects for a fault in one of them only, `status().ready` and the events are about them, and `getAllInstances()` lists
+  the ones held. A name that has no document does not hold up the start: `INSTANCE_NOT_FOUND` names it, and it is loaded once it exists.
+- **An instance that is served but not held** gives its default, records nothing and is logged once as `INSTANCE_NOT_LOADED`. That is also how a mistyped name shows.
+- **`refreshInstance` takes an instance on** only when the store has a document for it. When the store cannot be read, it rejects and nothing is held: call it again.
+- **`releaseInstance` forgets everything about an instance** on this server: its document, its refreshes and what `getInstance` returned, which serves its default from
+  then on. Call it when nothing uses the instance any more, not after each request. To use it again, call `refreshInstance` and `getInstance` again. Without the option it throws a `TypeError`.
+- **When every document held is missing at once**, the server keeps what it has and logs `STORE_EMPTY`, as with an emptied store: that is a wrong place, not a clean-up.
+- On Amazon S3 the servers still need `s3:ListBucket`: without it S3 answers "access denied" for a document that does not exist, and the start fails.
+
+[What each choice costs](../../guide/limits-and-scale.md#all-instances-or-only-some) is in the guide.
 
 ## The file adapter: `file()`
 
@@ -752,9 +797,10 @@ event alike. A logger that throws is ignored.
 | `ON_EXPOSURE_FAILED`     | `error` | `onExposure` threw or rejected                                                                                                                                                   | `instance`, `errorName`, `errorCode` when it has one                                                                                                       |
 | `LISTENER_FAILED`        | `error` | a listener of an event threw or rejected                                                                                                                                         | `event`, `errorName`, and for `error` `forCode`                                                                                                            |
 | `NOT_READY`              | `warn`  | `getVariation` served a default before everything the store lists was loaded, on an object from `createInBackground`; once per object                                            | none                                                                                                                                                       |
+| `INSTANCE_NOT_LOADED`    | `warn`  | `getVariation` served a default for an instance the server does not hold, with the `instances` option; once per instance until it is let go                                      | `instance`                                                                                                                                                 |
 
 Lines for `getVariation`
-(`INVALID_ID`, `ON_EXPOSURE_FAILED`, `NOT_READY`) are delivered in a microtask after it returns, so neither the
+(`INVALID_ID`, `ON_EXPOSURE_FAILED`, `NOT_READY`, `INSTANCE_NOT_LOADED`) are delivered in a microtask after it returns, so neither the
 logger nor an `error` listener can delay a request. Listeners are called synchronously on the refresh
 path and are never awaited.
 

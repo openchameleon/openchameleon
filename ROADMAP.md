@@ -83,6 +83,8 @@ A small release: nothing in it breaks, and no document changes.
 - **Read one instance now.** `chameleon.refreshInstance(name)` brings one instance up to date at once, for something that is sent
   only once, and every management result says which version of the document it belongs to (`configVersion`). [Send something
   once](guide/usage.md#send-something-once) shows it.
+- **Hold only some instances.** A server can name the instances it needs, take one on while it runs and let it go again. It then reads
+  only those, however many the store has. [What each choice costs](guide/limits-and-scale.md#all-instances-or-only-some) is worked out.
 
 ## What is next
 

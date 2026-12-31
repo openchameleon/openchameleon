@@ -20,6 +20,7 @@ export const LOG_LEVELS = {
   ON_EXPOSURE_FAILED: 'error',
   LISTENER_FAILED: 'error',
   NOT_READY: 'warn',
+  INSTANCE_NOT_LOADED: 'warn',
 } as const satisfies Record<string, LogLevel>
 
 /** The stable code on every log line. */
@@ -130,6 +131,12 @@ export interface CreateOptions {
   readonly onExposure?: (event: ExposureEvent) => unknown
   /** Where warnings and errors go; the console when absent. */
   readonly logger?: Logger
+  /**
+   * The instances this server holds, by name. Only their documents are read, at the start and at each
+   * refresh, with one conditional read for each and no listing of the store. `[]` holds none until
+   * `refreshInstance` asks for one. Absent: every instance the store has.
+   */
+  readonly instances?: readonly string[]
   /** How often the store is re-read, in milliseconds. Default 30,000; at most 715,827,882 (about 8 days). */
   readonly refreshIntervalMs?: number
   /** The largest document read, in bytes. Default 1,048,576. */
@@ -404,7 +411,8 @@ export interface ManageOptions {
 /** What this server holds and how old it is, for a readiness probe or an alert. */
 export interface RuntimeStatus {
   /**
-   * True once every document the store lists was loaded, as `create` requires, or it lists none.
+   * True once every document the store lists was loaded, as `create` requires, or it lists none. With
+   * the `instances` option: once every document of the instances named was loaded or found missing.
    * From then on it stays true, since what is held keeps serving. It does not say that one
    * particular instance exists: look for that one in `instances`.
    */
@@ -428,17 +436,19 @@ export interface Chameleon {
    */
   manage(name: string): ManagementHandle
   /**
-   * The name of every instance that has a document, in alphabetical order; empty until the store
-   * has answered.
+   * The name of every instance whose document this server holds, in alphabetical order; empty until
+   * the store has answered. That is every instance in the store, unless the `instances` option names
+   * the ones to hold.
    */
   getAllInstances(): readonly string[]
-  /** The name of every instance whose document has a live experiment, in alphabetical order. */
+  /** The name of every instance held whose document has a live experiment, in alphabetical order. */
   getActiveInstances(): readonly string[]
   /** What this server holds, from memory: synchronous, never throws, also after `close()`. */
   status(): RuntimeStatus
   /**
    * Read the document of the instance called `name` from the store now, with one request, and serve
-   * it from here on, for code that cannot wait for the next refresh. Resolves to the version this
+   * it from here on, for code that cannot wait for the next refresh. With the `instances` option it is
+   * also how a running server takes on an instance that was not named. Resolves to the version this
    * server then holds, `null` when the store has no document for the name: the instance then serves
    * its default.
    *
@@ -455,6 +465,14 @@ export interface Chameleon {
     name: string,
     options?: { readonly configVersion?: string },
   ): Promise<{ readonly configVersion: string | null }>
+  /**
+   * Stop holding the instance called `name`, with the `instances` option: its memory is given back and
+   * refreshes no longer read it. The document stays in the store. What `getInstance` returned for it
+   * serves its default from then on; to use the instance again, call `refreshInstance` and
+   * `getInstance` again. Does nothing for an instance that is not held. Throws a `TypeError` without
+   * the `instances` option, where a server holds everything the store has.
+   */
+  releaseInstance(name: string): void
   /**
    * Resolves when `status().ready` is true: everything the store lists is loaded. Without
    * `timeoutMs` it waits as long as it takes. With it, it rejects with a `StartupError`

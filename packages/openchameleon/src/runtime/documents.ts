@@ -95,6 +95,8 @@ export async function loadDocument(
 ): Promise<Loaded> {
   const fetched = await readDocument(adapter, name, known, limits)
   if (fetched.kind !== 'found') return fetched
+  // An adapter that sends the bytes all the same: nothing has changed.
+  if (fetched.version === known) return { kind: 'unchanged' }
   try {
     return { kind: 'ok', entry: entryOf(name, fetched) }
   } catch (cause) {

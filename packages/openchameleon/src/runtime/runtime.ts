@@ -8,7 +8,6 @@ import { assertValidName } from '../core/names.js'
 import { jsonEqual } from '../core/lifecycle.js'
 import { matchesShape } from '../core/shape.js'
 import type { IStorageAdapter } from '../storage/adapter.js'
-import { instanceNameFromKey } from '../storage/instance-keys.js'
 import { systemClock } from './clock.js'
 import type { Clock, Random, TimerHandle } from './clock.js'
 import { Events } from './events.js'
@@ -16,8 +15,10 @@ import { exposureSink } from './exposure.js'
 import { Management } from './management.js'
 import type { ManagementContext, Replaced } from './management.js'
 import type { Expose } from './exposure.js'
-import { entryOf, loadDocument, forEachLimit, UNREACHABLE_MESSAGE } from './documents.js'
+import { entryOf, loadDocument, UNREACHABLE_MESSAGE } from './documents.js'
 import type { Loaded, StoredCopy, StoreFailure } from './documents.js'
+import { readAsked, readListed } from './pass.js'
+import type { Pass, PassFailure, PassInput, RefusedDocument } from './pass.js'
 import { Reporter } from './reporter.js'
 import type { Line } from './reporter.js'
 import { serve } from './serve.js'
@@ -63,9 +64,6 @@ export const JITTER_FRACTION = 0.1
 /** The longest `waitUntilReady` can be told to wait: the longest delay a timer holds. */
 export const MAX_WAIT_MS = 2 ** 31 - 1
 
-/** Documents read at once. */
-const READ_CONCURRENCY = 8
-
 /** What tests, and only tests, inject: the clock and the random source behind the jitter. */
 export interface RuntimeDeps {
   readonly clock?: Clock
@@ -76,62 +74,6 @@ const consoleLogger: Logger = {
   info: (message, fields) => console.info(message, fields),
   warn: (message, fields) => console.warn(message, fields),
   error: (message, fields) => console.error(message, fields),
-}
-
-/** Why a whole pass applied nothing: the store failed, or it listed no document while some are held. */
-type PassFailure = StoreFailure | 'empty'
-
-interface ReadFailure {
-  readonly failure: StoreFailure
-  readonly cause?: unknown
-}
-
-/** What one pass over the store found. */
-type Pass =
-  | { readonly ok: false; readonly failure: PassFailure; readonly cause?: unknown }
-  | {
-      readonly ok: true
-      /** The `#readOrder` number of the moment the pass asked the store about this instance. */
-      readonly askedAt: (name: string) => number
-      /** The entries the pass started from: a write that lands during the pass replaces one of them. */
-      readonly base: ReadonlyMap<string, SnapshotEntry>
-      readonly entries: ReadonlyMap<string, SnapshotEntry>
-      readonly changed: readonly string[]
-      readonly removed: readonly string[]
-      /** Every document the listing shows that is refused: new refusals and ones remembered. */
-      readonly refused: readonly { readonly name: string; readonly loaded: Loaded }[]
-      /** The refused documents' versions, kept so an unchanged one is not downloaded again. */
-      readonly refusedVersions: ReadonlyMap<string, RefusedDocument>
-      /** The instances whose stored name the adapter skipped because it is not a regular file. */
-      readonly skipped: readonly string[]
-      /** Every name the listing showed, skipped ones included. */
-      readonly listed: ReadonlySet<string>
-      /** The documents that could not be read; each keeps its last good copy, if it has one. */
-      readonly unread: readonly string[]
-      /** The first read that failed. */
-      readonly failed?: ReadFailure
-    }
-
-/** What a listing showed against the snapshot, before any document is read. */
-interface Plan {
-  readonly askedAt: (name: string) => number
-  readonly current: ReadonlyMap<string, SnapshotEntry>
-  readonly versions: ReadonlyMap<string, string>
-  readonly skipped: readonly string[]
-  /** The unchanged documents that were refused before. */
-  readonly remembered: ReadonlyMap<string, RefusedDocument>
-  readonly toRead: readonly string[]
-}
-
-/** Whether a pass has been given up, and what it has found once it has its listing. */
-interface Progress {
-  aborted: boolean
-  soFar?: () => Pass
-}
-
-interface RefusedDocument {
-  readonly version: string
-  readonly loaded: Loaded
 }
 
 /** The longest a pass over the store may take: three intervals, and never under 30 seconds. */
@@ -154,7 +96,7 @@ function makeCheck(
 export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   readonly default: T
   readonly check: PayloadCheck
-  readonly #read: (name: string) => InstanceView
+  #read: (name: string) => InstanceView
   readonly #context: ServeContext
 
   constructor(
@@ -165,7 +107,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
     report: (line: Line) => void,
     expose: Expose | undefined,
     management: ManagementContext,
-    beforeReady?: () => void,
+    noneLive?: () => void,
   ) {
     super(management)
     this.default = defaultValue
@@ -176,7 +118,7 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
       default: defaultValue as JsonValue,
       report,
       ...(expose === undefined ? {} : { expose }),
-      ...(beforeReady === undefined ? {} : { beforeReady }),
+      ...(noneLive === undefined ? {} : { noneLive }),
     }
   }
 
@@ -188,6 +130,16 @@ export class RuntimeInstance<T> extends Management<T> implements Instance<T> {
   view(): InstanceView {
     return this.#read(this.name)
   }
+
+  /** Serve the default from here on, whatever the server comes to hold under this name later. */
+  letGo(): void {
+    this.#read = emptyView
+  }
+}
+
+/** What the request path reads for an instance without a document. */
+function emptyView(name: string): InstanceView {
+  return compileInstance(name, undefined, () => true).view
 }
 
 /** Each held instance with the hash of its document, in alphabetical order. */
@@ -195,72 +147,6 @@ function versionsOf(entries: ReadonlyMap<string, SnapshotEntry>): ReadyInfo['ins
   return [...entries.values()]
     .map(({ name, configVersion }) => ({ name, configVersion }))
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-}
-
-/** The pass as far as its reads got: a document with no result counts as unread. */
-function assemble(plan: Plan, results: ReadonlyMap<string, Loaded>): Pass {
-  const { askedAt, current, versions, skipped, remembered, toRead } = plan
-  const entries = new Map(current)
-  const changed: string[] = []
-  const removed: string[] = []
-  for (const name of current.keys()) {
-    if (versions.has(name)) continue
-    entries.delete(name)
-    removed.push(name)
-  }
-  const refusedVersions = new Map(remembered)
-  const refused = [...remembered].map(([name, { loaded }]) => ({ name, loaded }))
-  const unread: string[] = []
-  let failed: ReadFailure | undefined
-  for (const name of toRead) {
-    const loaded = results.get(name)
-    if (loaded === undefined || loaded.kind === 'failed') {
-      unread.push(name)
-      failed ??=
-        loaded === undefined
-          ? { failure: 'unreachable', cause: new Error('the store did not answer in time') }
-          : {
-              failure: loaded.failure,
-              ...(loaded.cause === undefined ? {} : { cause: loaded.cause }),
-            }
-      continue
-    }
-    switch (loaded.kind) {
-      case 'ok':
-        entries.set(name, loaded.entry)
-        changed.push(name)
-        break
-      case 'gone':
-        if (entries.delete(name)) removed.push(name)
-        break
-      case 'refused':
-        refused.push({ name, loaded })
-        // The version of the bytes that were read, when the store gives it: the listing's may be of a
-        // good document that was being written again, and must not be remembered as refused.
-        refusedVersions.set(name, {
-          version: loaded.version ?? (versions.get(name) as string),
-          loaded,
-        })
-        break
-      case 'unchanged':
-        break
-    }
-  }
-  refused.sort((a, b) => (a.name < b.name ? -1 : 1))
-  return {
-    ok: true,
-    askedAt,
-    base: current,
-    entries,
-    changed,
-    removed: removed.sort(),
-    refused,
-    refusedVersions,
-    skipped,
-    listed: new Set([...versions.keys(), ...skipped]),
-    unread,
-    ...(failed === undefined ? {} : { failed }),
-  }
 }
 
 /** The `StartupError` for a store that could not be listed or read. */
@@ -370,6 +256,11 @@ function checkOptions(options: CreateOptions): void {
     )
   }
   checkedLimits(options)
+  if (options.instances === undefined) return
+  if (!Array.isArray(options.instances)) {
+    throw new TypeError('instances must be an array of instance names')
+  }
+  for (const name of options.instances) assertValidName(name, 'instance')
 }
 
 /** One `waitUntilReady` call that has not settled. */
@@ -401,9 +292,16 @@ export class Runtime implements Chameleon {
   #hold: TimerHandle | undefined
   /** The longest a pass over the store, or the read of one instance, may take. */
   readonly #deadlineMs: number
-  /** Present when the object exists before the load: only then can a default be served too early. */
-  readonly #beforeReady: (() => void) | undefined
+  /** True when the object exists before the load: only then can a default be served too early. */
+  readonly #inBackground: boolean
   #notReadySaid = false
+  /**
+   * The instances to hold, when the application named them: those, and what `refreshInstance` or a
+   * write brought since. `undefined` for everything the store has.
+   */
+  readonly #asked: Set<string> | undefined
+  /** The instances `INSTANCE_NOT_LOADED` was said for since they were last let go. */
+  readonly #notLoadedSaid = new Set<string>()
   #snapshot: Snapshot = { entries: new Map(), views: new Map() }
   #timer: TimerHandle | undefined
   #deadline: TimerHandle | undefined
@@ -444,7 +342,8 @@ export class Runtime implements Chameleon {
     this.#events = new Events((event, error, info) =>
       this.#reporter.listenerFailed(event, error, 'code' in info ? info.code : undefined),
     )
-    this.#beforeReady = inBackground ? () => this.#sayNotReady() : undefined
+    this.#inBackground = inBackground
+    this.#asked = options.instances === undefined ? undefined : new Set(options.instances)
     this.#staleness = new Staleness(this.#clock.now())
     const { onExposure } = options
     this.#exposure =
@@ -515,11 +414,10 @@ export class Runtime implements Chameleon {
   #boundedPass(timer?: { readonly hold: boolean }): Promise<Pass> {
     return new Promise<Pass>((resolve) => {
       let settled = false
-      const progress: Progress = { aborted: false }
+      let soFar: (() => Pass) | undefined
       const finish = (pass: Pass): void => {
         if (settled) return
         settled = true
-        progress.aborted = true
         if (this.#deadline !== undefined) {
           this.#clock.clearTimeout(this.#deadline)
           this.#deadline = undefined
@@ -531,7 +429,7 @@ export class Runtime implements Chameleon {
         this.#deadline = this.#clock.setTimeout(
           () => {
             finish(
-              progress.soFar?.() ?? {
+              soFar?.() ?? {
                 ok: false,
                 failure: 'unreachable',
                 cause: new Error(`the store did not answer within ${limit} ms`),
@@ -541,73 +439,23 @@ export class Runtime implements Chameleon {
           limit,
           timer,
         )
-        this.#readPass(progress).then(finish, (cause: unknown) =>
-          finish({ ok: false, failure: 'failed', cause }),
-        )
+        const input: PassInput = {
+          adapter: this.#adapter,
+          limits: this.#limits,
+          // Taken before the store is asked, so a write that lands during the pass shows as a change
+          // from this base and is kept at the finish.
+          current: this.#snapshot.entries,
+          refused: this.#refused,
+          nextOrder: () => ++this.#readOrder,
+          stopped: () => settled || this.#closed,
+          reading: (found) => (soFar = found),
+        }
+        const pass = this.#asked === undefined ? readListed(input) : readAsked(input, this.#asked)
+        pass.then(finish, (cause: unknown) => finish({ ok: false, failure: 'failed', cause }))
       } catch (cause) {
         finish({ ok: false, failure: 'failed', cause })
       }
     })
-  }
-
-  /** One listing, then a read of each document that is new or changed. Applies nothing. */
-  async #readPass(progress: Progress): Promise<Pass> {
-    // The snapshot the pass starts from is taken before the listing, so a write that lands while
-    // the listing is in flight shows as a change from this base and is kept at the finish.
-    const current = this.#snapshot.entries
-    const listedAt = ++this.#readOrder
-    let listed
-    try {
-      listed = await this.#adapter.list('', { maxBytes: this.#limits.maxDocumentBytes })
-    } catch (cause) {
-      return { ok: false, failure: 'failed', cause }
-    }
-    if (!listed.ok) return { ok: false, failure: listed.kind }
-    const skipped: string[] = []
-    for (const key of listed.skipped ?? []) {
-      const name = instanceNameFromKey(key)
-      if (name !== null) skipped.push(name)
-    }
-    const versions = new Map<string, string>()
-    for (const { key, version } of listed.entries) {
-      const name = instanceNameFromKey(key)
-      if (name !== null) versions.set(name, version)
-    }
-    // A wrong bucket, prefix or folder lists cleanly and holds nothing: keep what is held.
-    // A skipped name that is not held says nothing about the documents that are.
-    if (current.size > 0 && versions.size === 0 && !skipped.some((name) => current.has(name))) {
-      return { ok: false, failure: 'empty' }
-    }
-    const remembered = new Map<string, RefusedDocument>()
-    const toRead: string[] = []
-    for (const [name, version] of [...versions].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      if (current.get(name)?.version === version) continue
-      const known = this.#refused.get(name)
-      if (known !== undefined && known.version === version) remembered.set(name, known)
-      else toRead.push(name)
-    }
-    const readAt = new Map<string, number>()
-    const plan: Plan = {
-      askedAt: (name) => readAt.get(name) ?? listedAt,
-      current,
-      versions,
-      skipped: skipped.sort(),
-      remembered,
-      toRead,
-    }
-    const results = new Map<string, Loaded>()
-    progress.soFar = () => assemble(plan, results)
-    await forEachLimit(
-      toRead,
-      READ_CONCURRENCY,
-      async (name) => {
-        const known = current.get(name)?.version
-        readAt.set(name, ++this.#readOrder)
-        results.set(name, await loadDocument(this.#adapter, name, known, this.#limits))
-      },
-      () => progress.aborted || this.#closed,
-    )
-    return assemble(plan, results)
   }
 
   /**
@@ -757,8 +605,13 @@ export class Runtime implements Chameleon {
     this.#reportRemoved(removed.filter((name) => !pass.skipped.includes(name)))
     this.#reportRefused(pass.refused)
     this.#reportSkipped(pass.skipped)
-    if (!wasReady && this.#ready && pass.listed.size === 0) this.#reportNoDocument()
-    if (starting) for (const name of this.#instances.keys()) this.#reportNotFound(name)
+    const nothing = pass.listed.size === 0 && this.#asked?.size !== 0
+    if (!wasReady && this.#ready && nothing) this.#reportNoDocument()
+    if (starting) {
+      // A name in the `instances` option that no document has is a likely typing mistake.
+      const names = new Set([...this.#instances.keys(), ...(this.#asked ?? [])])
+      for (const name of names) this.#reportNotFound(name)
+    }
     this.#count(pass, startedAt)
     // Frozen: both events, and every listener, get this same object.
     const moved = Object.freeze({
@@ -802,6 +655,26 @@ export class Runtime implements Chameleon {
       this.#clock.clearTimeout(this.#hold)
       this.#hold = undefined
     }
+  }
+
+  /** Say why a default was served, when it is because this server lacks the instance's document. */
+  #explainDefault(name: string): void {
+    if (this.#isAsked(name)) {
+      if (this.#inBackground) this.#sayNotReady()
+      return
+    }
+    if (this.#notLoadedSaid.has(name) || this.#closed) return
+    this.#notLoadedSaid.add(name)
+    this.#reporter.emitDeferred({
+      code: 'INSTANCE_NOT_LOADED',
+      instance: name,
+      message:
+        'getVariation served a default because this server does not hold the instance: name it in the instances option, or call refreshInstance first',
+    })
+  }
+
+  #isAsked(name: string): boolean {
+    return this.#asked === undefined || this.#asked.has(name)
   }
 
   /** Once per object: a default was served while something the store lists was not loaded. */
@@ -877,16 +750,14 @@ export class Runtime implements Chameleon {
     this.#reporter.emit({
       code: 'STORE_EMPTY',
       level: 'warn',
-      message:
-        'the store holds no instance document, so every instance serves its default: a new store, or the wrong bucket, prefix or folder',
+      message: `the store holds ${this.#asked === undefined ? 'no instance document, so every instance serves its default' : 'none of the instances this server was asked for, so each serves its default'}: a new store, or the wrong bucket, prefix or folder`,
     })
   }
 
   #reportEmpty(): void {
     this.#reporter.emit({
       code: 'STORE_EMPTY',
-      message:
-        'the store lists no instance document although this server holds some: the last good copy keeps serving. The files were deleted or moved, or the bucket, prefix or folder is wrong',
+      message: `${this.#asked === undefined ? 'the store lists no instance document although this server holds some' : 'the store has no document for any instance this server holds'}: the last good copy keeps serving. The files were deleted or moved, or the bucket, prefix or folder is wrong`,
     })
     this.#fail('empty')
   }
@@ -903,7 +774,9 @@ export class Runtime implements Chameleon {
 
   /** Say that the store has no document for a name, unless it has not been listed yet. */
   #reportNotFound(name: string): void {
-    if (!this.#started || this.#listed.has(name) || this.#snapshot.entries.has(name)) return
+    // Of an instance this server was not asked to hold, it does not know.
+    if (!this.#started || !this.#isAsked(name)) return
+    if (this.#listed.has(name) || this.#snapshot.entries.has(name)) return
     this.#reporter.emit({
       code: 'INSTANCE_NOT_FOUND',
       instance: name,
@@ -957,7 +830,8 @@ export class Runtime implements Chameleon {
   /**
    * What a finished pass may install. A document this process wrote while the pass ran is newer
    * than anything the pass read, so for every instance whose current entry is no longer the one the
-   * pass started from, the current entry stays and the pass's reading of it is dropped.
+   * pass started from, the current entry stays and the pass's reading of it is dropped. The same goes
+   * for an instance that `refreshInstance` took on or `releaseInstance` let go meanwhile.
    */
   #withoutWritten(pass: Pass & { readonly ok: true }): {
     readonly entries: ReadonlyMap<string, SnapshotEntry>
@@ -969,6 +843,8 @@ export class Runtime implements Chameleon {
     for (const name of new Set([...pass.base.keys(), ...live.keys()])) {
       if (live.get(name) !== pass.base.get(name)) written.add(name)
     }
+    // Let go of while the pass was reading it.
+    for (const name of pass.changed) if (!this.#isAsked(name)) written.add(name)
     if (written.size === 0) {
       return { entries: pass.entries, changed: pass.changed, removed: pass.removed }
     }
@@ -1032,7 +908,9 @@ export class Runtime implements Chameleon {
       (line) => this.#reporter.emitDeferred(line),
       this.#exposure,
       this.#managementContext(name, check),
-      this.#beforeReady,
+      this.#inBackground || this.#asked !== undefined
+        ? () => this.#explainDefault(name)
+        : undefined,
     )
     this.#instances.set(name, instance)
     this.#swap(this.#snapshot.entries, [name])
@@ -1081,6 +959,7 @@ export class Runtime implements Chameleon {
     try {
       const entries = new Map(this.#snapshot.entries)
       entries.set(name, entryOf(name, copy))
+      this.#asked?.add(name)
       this.#swap(entries, [name])
       this.#rememberedOrder.set(name, order)
     } catch {
@@ -1125,9 +1004,31 @@ export class Runtime implements Chameleon {
         throw instanceReadError(name, loaded)
       }
       this.#readAlone.add(name)
+      this.#asked?.add(name)
       if (entry !== before) this.#install(name, entry)
       return { configVersion: entry.configVersion }
     }
+  }
+
+  releaseInstance(name: string): void {
+    assertValidName(name, 'instance')
+    if (this.#asked === undefined) {
+      throw new TypeError(
+        'releaseInstance needs the instances option: without it a server holds every instance in the store',
+      )
+    }
+    this.#asked.delete(name)
+    this.#notLoadedSaid.delete(name)
+    this.#readAlone.delete(name)
+    this.#rememberedOrder.delete(name)
+    this.#refreshedOrder.delete(name)
+    this.#instances.get(name)?.letGo()
+    this.#instances.delete(name)
+    const entries = new Map(this.#snapshot.entries)
+    const views = new Map(this.#snapshot.views)
+    entries.delete(name)
+    views.delete(name)
+    this.#snapshot = { entries, views }
   }
 
   /** One read of one document that always answers: at the deadline or at `close()` as a failed read. */
@@ -1169,9 +1070,9 @@ export class Runtime implements Chameleon {
 
   #viewOf(name: string): InstanceView {
     if (!this.#started && !this.#readAlone.has(name)) {
-      return compileInstance(name, undefined, () => true).view
+      return emptyView(name)
     }
-    return this.#snapshot.views.get(name) ?? compileInstance(name, undefined, () => true).view
+    return this.#snapshot.views.get(name) ?? emptyView(name)
   }
 
   status(): RuntimeStatus {
