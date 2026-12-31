@@ -575,6 +575,8 @@ experiments[0]?.notes?.owner // 'growth'
   `notes` entry in the history (creating with notes records only the `create`). The same notes in another order change
   nothing.
 - `continueFrom` copies the earlier experiment's seed and split and nothing else: not its label, and not its notes.
+- They are stored as you write them, and everybody who can read the store can read them: put no password and no personal
+  data there, and a team rather than a person as the owner.
 
 **Before the first change of a note, be sure that you will not go back to 0.3.x: removing the notes does not undo it.
 Move every server and every tool to 0.4.0 first.** A change of
