@@ -45,7 +45,8 @@ in your bucket, and each exposure (who was shown which variation) goes to your o
 - you need targeting rules (by country, plan or other attributes): there are none, so your code decides who is in the test;
 - your tests run only in the browser: this is a Node.js library for servers;
 - a change must reach every server within a second: servers re-read the bucket every 30 seconds by default, nothing is
-  pushed, and a much shorter interval means many more list requests.
+  pushed, and a much shorter interval means many more list requests. For something sent only once, such as an email, a
+  server can [read that one instance at once](guide/usage.md#send-something-once).
 
 ## Successor to `aws-chameleon`
 
@@ -80,6 +81,14 @@ library for engineers: experiments are defined, assigned and changed from server
 | [`packages/cli/README.md`](packages/cli/README.md)                               | The command line                                                                  |
 | [`guide/code-map.md`](guide/code-map.md)                                         | Every folder and source file, and where to look for a task                        |
 | [`guide/README.md`](guide/README.md)                                             | Every other guide: API reference, assignment, results you can trust, limits       |
+
+Common tasks, step by step:
+
+- **I send emails or messages once:** [send something once, from many servers](guide/usage.md#send-something-once).
+- **I have thousands of instances:** [hold only the ones a server needs](guide/limits-and-scale.md#change-running-servers-to-hold-only-some).
+- **I want to look without counting:** [look now, record later](guide/usage.md#look-now-record-later).
+- **I move from `aws-chameleon` step by step:** [one instance at a time](guide/migrating-from-aws-chameleon.md#moving-one-instance-at-a-time).
+- **I run 0.3.x:** [upgrade to 0.4.0, and go back](guide/start-and-deploy.md#upgrade-from-03x-to-040-and-go-back).
 
 Also: [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md),
 [privacy](PRIVACY.md), [code of conduct](CODE_OF_CONDUCT.md) and [releasing](RELEASING.md).

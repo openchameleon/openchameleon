@@ -53,7 +53,8 @@ src/
    ├─ checkArguments ───────────── wrong count, --label or --clear-notes on a command other than update, --note on one other than create and update, --state or --search on a command other than show, or a flag of import on any other command ──► UsageError (64)
    ├─ checkDefaultFlags ────────── --default on a command that checks nothing, --defaults on one that takes --default ──► UsageError (64)
    ├─ command.run(context) ─────► { json, text, exitCode? }
-   │     context.storage() ─ once ─► resolveTarget ─► warnings to stderr ─► io.storage(target) or createStorage(target)
+   │     context.storage() ─ once ─► context.target() ─► io.storage(target) or createStorage(target)
+   │     context.target() ── once ─► resolveTarget ─► warnings to stderr   (import records it in the map)
    └─ print text (or json) on stdout, return exitCode ?? 0
  any throw ──► failureOf ──► stderr "error: message (CODE)", or stdout {"error":{...}} with --json
  every text printed for a person goes through safe(); every --json write goes through jsonText()
@@ -184,7 +185,7 @@ JSON paths, each side cut around the first difference); `--json` carries it whol
   (or an adapter that declares it cannot) to `CONDITIONAL_WRITES_UNSUPPORTED`.
 - **`import`** reads an old `aws-chameleon` bucket (`--from-bucket`) or a local copy (`--from-dir`) and converts it so
   that no user changes arm. The command checks its flags first (exactly one of the two sources; `--check-ids` must be a
-  file; `--map` must not already exist), reads the `--defaults` file and the old store through a read-only `OldSource`,
+  file; `--map` must not already exist, unless `--only` adds to it), reads the `--defaults` file and the old store through a read-only `OldSource`,
   and plans **every** instance before the first write. Planning, the blockers, the writes and the exit codes are in the
   [import README](../import/README.md).
 
