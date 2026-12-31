@@ -7,7 +7,7 @@
 > examples: [`openchameleon`](../packages/openchameleon/README.md), [`@openchameleon/s3`](../packages/s3/README.md) and
 > [`@openchameleon/cli`](../packages/cli/README.md). Where this page and a README seem to differ, the code is the truth;
 > please [open an issue](https://github.com/openchameleon/openchameleon/issues).
-> **Status:** release 0.3.1. Public surfaces may still change in a minor release before 1.0. This page is
+> **Status:** release 0.4.0. Public surfaces may still change in a minor release before 1.0. This page is
 > written by hand from the packages' entry points; it is not generated, and no check compares it with the code, so a name
 > missing here is a defect in this page.
 
@@ -462,8 +462,10 @@ Detail: [Output](../packages/cli/README.md#output) and [Confirmations](../packag
 | `ARCHIVE_UNREADABLE`                                                                           | an old `archive.json` cannot be read, so nothing is written                                                                                                              |
 | `LOCALES_COLLIDE`                                                                              | two old tags that are one locale served different payloads                                                                                                               |
 | `ASSIGNMENT_DIFFERS`, `LIVE_NOT_PROVEN`                                                        | the proof made on every run failed, so nothing is written                                                                                                                |
+| `OLD_STORE_CHANGED`                                                                            | the old store changed while it was read: freeze edits and run the import again                                                                                           |
 | `EXPERIMENT_UNREADABLE`                                                                        | an old record lacks the old format's fields                                                                                                                              |
 | `EXPERIMENT_EXISTS`                                                                            | the target already has a different experiment of that name                                                                                                               |
+| `NAME_SHARED`                                                                                  | the target holds another experiment under a name that more than one old name can take                                                                                    |
 | `DUPLICATE_RECORD`                                                                             | a name-id is filed in both `index.json` and `archive.json`, so only the first is imported                                                                                |
 | `SEED_NOT_CARRIED`, `SPLITS_NOT_CARRIED`                                                       | the old seed or split table cannot be reproduced, so the experiment was not imported                                                                                     |
 | `PAYLOAD_DIFFERS`                                                                              | a live experiment's base or locale payload would not be what the old library served                                                                                      |
@@ -471,6 +473,7 @@ Detail: [Output](../packages/cli/README.md#output) and [Confirmations](../packag
 | `BLOCKED`, `LEFT_OUT`                                                                          | nothing was written because of a live experiment or a failed check; it was left out with `--skip`                                                                        |
 | `NOT_ATTEMPTED`                                                                                | an earlier write failed, so this instance was not attempted                                                                                                              |
 | `DOCUMENT_TOO_LARGE`                                                                           | an experiment, or an instance with its translations, does not fit one document                                                                                           |
+| `NO_ROOM`                                                                                      | it fits a document alone, but not beside what the target already holds; the report says what to do                                                                       |
 | `CONFLICT`, `DOCUMENT_TOO_LARGE`, `STORE_ACCESS_DENIED`, `STORE_UNREACHABLE`, `STORAGE_FAILED` | a write to the target failed or was refused: exit 2, 1, 4, 4 and 4                                                                                                       |
 | `UNEXPECTED`                                                                                   | a defect stopped this instance or the import                                                                                                                             |
 

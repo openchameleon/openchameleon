@@ -4,7 +4,7 @@ What each release holds, what comes after them, and how releases work.
 
 **Scope:** the technical direction of the three packages in this repository. It lists what is built and what is planned, and it
 labels each item.
-**Status:** release 0.3.1. The release lists below are what each version holds; the list after them is
+**Status:** release 0.4.0. The release lists below are what each version holds; the list after them is
 expected to change. An item marked planned is intended, not promised.
 
 ## Table of contents
@@ -13,7 +13,7 @@ expected to change. An item marked planned is intended, not promised.
 - [0.2.0](#020)
 - [0.3.0](#030)
 - [0.3.1](#031)
-- [0.4.0 (in progress)](#040-in-progress)
+- [0.4.0](#040)
 - [What is next](#what-is-next)
 - [How releases work](#how-releases-work)
 
@@ -78,7 +78,7 @@ A small release: nothing in it breaks, and no document changes.
   the team can send it to its analytics, and sends nothing itself. [Send exposures](guide/send-exposures.md) holds small, tested
   examples to copy: a sender with batches and retries, an HTTP address and a table. One becomes a package when two teams ask for the same code.
 
-## 0.4.0 (in progress)
+## 0.4.0
 
 - **Read one instance now.** `chameleon.refreshInstance(name)` brings one instance up to date at once, for something that is sent
   only once, and every management result says which version of the document it belongs to (`configVersion`). [Send something
@@ -98,7 +98,7 @@ A small release: nothing in it breaks, and no document changes.
 
 ## What is next
 
-After 0.3.1:
+After 0.4.0:
 
 - **An analysis package** (later, separate from the library). The library records who was put in which variation and never owns
   results. A separate package would read the exposures and compute them; it is not started, and the library stays free of it.
