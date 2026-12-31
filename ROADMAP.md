@@ -93,6 +93,8 @@ A small release: nothing in it breaks, and no document changes.
   recorded by the function, or sent from the data, that comes with the answer.
 - **Moving from `aws-chameleon` one instance at a time.** `openchameleon import --only` moves the instances named,
   and `--map` adds each to one map.
+- **A fix for a late answer of the store.** It could put an older document over a newer one in a server's memory until the next
+  refresh. The store itself was never affected.
 
 ## What is next
 
