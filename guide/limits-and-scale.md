@@ -40,22 +40,23 @@ the row that is not ASCII are 46 characters (47 UTF-8 bytes).
 
 <!-- bench:begin (written by scripts/bench.mjs) -->
 
-Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
+Measured on 2026-12-30, Node 24.22.3, Apple M3 Pro, one core, in memory.
 
-| `getVariation` calls per second | 1 instance | 250 instances |
+| Calls per second                | 1 instance | 250 instances |
 | ------------------------------- | ---------: | ------------: |
-| a live experiment               |  4,270,437 |     2,883,979 |
-| with a locale                   |    468,792 |       435,660 |
-| an id that is not ASCII         |  1,161,349 |       997,478 |
-| no `onExposure`                 |  6,537,977 |     4,280,552 |
-| no live experiment              |  2,578,565 |     2,326,812 |
-| an invalid id                   |  4,543,917 |     2,947,463 |
-| a forced view                   | 13,452,940 |     5,841,880 |
+| a live experiment               |  4,080,229 |     2,875,740 |
+| with a locale                   |    442,134 |       409,089 |
+| an id that is not ASCII         |  1,151,438 |     1,005,029 |
+| no `onExposure`                 |  6,149,384 |     4,391,229 |
+| no live experiment              |  2,609,044 |     2,386,515 |
+| an invalid id                   |  4,251,844 |     2,852,014 |
+| a forced view                   | 12,495,054 |     6,052,277 |
+| `peekVariation`, never recorded |  2,921,597 |     2,161,839 |
 
 | With 250 instances                    | Measured |
 | ------------------------------------- | -------: |
-| Start: `create()` over a local folder |    82 ms |
-| One refresh with nothing changed      |  36.3 ms |
+| Start: `create()` over a local folder |    73 ms |
+| One refresh with nothing changed      |  35.2 ms |
 | Heap held per instance                |    48 KB |
 
 <!-- bench:end -->
@@ -63,7 +64,7 @@ Measured on 2026-12-25, Node 24.22.3, Apple M3 Pro, one core, in memory.
 ## Derived
 
 - **CPU.** At the table's rates over 250 instances, a server that calls `getVariation` 1,000 times a
-  second for a live experiment spends about 0.03 % of one core in it, and about 0.23 % with a locale on
+  second for a live experiment spends about 0.03 % of one core in it, and about 0.24 % with a locale on
   every call.
 - **Exposures.** One event for a 36-character id is about 400 bytes as JSON, so a billion assigned
   calls is about 400 GB sent to your analytics, before any compression or your own dropping of

@@ -87,6 +87,7 @@ Figure — getVariation, from the call to the exposure (expected: read from the 
    │   localized: the arm's result for the locale (core/names.ts canonicalizes the tag)
    ▼
  runtime/exposure.ts   build the event, key from core/exposure-key.ts, call your onExposure once
+   │                   (peekVariation: hold the event instead, and hand back the record() that calls it)
    ▼
  the result, built and frozen at load time, is returned
 ```
@@ -161,12 +162,12 @@ process module, no npm package and not the file adapter. It does not see a globa
 | File            | What it does                                                                                       | Imported by                                                                               |
 | --------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `runtime.ts`    | Loads every document, refreshes on a timer, swaps the snapshot, makes instances, answers `status`. | `api/open-chameleon.ts`                                                                   |
-| `serve.ts`      | The whole of one `getVariation`: force, bucket, arm, locale, then the exposure.                    | `runtime.ts`                                                                              |
+| `serve.ts`      | The whole of one `getVariation` or `peekVariation`: force, bucket, arm, locale, then the exposure. | `runtime.ts`                                                                              |
 | `snapshot.ts`   | Turns a document into what a request reads: payloads checked, locales merged, ranges built.        | `runtime.ts`, `serve.ts`, `documents.ts`, `exposure.ts`, `experiment.ts`, `management.ts` |
 | `documents.ts`  | Reads and parses one stored document, maps every adapter answer, and limits reads in flight.       | `runtime.ts`, `management.ts`                                                             |
 | `management.ts` | The management calls: read, apply a `core` change, write if unchanged. Also the static `manage`.   | `runtime.ts`, `api/open-chameleon.ts`                                                     |
 | `experiment.ts` | Turns a stored experiment into what a management call returns (state and times from its history).  | `management.ts`                                                                           |
-| `exposure.ts`   | Builds the exposure event, calls `onExposure` and contains every way it can fail.                  | `runtime.ts`, `serve.ts`                                                                  |
+| `exposure.ts`   | Builds the exposure event, calls `onExposure` or holds it, and contains every way it can fail.     | `runtime.ts`, `serve.ts`                                                                  |
 | `events.ts`     | The listeners behind `chameleon.on`: order, a late `ready`, held errors, a failing listener.       | `runtime.ts`                                                                              |
 | `reporter.ts`   | The one place a log line leaves, rate limited, to the logger and the `error` event.                | `runtime.ts`, `serve.ts`, `exposure.ts`                                                   |
 | `staleness.ts`  | Counts refreshes that did not fully succeed and says which staleness line each earns.              | `runtime.ts`                                                                              |
